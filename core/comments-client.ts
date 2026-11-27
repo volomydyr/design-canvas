@@ -64,6 +64,27 @@ export function drivenByTool(
 export type Waiting = Record<string, "new" | "changed">;
 
 /**
+ * Told when this page changed a canvas's waiting screens (a visit, Mark Seen, its Undo), with the canvas's slug, so every view in
+ * the page that shows that canvas's marks (the switcher's rows) reads them again at once rather than at its next look. A view of
+ * another canvas may hear a write the view that made it no longer draws, such as a Mark All Seen whose undo window closed after
+ * the reviewer moved on.
+ */
+const waitingListeners = new Set<(canvas: string) => void>();
+export function onWaitingChanged(listener: (canvas: string) => void): () => void {
+  waitingListeners.add(listener);
+  return () => waitingListeners.delete(listener);
+}
+function waitingChanged(canvas: string) {
+  for (const listener of [...waitingListeners]) {
+    try {
+      listener(canvas);
+    } catch {
+      /* A listener's failure is its own. */
+    }
+  }
+}
+
+/**
  * A canvas's comments and its waiting screens. A failed read is an empty review. `unvisited` is true only when the file was
  * read and records no visit (`viewedAt`), so a failed read never counts as a first visit.
  */
@@ -101,7 +122,9 @@ export async function markViewed(canvas: string): Promise<Waiting | null> {
       body: JSON.stringify({ viewed: true }),
     });
     if (!response.ok) return null;
-    return ((await response.json()) as CanvasCommentFile).waiting ?? {};
+    const waiting = ((await response.json()) as CanvasCommentFile).waiting ?? {};
+    waitingChanged(canvas);
+    return waiting;
   } catch {
     return null;
   }
@@ -116,7 +139,9 @@ export async function unmarkReviewed(canvas: string, marks: Waiting): Promise<Wa
     body: JSON.stringify({ unreviewed: marks }),
   });
   if (!response.ok) throw new Error(`Could not save (${response.status})`);
-  return ((await response.json()) as CanvasCommentFile).waiting ?? {};
+  const waiting = ((await response.json()) as CanvasCommentFile).waiting ?? {};
+  waitingChanged(canvas);
+  return waiting;
 }
 
 export async function markReviewed(canvas: string, ids: string[]): Promise<Waiting> {
@@ -126,7 +151,9 @@ export async function markReviewed(canvas: string, ids: string[]): Promise<Waiti
     body: JSON.stringify({ reviewed: ids }),
   });
   if (!response.ok) throw new Error(`Could not save (${response.status})`);
-  return ((await response.json()) as CanvasCommentFile).waiting ?? {};
+  const waiting = ((await response.json()) as CanvasCommentFile).waiting ?? {};
+  waitingChanged(canvas);
+  return waiting;
 }
 
 /**

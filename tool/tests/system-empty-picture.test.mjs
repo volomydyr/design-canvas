@@ -126,7 +126,8 @@ test("faint placeholder words are kept: letters are not one repeated mark", () =
   assert.equal(emptyPictureReason(roundTrip(image)), null);
 });
 
-const REAL = `${os.homedir()}/dc-clean/try-ds2/design-canvas/shots/_system`;
+/* A real project's Design System pictures, when the run names one (`CANVAS_SYSTEM_SHOTS`); skipped otherwise. */
+const REAL = process.env.CANVAS_SYSTEM_SHOTS ?? "";
 test("real pictures from a project's Design System are kept", { skip: !existsSync(REAL) && "the sample project is not on this machine" }, () => {
   for (const file of ["chart/variants--default--default.png", "badge/variants--good--default.png", "combo-box/variants--default--disabled.png"]) {
     if (!existsSync(`${REAL}/${file}`)) continue;

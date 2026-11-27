@@ -12993,9 +12993,9 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > div \"2 comments, 1 like and 1 dislike to send\"": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > div \"Sent: 2 comments, 1 like and 1 dislike\"": {
      "tag": "div",
-     "text": "2 comments, 1 like and 1 dislike to send",
+     "text": "Sent: 2 comments, 1 like and 1 dislike",
      "margin": "0px",
      "box": {
       "x": 891.06,
@@ -75248,9 +75248,9 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > div \"2 comments, 1 like and 1 dislike to send\"": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > div \"Sent: 2 comments, 1 like and 1 dislike\"": {
      "tag": "div",
-     "text": "2 comments, 1 like and 1 dislike to send",
+     "text": "Sent: 2 comments, 1 like and 1 dislike",
      "margin": "0px",
      "box": {
       "x": 891.06,

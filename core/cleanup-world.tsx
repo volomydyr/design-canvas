@@ -298,8 +298,8 @@ export function CleanupWorld({
                   onOpenPin={comments.onOpenPin}
                 />
               </div>
-              {/* After the card's comment layer, so its buttons take presses: the title and its one sentence, with "Where It's Used" (when some screen shows the item) and the answers at the end of the title row. */}
-              <div className="absolute flex items-start" style={{ left: laid.titleBox.x, top: laid.titleBox.y, width: laid.titleBox.w, gap: 16 }}>
+              {/* After the card's comment layer, so its buttons take presses: the title and its one sentence, with "Where It's Used" (when some screen shows the item) and the answers at the end of the title row. Only the buttons take presses; a comment box drawn over the title's words reaches the layer under it. */}
+              <div className="pointer-events-none absolute flex items-start" style={{ left: laid.titleBox.x, top: laid.titleBox.y, width: laid.titleBox.w, gap: 16 }}>
                 <div className="min-w-0 flex-1">
                   <div className="truncate whitespace-nowrap font-semibold tracking-[-0.01em] text-white" style={{ fontSize: C.title, lineHeight: 1.2 }}>
                     {laid.item.title}
@@ -309,11 +309,11 @@ export function CleanupWorld({
                   </div>
                 </div>
                 {(uses[laid.item.id]?.length ?? 0) > 0 ? (
-                  <span data-canvas-chrome="" data-canvas-new="part-uses">
+                  <span className="pointer-events-auto" data-canvas-chrome="" data-canvas-new="part-uses">
                     <WhereItsUsed id={laid.item.id} onOpen={() => setUsesOf({ id: laid.item.id, at: 0 })} />
                   </span>
                 ) : null}
-                <span data-canvas-chrome="">
+                <span className="pointer-events-auto" data-canvas-chrome="">
                   <CleanupAnswers verdict={verdictOf(laid.item.id)} onVerdict={(value) => onVerdict(laid.item.id, value)} />
                 </span>
               </div>

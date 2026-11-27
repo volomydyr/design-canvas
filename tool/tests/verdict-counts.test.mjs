@@ -195,11 +195,12 @@ test("1 and 3 on the page: Send to Agent and its menu leave out the agent's verd
       project.remove();
     }
   });
-  /* The fixture: two notes waiting, a like on one option and the reviewer's dislike on the other. */
+  /* The fixture: two notes, a like on one option and the reviewer's dislike on the other. Its records predate the hand-off
+     stamp, so they count as carried (`handedOff` in core/note-state.mjs) and the menu names them as sent; the counts are the point. */
   assert.equal(seen.pressed.button, "Send to Claude 4", JSON.stringify(seen.pressed));
-  assert.match(seen.pressed.menu, /2 comments, 1 like and 1 dislike to send/);
+  assert.match(seen.pressed.menu, /Sent: 2 comments, 1 like and 1 dislike/);
   assert.equal(seen.recorded.button, "Send to Claude 3", JSON.stringify(seen.recorded));
-  assert.match(seen.recorded.menu, /2 comments and 1 like to send/);
+  assert.match(seen.recorded.menu, /Sent: 2 comments and 1 like(?! and)/);
   assert.equal(seen.alone.button, "Send to Claude 2", JSON.stringify(seen.alone));
-  assert.match(seen.alone.menu, /2 comments to send/);
+  assert.match(seen.alone.menu, /Sent: 2 comments(?!,| and)/);
 });

@@ -7,14 +7,16 @@
  *
  *   { route, surfaces: [{ role, title }],                                   open surfaces, bottom to top; [] when none
  *     nodes: [{ id, tag, role, label, value, hint, box: { x, y, w, h },     box in points (iOS) or dp (Android)
- *               actions, enabled, selected, focused, surface }] }           surface: index into `surfaces`, null for the screen
+ *               actions, enabled, selected, focused, surface,               surface: index into `surfaces`, null for the screen
+ *               covered? }] }                                           covered: true when the node's window lies under an opaque one
  *
  * The rules follow the web tools' rules, so a declaration means the same thing on both:
  *
  * - The open surface is the open stack when anything is open (a sheet, an alert, a dialog, a menu), never the screen behind it,
  *   the same scope the web reads claims from (trap 24); with nothing open it is the screen.
  * - A node is showing when its box has a size and it sits on the open surface. A node under an open surface is hidden "under
- *   another surface", as words behind a dialog are on the web.
+ *   another surface", as words behind a dialog are on the web. A node the driver marks `covered` (a window of the app under a
+ *   higher opaque window, such as the canvas's own window over the app) is drawn where nobody can see it, and never shows.
  * - A target is an exact accessible name (the node's label) or `tag=<id>`, the platform's test id; a control with neither is
  *   named by where it sits, `after=<name>` or `before=<name>` (`isNearTarget`). Several matches without
  *   `nth` is an error, in the web's words; `within` names what holds the control (a node by name or `tag=`, or an open surface
@@ -41,19 +43,23 @@ export const AFTER = "after=";
 export const BEFORE = "before=";
 export const isNearTarget = (name) =>
   typeof name === "string" && (name.startsWith(AFTER) || name.startsWith(BEFORE)) && name.slice(name.indexOf("=") + 1).trim().length > 0;
-const squashed = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+/**
+ * A text on one line: every run of whitespace (a line break inside a label included) one space, the ends trimmed. The one form a
+ * frame's `expect` line is written in (explore-device.mjs) and the form a claim and the screen's words are compared in.
+ */
+export const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 /** The nameless controls a near target runs over, nearest first; empty when its anchor does not show. */
 function nearMatches(tree, name, roles, scope) {
   const after = name.startsWith(AFTER);
-  const anchor = squashed(name.slice((after ? AFTER : BEFORE).length));
+  const anchor = oneLine(name.slice((after ? AFTER : BEFORE).length));
   const nodes = tree?.nodes ?? [];
-  const at = nodes.findIndex((node) => scope(node) && isShowing(tree, node) && squashed(node.label) === anchor);
+  const at = nodes.findIndex((node) => scope(node) && isShowing(tree, node) && oneLine(node.label) === anchor);
   if (at === -1) return [];
   const run = [];
   for (let i = at + (after ? 1 : -1); i >= 0 && i < nodes.length; i += after ? 1 : -1) {
     const node = nodes[i];
     if (!scope(node) || !isShowing(tree, node)) continue;
-    if (squashed(node.label)) break;
+    if (oneLine(node.label)) break;
     if (roles.includes(node.role)) run.push(node);
   }
   return run;
@@ -104,6 +110,7 @@ export function checkTree(tree) {
     if (typeof node.role !== "string") problems.push(`node ${name} has no role`);
     if (!Array.isArray(node.actions)) problems.push(`node ${name} has no actions list`);
     else for (const action of node.actions) if (!NODE_ACTIONS.includes(action)) problems.push(`node ${name} has an action "${action}"; actions are ${NODE_ACTIONS.join(", ")}`);
+    if (node.covered !== undefined && typeof node.covered !== "boolean") problems.push(`node ${name} has a covered that is not true or false`);
     if (node.surface !== null && node.surface !== undefined && !(Number.isInteger(node.surface) && node.surface >= 0 && node.surface < open))
       problems.push(`node ${name} sits on surface ${node.surface}, and only ${open} surface${open === 1 ? " is" : "s are"} open`);
   });
@@ -121,8 +128,11 @@ export function openSurface(tree) {
 const hasSize = (node) => isBox(node.box) && node.box.w > 0 && node.box.h > 0;
 /** Whether a node sits on the open surface: on any open surface when one is open, else on the screen. */
 const onOpenSurface = (tree, node) => ((tree?.surfaces ?? []).length > 0 ? node.surface !== null && node.surface !== undefined : node.surface === null || node.surface === undefined);
+/** Why a node in a covered window is not showing, as a failure line names it. */
+export const COVERED_WHY = "in a window covered by a higher opaque window";
 /** Why a node is not showing, or null when it is. */
 export function hiddenWhy(tree, node) {
+  if (node?.covered === true) return COVERED_WHY;
   if (!onOpenSurface(tree, node)) return "under another surface";
   if (!hasSize(node)) return `zero size ${Math.round(node.box?.w ?? 0)}x${Math.round(node.box?.h ?? 0)}`;
   return null;
@@ -158,7 +168,7 @@ const surfaceName = (surface) => (surface?.title ? `${surface.role} "${surface.t
 export function stateSignature(tree) {
   const lines = new Set(
     surfaceWords(tree)
-      .map((line) => line.replace(/\s+/g, " ").trim())
+      .map(oneLine)
       .filter((line) => line.length > 0 && line.length <= 120),
   );
   return `${(tree?.surfaces ?? []).length}|${[...lines].sort().join("\n")}`;
@@ -206,7 +216,7 @@ function lookupsFor(name, kind, roles) {
 
 /** What a failure calls the target: `control named "Save"`, or `element matching tag=save`. */
 export const targetWords = (name, label) =>
-  isNearTarget(name) ? `nameless ${label} ${name.startsWith(AFTER) ? "after" : "before"} "${squashed(name.slice(name.indexOf("=") + 1))}"` :
+  isNearTarget(name) ? `nameless ${label} ${name.startsWith(AFTER) ? "after" : "before"} "${oneLine(name.slice(name.indexOf("=") + 1))}"` :
   isTagTarget(name) ? `element matching ${name}` : isTextTarget(name) ? `${label} whose name holds "${name.slice(TEXT.length).trim()}"` : `${label} named "${name}"`;
 
 /** The names of what IS showing among these roles, so a failed step says what it could have meant (the web's `namesShowing`). */
@@ -226,8 +236,8 @@ export function matchesNote(tree, { name, kind = "control", roles, within } = {}
   const wanted = roles ?? (kind === "field" ? FIELD_ROLES : CONTROL_ROLES);
   const scope = scopeOf(tree, within);
   if (isNearTarget(name)) {
-    const anchor = squashed(name.slice(name.indexOf("=") + 1));
-    const shown = (tree?.nodes ?? []).some((node) => scope(node) && isShowing(tree, node) && squashed(node.label) === anchor);
+    const anchor = oneLine(name.slice(name.indexOf("=") + 1));
+    const shown = (tree?.nodes ?? []).some((node) => scope(node) && isShowing(tree, node) && oneLine(node.label) === anchor);
     return shown ? `"${anchor}" shows, with no nameless ${wanted.join(" or ")} ${name.startsWith(AFTER) ? "after" : "before"} it` : `"${anchor}" does not show`;
   }
   const all = new Set();
@@ -299,22 +309,26 @@ export function findTarget(tree, { name, kind = "control", roles, within, nth, l
  */
 export function readTreeClaims(tree, { claims = [], selector = null } = {}) {
   const text = surfaceText(tree);
+  /* Words and claims are compared on one line each, so a label the app breaks over two lines still meets the claim written from it. */
+  const lines = (nodes) => nodes.flatMap(wordsOfNode).map(oneLine).join("\n");
+  const showing = lines((tree?.nodes ?? []).filter((node) => isShowing(tree, node)));
   const seen = new Set();
   const covered = new Set();
   const covers = new Map();
   const { open, top } = openSurface(tree);
-  const behind = open ? (tree?.nodes ?? []).filter((node) => !onOpenSurface(tree, node) && hasSize(node)).flatMap(wordsOfNode).join("\n") : "";
+  const behind = open ? lines((tree?.nodes ?? []).filter((node) => !onOpenSurface(tree, node) && node.covered !== true && hasSize(node))) : "";
   /* Words the app draws only under its own opaque layer (a bar over scrolled rows) are covered, as on the web; under a soft layer
      (a blur, a fading tint) they still show. */
   const underOpaque = new Set(underLayers(tree, "opaque"));
-  const shownText = (tree?.nodes ?? []).filter((node) => isShowing(tree, node) && !underOpaque.has(node)).flatMap(wordsOfNode).join("\n");
+  const shownText = lines((tree?.nodes ?? []).filter((node) => isShowing(tree, node) && !underOpaque.has(node)));
   for (const claim of claims) {
-    if (text.includes(claim) && !shownText.includes(claim)) {
+    const want = oneLine(claim);
+    if (showing.includes(want) && !shownText.includes(want)) {
       covered.add(claim);
       const layer = (tree?.nodes ?? []).find((node) => node.role === "layer" && node.paint === "opaque");
       covers.set(claim, `the app's opaque layer at y ${Math.round(layer?.box?.y ?? 0)}-${Math.round((layer?.box?.y ?? 0) + (layer?.box?.h ?? 0))}`);
-    } else if (text.includes(claim)) seen.add(claim);
-    else if (open && behind.includes(claim)) {
+    } else if (showing.includes(want)) seen.add(claim);
+    else if (open && behind.includes(want)) {
       covered.add(claim);
       covers.set(claim, surfaceName(top));
     }
@@ -418,7 +432,7 @@ export function treeOrigins(tree, wanted = [], { frame, belowAllowed = false } =
   /* With `belowAllowed`, one place found below the bottom of the frame: a phone photographs its first screen only, so such a press
      has no place in the picture and its arrow starts at the frame itself, as the canvas draws an arrow without a measured origin. */
   const below = [];
-  const big = (node) => isBox(node.box) && node.box.w >= ORIGIN_MIN && node.box.h >= ORIGIN_MIN;
+  const big = (node) => node.covered !== true && isBox(node.box) && node.box.w >= ORIGIN_MIN && node.box.h >= ORIGIN_MIN;
   for (const one of wanted ?? []) {
     const spec = String(one.origin ?? "");
     let matches;

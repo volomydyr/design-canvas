@@ -527,7 +527,8 @@ describe("Send to Agent, one rule: what the reviewer can do now, a ring while th
     await act(async () => vi.advanceTimersByTime(2100));
     expect(words()).toBe(`${COPY_WORDS}2`);
     await act(async () => arrow().click());
-    expect(rows()).toEqual(["Copy Prompt", "Clear Unsent"]);
+    /* Copied is handed over through the chat: nothing left unsent to clear. */
+    expect(rows()).toEqual(["Copy Prompt"]);
     act(() => round!.observe(idle({ listening: true })));
     expect(words()).toBe("Send to Claude2");
   });

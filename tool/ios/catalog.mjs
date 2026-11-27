@@ -355,6 +355,26 @@ export function callTextAt(root, site) {
 }
 
 /**
+ * What a caller's plain name stands for, when its file gives it one literal (`let title = "Lab results"`, a `static let` the
+ * same): `(site, name) => literal | null`, for a sample written from that caller (ios/samples.mjs `fromCallers`). A name the
+ * file assigns twice, or to anything but a literal, is not followed.
+ */
+export function callerValueReader(root) {
+  const files = new Map();
+  return (site, name) => {
+    if (!site?.file || !/^[A-Za-z_]\w*$/.test(name)) return null;
+    if (!files.has(site.file)) files.set(site.file, readText(path.join(root, site.file)));
+    const text = files.get(site.file);
+    if (text === null) return null;
+    const found = new Set();
+    for (const m of text.matchAll(new RegExp(`(?<![\\w.])(?:let|var)\\s+${name}\\s*(?::\\s*[\\w.<>?\\[\\] ]+?)?\\s*=\\s*([^\\n;]+)`, "g"))) found.add(m[1].trim());
+    if (found.size !== 1) return null;
+    const value = [...found][0];
+    return /^"(?:[^"\\\n]|\\[^(])*"$/.test(value) || /^-?\d[\d_]*(?:\.\d[\d_]*)?$/.test(value) ? value : null;
+  };
+}
+
+/**
  * The label the app hands a style's button at its first real use (`Button { <label> }.buttonStyle(...)`), as code a sample can
  * write anywhere: the whole label when it names nothing of its caller, else its first `Text` with the modifiers chained on it (the
  * text's literal, or "Continue"). Null when no use is found. The look of a button's text is set where the label is written,
@@ -462,7 +482,7 @@ export function swiftTypes(root, { compiled = null } = {}) {
   return out;
 }
 
-/** The enum a type names, nearest the part first (`MeddyButton.ButtonType` for `ButtonType` inside `MeddyButton`). */
+/** The enum a type names, nearest the part first (`PrimaryButton.ButtonType` for `ButtonType` inside `PrimaryButton`). */
 export function enumFor(type, owner, enums) {
   const bare = String(type ?? "")
     .replace(/[?!]$/, "")
@@ -918,6 +938,7 @@ export async function iosSystem({ root, canvasDir, settings = {}, index, adapter
     types: swiftTypes(root, { compiled }),
     literals: literalTable(index),
     callText: (site) => callTextAt(root, site),
+    callerValue: callerValueReader(root),
     styleLabel: (part) => styleLabelOf(root, part, { selfContained }),
     catalog,
   };

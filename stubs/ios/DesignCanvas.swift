@@ -740,6 +740,37 @@ struct DesignCanvasCell: Identifiable {
     windows.append(marks)
     marksController = controller
     for word in DesignCanvas.marks { controller.show(word) }
+    tagCovered(scene)
+    for name in [UIWindow.didBecomeVisibleNotification, UIWindow.didBecomeHiddenNotification] {
+      _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+        MainActor.assumeIsolated { tagCovered(scene) }
+      }
+    }
+  }
+
+  /// The accessibility identifier a window carries while an opaque window above it holds its whole frame, so the canvas's driver
+  /// leaves out the words of a window nobody can see (the app's own window under the canvas's window, `COVERED_WINDOW` in
+  /// tool/drivers/xcuitest.mjs). The rule is the parts' `covered` one (`DesignCanvasPartBoxes.seen`): a higher window level, not
+  /// hidden, alpha 1, an opaque background. A window with an identifier of its own keeps it and is not tagged.
+  static let coveredWindow = "design-canvas-covered"
+  private static var tagged: Set<ObjectIdentifier> = []
+
+  static func tagCovered(_ scene: UIWindowScene) {
+    let all = scene.windows
+    for window in all {
+      let covered = all.contains { other in
+        other !== window && other.windowLevel > window.windowLevel && !other.isHidden && other.alpha >= 0.99 && other.frame.contains(window.frame)
+          && (DesignCanvasPartBoxes.opaque(other.backgroundColor) || DesignCanvasPartBoxes.opaque(other.rootViewController?.view.backgroundColor))
+      }
+      let id = ObjectIdentifier(window)
+      if covered, !tagged.contains(id), (window.accessibilityIdentifier ?? "").isEmpty {
+        window.accessibilityIdentifier = coveredWindow
+        tagged.insert(id)
+      } else if !covered, tagged.contains(id) {
+        window.accessibilityIdentifier = nil
+        tagged.remove(id)
+      }
+    }
   }
 
   static func showMark(_ word: String) {
@@ -1081,6 +1112,18 @@ struct DesignCanvasPhoneSize<Content: View>: View {
     RoundedRectangle(cornerRadius: max(0, value)).stroke(Color(uiColor: .label), lineWidth: 1.5).frame(width: 72, height: 72)
   }
   enum Axis { case horizontal, vertical, square }
+  /// The accent mixed into the page's background at 18 percent, as one solid color: a light accent wash that stays opaque in
+  /// light and dark appearance alike.
+  static let accentWash = Color(uiColor: UIColor { traits in
+    let accent = UIColor(Color.accentColor).resolvedColor(with: traits)
+    let ground = UIColor.systemBackground.resolvedColor(with: traits)
+    var (ar, ag, ab, aa): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+    var (gr, gg, gb, ga): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+    accent.getRed(&ar, green: &ag, blue: &ab, alpha: &aa)
+    ground.getRed(&gr, green: &gg, blue: &gb, alpha: &ga)
+    let share: CGFloat = 0.18
+    return UIColor(red: gr + (ar - gr) * share, green: gg + (ag - gg) * share, blue: gb + (ab - gb) * share, alpha: 1)
+  })
   /// A length drawn as a dimension: a bar that long across (or upright for a height, a square for an icon size) with its
   /// number beside it, the same for every size and spacing.
   static func dimension(_ value: CGFloat, axis: Axis) -> some View {
@@ -1101,7 +1144,7 @@ struct DesignCanvasPhoneSize<Content: View>: View {
         }
       case .square:
         HStack(alignment: .center, spacing: 6) {
-          Rectangle().fill(Color.accentColor.opacity(0.18)).overlay(Rectangle().stroke(Color.accentColor, lineWidth: 1)).frame(width: length, height: length)
+          Rectangle().fill(accentWash).overlay(Rectangle().stroke(Color.accentColor, lineWidth: 1)).frame(width: length, height: length)
           number
         }
       }
@@ -1240,6 +1283,18 @@ struct CanvasSlot<Content: View>: View {
 ///
 /// It draws the body exactly as written. When the canvas launched the app, it also keeps the part's box on screen, in points,
 /// for as long as it is shown, so a screen picture records where each part sits (`DesignCanvasPartBoxes`).
+///
+/// A box alone does not say the part is seen: SwiftUI lays out and reports a frame for content that is mounted but not drawn
+/// (a tab kept in a ZStack at opacity 0, a view under `.hidden()`), and a frame can arrive after the view has gone (a removal
+/// transition). Two signals mark an instance as shown:
+///   - appeared: between its `onAppear` and `onDisappear`. That covers the unselected pages of a TabView, the layers of a
+///     NavigationStack under the top one, and a view taken out of the hierarchy; a frame arriving after `onDisappear` is kept
+///     but not reported.
+///   - visible: a zero-size UIKit probe drawn behind the part. SwiftUI has to apply every enclosing opacity and hidden state to
+///     a platform view's layers to draw it, so the probe's layer chain up to its window carries what SwiftUI keeps private;
+///     a probe with no window means UIKit took the part's screen out (a pushed or covered controller), and an opaque window
+///     above the probe's own that holds the part's box covers it (the canvas's window over the app when an address draws a
+///     route or an option there).
 struct DesignCanvasPart<Content: View>: View {
   private let name: String
   private let content: Content
@@ -1254,10 +1309,17 @@ struct DesignCanvasPart<Content: View>: View {
     if DesignCanvas.isActive {
       if #available(iOS 16.0, *) {
         content
+          .background(alignment: .topLeading) {
+            DesignCanvasPartProbe(id: id)
+              .frame(width: 0, height: 0)
+              .allowsHitTesting(false)
+              .accessibilityHidden(true)
+          }
           .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box in
             DesignCanvasPartBoxes.place(id, name: name, box: box)
           }
-          .onDisappear { DesignCanvasPartBoxes.remove(id) }
+          .onAppear { DesignCanvasPartBoxes.appear(id, name: name) }
+          .onDisappear { DesignCanvasPartBoxes.disappear(id) }
       } else {
         content
       }
@@ -1267,18 +1329,99 @@ struct DesignCanvasPart<Content: View>: View {
   }
 }
 
+/// The zero-size UIKit view behind a part whose layer chain says whether the part is drawn (see `DesignCanvasPart`).
+private struct DesignCanvasPartProbe: UIViewRepresentable {
+  let id: UUID
+
+  func makeUIView(context: Context) -> UIView {
+    let view = UIView(frame: .zero)
+    view.isUserInteractionEnabled = false
+    view.isAccessibilityElement = false
+    view.backgroundColor = .clear
+    DesignCanvasPartBoxes.attach(id, probe: view)
+    return view
+  }
+
+  func updateUIView(_ uiView: UIView, context: Context) {
+    DesignCanvasPartBoxes.attach(id, probe: uiView)
+  }
+}
+
 /// The boxes of the parts on screen, written to `tmp/design-canvas-parts.json` in the app's data container when the canvas posts
 /// the Darwin notification `design-canvas.parts` (`PARTS_NOTICE` in tool/drivers/xcuitest.mjs): the screen's size and, by part
-/// name, each shown instance's box in points. A SwiftUI part is known by its wrapper; a UIKit view of the app's own module by its
-/// class, read from the windows at that moment.
+/// name, each instance's box in points. A SwiftUI part is known by its wrapper and written as
+/// `{ "box": [x, y, w, h], "appeared": Bool, "visible": Bool, "why": String? }`, shown or not, so the driver decides and a
+/// report says why an instance was left out; a UIKit view of the app's own module is known by its class, read from the windows
+/// at that moment, and written as a plain `[x, y, w, h]` (only views drawn are read).
 @MainActor enum DesignCanvasPartBoxes {
   static let notice = "design-canvas.parts"
   static let fileName = "design-canvas-parts.json"
-  private static var shown: [UUID: (name: String, box: CGRect)] = [:]
+  /// Below this combined opacity a part counts as not drawn.
+  static let unseen: Float = 0.01
+
+  private struct Entry {
+    var name: String
+    var box: CGRect? = nil
+    var appeared = false
+    weak var probe: UIView? = nil
+  }
+
+  private static var entries: [UUID: Entry] = [:]
   private static var token: Int32 = 0
 
-  static func place(_ id: UUID, name: String, box: CGRect) { shown[id] = (name, box) }
-  static func remove(_ id: UUID) { shown[id] = nil }
+  static func place(_ id: UUID, name: String, box: CGRect) {
+    var one = entries[id] ?? Entry(name: name)
+    one.name = name
+    one.box = box
+    entries[id] = one
+  }
+
+  static func appear(_ id: UUID, name: String) {
+    var one = entries[id] ?? Entry(name: name)
+    one.name = name
+    one.appeared = true
+    entries[id] = one
+  }
+
+  static func disappear(_ id: UUID) {
+    entries[id]?.appeared = false
+  }
+
+  /// The probe can be made before the part's first frame or appearance, so it may open the instance's entry, nameless until then.
+  static func attach(_ id: UUID, probe: UIView) {
+    var one = entries[id] ?? Entry(name: "")
+    guard one.probe !== probe else { return }
+    one.probe = probe
+    entries[id] = one
+  }
+
+  /// Whether the probe is drawn: in a window, with no hidden or transparent layer between it and the window, and no opaque
+  /// window above its own holding the part's box (the canvas's window over the app, a full-screen window the app adds).
+  static func seen(_ probe: UIView?, box: CGRect) -> (visible: Bool, why: String?) {
+    guard let probe else { return (true, "no-probe") }
+    guard let window = probe.window else { return (false, "off-window") }
+    if window.isHidden { return (false, "hidden") }
+    var opacity: Float = 1
+    var layer: CALayer? = probe.layer
+    while let one = layer {
+      if one.isHidden { return (false, "hidden") }
+      opacity *= one.opacity
+      if opacity < unseen { return (false, "transparent") }
+      if one === window.layer { break }
+      layer = one.superlayer
+    }
+    let onScreen = window.convert(box, to: nil)
+    for other in window.windowScene?.windows ?? [] where other !== window && other.windowLevel > window.windowLevel {
+      if other.isHidden || other.alpha < 0.99 || !other.frame.contains(onScreen) { continue }
+      if opaque(other.backgroundColor) || opaque(other.rootViewController?.view.backgroundColor) { return (false, "covered") }
+    }
+    return (true, nil)
+  }
+
+  static func opaque(_ color: UIColor?) -> Bool {
+    guard let color else { return false }
+    return color.cgColor.alpha >= 0.99
+  }
 
   static func listen() {
     _ = notify_register_dispatch(notice, &token, DispatchQueue.main) { _ in
@@ -1288,12 +1431,18 @@ struct DesignCanvasPart<Content: View>: View {
 
   static func write() {
     let screen = UIScreen.main.bounds
-    var parts: [String: [[Double]]] = [:]
-    func keep(_ name: String, _ box: CGRect) {
-      guard box.width > 0, box.height > 0, box.intersects(screen) else { return }
-      parts[name, default: []].append([box.minX, box.minY, box.width, box.height].map { Double($0) })
+    var parts: [String: [Any]] = [:]
+    func onScreen(_ box: CGRect) -> Bool { box.width > 0 && box.height > 0 && box.intersects(screen) }
+    func numbers(_ box: CGRect) -> [Double] { [box.minX, box.minY, box.width, box.height].map { Double($0) } }
+    /* An instance gone for good (not shown and its probe released) is forgotten. */
+    entries = entries.filter { $0.value.appeared || $0.value.probe != nil }
+    for (_, one) in entries {
+      guard !one.name.isEmpty, let box = one.box, onScreen(box) else { continue }
+      let shown = seen(one.probe, box: box)
+      var entry: [String: Any] = ["box": numbers(box), "appeared": one.appeared, "visible": shown.visible]
+      if let why = shown.why { entry["why"] = why }
+      parts[one.name, default: []].append(entry)
     }
-    for (_, one) in shown { keep(one.name, one.box) }
     /* The app's own UIKit views, by class: the module is the one this file is compiled into. */
     let module = String(reflecting: DesignCanvasPartBoxes.self).split(separator: ".").first.map(String.init) ?? ""
     for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
@@ -1304,7 +1453,8 @@ struct DesignCanvasPart<Content: View>: View {
           let type = String(reflecting: Swift.type(of: view))
           if type.hasPrefix("\(module).") {
             let name = String(type.dropFirst(module.count + 1))
-            if !name.hasPrefix("DesignCanvas"), !name.contains("<"), !name.contains(".") { keep(name, view.convert(view.bounds, to: nil)) }
+            let box = view.convert(view.bounds, to: nil)
+            if !name.hasPrefix("DesignCanvas"), !name.contains("<"), !name.contains("."), onScreen(box) { parts[name, default: []].append(numbers(box)) }
           }
           stack.append(contentsOf: view.subviews)
         }

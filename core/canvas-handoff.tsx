@@ -433,7 +433,8 @@ export function FrameRequest({
 }
 
 /** The last hand-off that went through on a canvas: what it carried, its summary, and whether an agent was listening. */
-type HandedOff = { ids: string[]; summary: string; outcome: "sent" | "kept" };
+/** `copied`: Copy put these records on the clipboard, which hands them over through the chat. */
+type HandedOff = { ids: string[]; summary: string; outcome: "sent" | "kept" | "copied" };
 
 const handedOffKey = (canvas: string) => `design-canvas:handed-off:${canvas}`;
 
@@ -441,7 +442,7 @@ const handedOffKey = (canvas: string) => `design-canvas:handed-off:${canvas}`;
 export function readHandedOff(canvas: string): HandedOff | null {
   try {
     const read = JSON.parse(window.localStorage.getItem(handedOffKey(canvas)) ?? "null");
-    return read && Array.isArray(read.ids) && typeof read.summary === "string" && (read.outcome === "sent" || read.outcome === "kept") ? read : null;
+    return read && Array.isArray(read.ids) && typeof read.summary === "string" && (read.outcome === "sent" || read.outcome === "kept" || read.outcome === "copied") ? read : null;
   } catch {
     return null;
   }
@@ -564,10 +565,19 @@ export function HandoffButton({
   useEffect(() => setHandedOff(readHandedOff(canvas)), [canvas]);
   const keys = prompt.waiting.map(sentKey);
   const alreadySent = Boolean(handedOff && handedOff.outcome === "sent" && keys.length > 0 && keys.every((key) => handedOff.ids.includes(key)));
-  const fresh = prompt.waiting.filter((one) => !handedOff?.ids.includes(sentKey(one)));
-  /* What Clear Unsent takes, by the server's own rule (`handedOff` in note-state.mjs): a record no send carried. One with no
-     `handedOffAt` at all counts as sent and stays, so it is neither offered nor counted here; nor is one this page just sent. */
-  const unsent = fresh.filter((one) => !handedOffRecord(one));
+  /* What a press on the main part sends: everything no Send from this browser carried (a Copy does not stand for a Send). */
+  const fresh = prompt.waiting.filter((one) => !(handedOff && handedOff.outcome !== "copied" && handedOff.ids.includes(sentKey(one))));
+  /*
+   * What the menu counts as still to send, and what Clear Unsent takes, by the record's own stamp (`handedOff` in note-state.mjs,
+   * the server's rule for Clear Unsent), which a Send, a Send kept for the next agent and Copy all set, from any browser. One with
+   * no `handedOffAt` at all counts as sent. The viewer's record covers a press whose stamp the page has not read back yet.
+   */
+  const unsent = prompt.waiting.filter((one) => !handedOffRecord(one) && !handedOff?.ids.includes(sentKey(one)));
+  /* What waits on the agent but was already handed over, and whether that hand-over was this browser's Copy. */
+  const handedOver = prompt.waiting.filter((one) => !unsent.includes(one));
+  const copiedHere = Boolean(
+    handedOff?.outcome === "copied" && handedOver.length > 0 && handedOver.every((one) => handedOff.ids.includes(sentKey(one))),
+  );
   /* What the agent is doing on this canvas, and whether an agent can take a send at all. */
   const status = useAgentStatus(canvas);
   const working = Boolean(status?.working);
@@ -695,7 +705,11 @@ export function HandoffButton({
     const done = await copyText(promptText);
     setCopied(done ? "copied" : "blocked");
     /* The records Copy carries are handed off through the chat, so they are recorded as a Send's are. */
-    if (done) void markCopied(canvas);
+    if (!done) return;
+    void markCopied(canvas);
+    const record = { ids: prompt.waiting.map(sentKey), summary: sendSummary(prompt.waiting), outcome: "copied" as const };
+    setHandedOff(record);
+    writeHandedOff(canvas, record);
   };
   const [menuPresent, menuShown] = useOpenState(menuOpen);
   const closeMenu = useCallback(() => {
@@ -780,7 +794,16 @@ export function HandoffButton({
   }, [pressable]);
   const messageOpen = (hovered || telling) && message !== null && !menuOpen;
   /* The menu's summary: what a send carries, in counts and words; once everything went, what was sent. */
-  const summary = alreadySent && handedOff ? `Sent: ${handedOff.summary.replace(/ to send.*$/, "")}` : fresh.length > 0 ? `${sendSummary(fresh)} to send` : "Nothing to send";
+  const summary =
+    alreadySent && handedOff
+      ? `Sent: ${handedOff.summary.replace(/ to send.*$/, "")}`
+      : unsent.length > 0
+        ? `${sendSummary(unsent)} to send`
+        : handedOver.length > 0
+          ? copiedHere
+            ? `${sendSummary(handedOver)} copied`
+            : `Sent: ${sendSummary(handedOver)}`
+          : "Nothing to send";
   const press = () => {
     if (main === "sending") return;
     if (main === "copy") {

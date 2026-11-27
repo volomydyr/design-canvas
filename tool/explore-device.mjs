@@ -74,7 +74,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runDeviceSteps } from "./device-steps.mjs";
-import { AFTER, BEFORE, describeNode, findTarget, isShowing, openSurface, showingMatches, stateSignature, surfaceWords, TEXT, treeOrigins } from "./drivers/tree.mjs";
+import { AFTER, BEFORE, describeNode, findTarget, isShowing, oneLine, openSurface, showingMatches, stateSignature, surfaceWords, TEXT, treeOrigins } from "./drivers/tree.mjs";
 import { datedText, routeFiles, routeTable, sourceOf, templateOf } from "./explore-pages.mjs";
 import { writeExplored } from "./explorer-removals.mjs";
 import { whatOpened } from "./explore-doors.mjs";
@@ -152,7 +152,8 @@ const realClock = { now: () => Date.now(), sleep: (ms) => new Promise((resolve) 
 
 /* ------------------------------------------------------------------ pure helpers */
 
-const titled = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+/* The one-line form `readTreeClaims` compares in, so an expect line written here is always met by the label it came from. */
+const titled = oneLine;
 const idPart = (text) =>
   String(text ?? "")
     .toLowerCase()

@@ -9,7 +9,8 @@
  *     and like any selected tab once chosen;
  *   - every word and icon on the top bar, the canvas switcher and the zoom bar draws in a solid color: no color with an alpha
  *     below 1, and no lowered opacity on it or on anything between it and its bar;
- *   - after a send an agent picked up, Send's main part is greyed text, not a button, and its arrow keeps its dark ink;
+ *   - after a send an agent picked up, Send's main part is greyed text for a moment, not a button, at the width the pressed
+ *     button had, and its arrow keeps its dark ink; then it is the pressed button again;
  *   - a press darkens the control under the pointer while it is down: the views, the devices, Comment, Send and its arrow, the
  *     zoom controls and the canvas switcher;
  *   - every form of Send's main part keeps the top centered once it has slid there: at rest with a count of one, two and three
@@ -210,12 +211,16 @@ test("the top of the canvas: first frame, no jump, the dimmer empty tab, solid c
       await sent.waitForSelector("button[data-canvas-handoff-send]");
       await settle(sent);
       listen();
+      const pressed = await sent.locator("button[data-canvas-handoff-send]").evaluate((one) => ({ state: one.getAttribute("data-canvas-handoff-send"), width: one.getBoundingClientRect().width }));
       await sent.locator("button[data-canvas-handoff-send]").click();
       await sent.waitForSelector('[data-canvas-handoff-send="sent"]', { timeout: 10_000 });
-      await sent.waitForTimeout(1600);
+      /* Sent is a moment's confirmation (`SENT_MS`, 1500 ms), read once its colors have settled and while it is still shown. */
+      await sent.waitForTimeout(400);
       seen.sent = await sent.evaluate(() => {
         const main = document.querySelector('[data-canvas-handoff-send="sent"]');
         const arrow = document.querySelector('[data-canvas-toolbar] [aria-label="More send options"]');
+        const box = document.querySelector("[data-canvas-toolbar]").getBoundingClientRect();
+        if (!main) return null;
         return {
           tag: main.tagName,
           tabIndex: main.tabIndex,
@@ -224,13 +229,20 @@ test("the top of the canvas: first frame, no jump, the dimmer empty tab, solid c
           cursor: getComputedStyle(main).cursor,
           arrow: getComputedStyle(arrow).color,
           pill: getComputedStyle(main.parentElement).backgroundColor,
+          width: main.getBoundingClientRect().width,
+          off: (box.left + box.right) / 2 - window.innerWidth / 2,
         };
       });
-      seen.sentOff = await sent.evaluate(() => {
-        const box = document.querySelector("[data-canvas-toolbar]").getBoundingClientRect();
-        return (box.left + box.right) / 2 - window.innerWidth / 2;
-      });
       seen.sentSolid = await sent.evaluate(READ_SOLID);
+      seen.sentPressed = pressed;
+      /* Then the pressed button again, at the same place. */
+      await sent.waitForSelector('[data-canvas-handoff-send="sent"]', { state: "detached", timeout: 5_000 });
+      await sent.waitForTimeout(400);
+      seen.sentAfter = await sent.evaluate(() => {
+        const main = document.querySelector("[data-canvas-handoff-send]");
+        const box = document.querySelector("[data-canvas-toolbar]").getBoundingClientRect();
+        return { tag: main?.tagName ?? null, state: main?.getAttribute("data-canvas-handoff-send") ?? null, off: (box.left + box.right) / 2 - window.innerWidth / 2 };
+      });
       await sent.close();
 
       /* Every form of Send, each on a fresh page: the views' left edge and the top's box. */
@@ -360,14 +372,18 @@ test("the top of the canvas: first frame, no jump, the dimmer empty tab, solid c
     }
   });
 
-  await t.test("after a send, Send's main part is greyed text, not a button, and only the arrow keeps the dark ink", () => {
+  await t.test("after a send, Send's main part is greyed text for a moment, not a button, at the pressed width, then the pressed button again", () => {
+    assert.ok(seen.sent, "Sent is shown while its moment lasts");
     assert.equal(seen.sent.tag, "SPAN");
     assert.equal(seen.sent.tabIndex, -1);
     assert.equal(seen.sent.words, "Sent");
     assert.equal(seen.sent.color, "rgb(115, 119, 119)");
     assert.equal(seen.sent.cursor, "default");
     assert.notEqual(seen.sent.arrow, seen.sent.color);
-    assert.ok(Math.abs(seen.sentOff) <= 0.5, `centered once Sent has slid: off by ${seen.sentOff}`);
+    assert.ok(Math.abs(seen.sent.off) <= 0.5, `centered while Sent shows: off by ${seen.sent.off}`);
+    assert.ok(Math.abs(seen.sent.width - seen.sentPressed.width) <= 0.5, `Sent ${seen.sent.width} wide against the pressed ${seen.sentPressed.width}`);
+    assert.deepEqual({ tag: seen.sentAfter.tag, state: seen.sentAfter.state }, { tag: "BUTTON", state: seen.sentPressed.state });
+    assert.ok(Math.abs(seen.sentAfter.off) <= 0.5, `centered once the button is back: off by ${seen.sentAfter.off}`);
   });
 
   await t.test("every form of Send's main part keeps the top centered once it has slid there", () => {

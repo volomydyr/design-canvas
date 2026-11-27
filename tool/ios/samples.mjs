@@ -5,13 +5,16 @@
  *
  *   keepSamples({ root, canvasDir, catalog, index, enums })   the file brought up to date: a block written for each new part
  *                          (`draftBlock`), every block of a removed part dropped, every other block kept exactly as it is, so
- *                          a person or an agent who changed a sample keeps that change. Returns `{ text, changed, samples,
- *                          added, dropped, left }`, `samples` by set id: `{ variants: [{ variant, label, fn }], columns, text }`
+ *                          a person or an agent who changed a sample keeps that change; a block the draft wrote with made-up
+ *                          words is written again once the callers hand real ones. Returns `{ text, changed, samples, added,
+ *                          redrafted, dropped, left }`, `samples` by set id: `{ variants: [{ variant, label, fn }], columns, text }`
  *   draftBlock(part, ctx)  a new part's block: its variants from its own code (each case of an enum it takes, with the values
  *                          a case carries; a Bool switch named is...), each call written from its previews' and call sites'
- *                          literal values, else from the parameter's type (a closure does nothing, a binding is constant, a
- *                          string is a literal the app passes for that label somewhere, else the label's words). A part the
- *                          draft cannot write is a `// left:` line with why, and is cut from a screen that draws it
+ *                          literal values, then from what its callers hand it down into the types and cases a value is made
+ *                          of (`fromCallers`), else from the parameter's type (a closure does nothing, a binding is constant,
+ *                          a string is a literal the app passes for that label somewhere, else the label's words). A part the
+ *                          draft cannot write, or whose every word and picture would be made up, is a `// left:` line with
+ *                          why, and is cut from a screen that draws it
  *   readSamples(text)      the blocks of a file
  *   breakBlocks(text, errors)  the blocks the compiler refused, each turned into a `// left:` line with its error and its
  *                          code kept as comments for whoever fixes it; `errors` are `{ line, message }` of samples.swift
@@ -24,7 +27,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { codeOf } from "../lang/raw-controls.mjs";
-import { isLiteral, splitTop, swiftString } from "../lang/swift.mjs";
+import { isLiteral, matchClose, splitTop, swiftString } from "../lang/swift.mjs";
 import { enumFor } from "./catalog.mjs";
 
 /** Where the samples are kept, under design-canvas/. */
@@ -101,6 +104,97 @@ function ownLiteral(part, label) {
   return null;
 }
 
+/* ------------------------------------------------------------------ what the part's own callers hand it */
+
+/** A type whose value a person sees in the picture: words or an image, or a value made of them (a model, a list). */
+const VISIBLE = /^(?:String|LocalizedStringKey|AttributedString|Text|Image)$/;
+const visibleType = (bare) => {
+  const inner = bare.replace(/\?$/, "").replace(/^Optional<([\s\S]+)>$/, "$1").trim();
+  return VISIBLE.test(inner) || /^\[[^:\]]+\]$/.test(inner) || /^[A-Z][\w.]*$/.test(inner) && !/^(?:Int\d*|UInt|Double|CGFloat|Float|TimeInterval|Bool|Color|Font|Alignment|HorizontalAlignment|URL|Date|UUID|Data)$/.test(inner);
+};
+
+/** The case or call a value names first (`.story(...)` is `story`, `CardType.story` is `story`, `true` is `true`). */
+const headOf = (text) => /^(?:[A-Z]\w*\.)*\.?([A-Za-z_]\w*)/.exec(String(text ?? "").trim())?.[1] ?? null;
+
+/**
+ * The argument one step down a caller's value: in `CardContent(title: "x")`, step `{ label: "title", head: "CardContent" }` is
+ * `"x"`. The value must call that type (or its `.init`) or that enum case; null otherwise.
+ */
+function argIn(text, step) {
+  const src = String(text).trim();
+  const code = codeOf(src);
+  const lead = /^(?:[A-Z]\w*\.)*\.?([A-Za-z_]\w*)\s*\(/.exec(code);
+  if (!lead) return null;
+  const wanted = String(step.head ?? "").split(".").pop();
+  if (step.head && lead[1] !== wanted && !(lead[1] === "init" && /^[A-Z]/.test(wanted))) return null;
+  const open = lead[0].length - 1;
+  const close = matchClose(code, open);
+  if (close !== code.length - 1) return null;
+  for (const [s, e] of splitTop(code, open + 1, close)) {
+    const label = /^\s*([A-Za-z_]\w*)\s*:(?!:)/.exec(code.slice(s, e));
+    if (label && label[1] === step.label) return src.slice(s + label[0].length, e).trim();
+  }
+  return null;
+}
+
+/** Whether a caller's value can be written in a sample as it is: it names nothing of the caller's own and is not an action. */
+function writable(text) {
+  const t = String(text ?? "").trim();
+  if (!t || t === "nil" || t.startsWith("{") || t.startsWith("$") || /^\.constant\(/.test(t) || /\\\(|"""|#"/.test(t)) return false;
+  return STATIC_REF.test(t) || selfContained(t);
+}
+
+/**
+ * The value the part's own callers hand it along `trail` (`[{ label }, { label, head }, ...]`, from the call's argument down
+ * into the types and cases it is made of), as Swift text, or null. Callers that match the variant drawn (`ctx.prefer`, by the
+ * case each argument names) come first, then the previews that match, then every other caller and preview; within the first
+ * group that hands one, the value most callers hand wins. A caller's plain name (`title`) is followed to the literal its file
+ * assigns it (`ctx.callerValue`), when there is one. A value made of others (`leaf` false) that the matching callers do pass,
+ * but not in a form a sample can copy, is null: the draft goes into its parts, each taken from the callers again.
+ */
+export function fromCallers(part, trail, ctx, { leaf = true } = {}) {
+  if (!trail || trail.length === 0 || !trail[0].label || ctx.noCallers) return null;
+  const prefer = Object.entries(ctx.prefer ?? {});
+  const fits = (site) => prefer.every(([label, text]) => {
+    const arg = (site.args ?? []).find((one) => one.label === label);
+    return !arg || headOf(arg.text) === headOf(text);
+  });
+  const callers = (part.sites ?? []).filter((one) => one.preview === null || one.preview === undefined);
+  const previews = part.previews ?? [];
+  const tiers = prefer.length > 0 ? [callers.filter(fits), previews.filter(fits), callers.filter((one) => !fits(one)), previews.filter((one) => !fits(one))] : [callers, previews];
+  let passed = false;
+  for (const [at, tier] of tiers.entries()) {
+    if (at === 2 && passed && !leaf) return null;
+    const counts = new Map();
+    for (const site of tier) {
+      let text = [...(site.args ?? []), ...(site.trailing ?? [])].find((one) => one.label === trail[0].label)?.text ?? null;
+      for (const step of trail.slice(1)) text = text === null ? null : argIn(text, step);
+      if (text === null) continue;
+      passed = true;
+      text = text.trim();
+      if (/^(?:self\.)?[a-z_]\w*$/.test(text) && ctx.callerValue) text = ctx.callerValue(site, text.replace(/^self\./, "")) ?? text;
+      if (!writable(text)) continue;
+      /* Written on one line, as every sample call is; no literal it may hold spans lines (`writable`). */
+      text = text.replace(/\s*\n\s*/g, " ");
+      counts.set(text, (counts.get(text) ?? 0) + 1);
+    }
+    if (counts.size > 0) return [...counts].reduce((best, one) => (one[1] > best[1] ? one : best))[0];
+  }
+  return null;
+}
+
+/** Counts what a sample shows: a value the app hands (`real`) or one the draft made up (`standIn`, its text kept in `words`). */
+const sawReal = (ctx) => {
+  if (ctx.tally) ctx.tally.real += 1;
+};
+const sawStandIn = (ctx, text) => {
+  if (!ctx.tally) return text;
+  ctx.tally.standIn += 1;
+  ctx.tally.words.add(text);
+  return text;
+};
+const newTally = (from = null) => ({ real: from?.real ?? 0, standIn: from?.standIn ?? 0, words: new Set(from?.words ?? []) });
+
 /** A closure that does nothing, taking as many values as its type says. */
 function closureOf(type) {
   const head = /^\s*(?:@\w+\s+)*\(([^)]*)\)\s*(?:async\s+)?(?:throws\s+)?->/.exec(type);
@@ -120,11 +214,18 @@ export function valueFor(param, part, ctx, depth = 0) {
   const label = param.label ?? param.name;
   const type = String(param.type ?? "").trim();
   const own = label ? ownLiteral(part, label) : null;
-  if (own && !/^\.constant\(/.test(own)) return own;
-  return standIn(type, label, part, ctx, depth);
+  if (own && !/^\.constant\(/.test(own)) {
+    if (visibleType(type.replace(/^@\w+\s+/, "").trim()) && /["']/.test(own)) sawReal(ctx);
+    return own;
+  }
+  return standIn(type, label, part, ctx, depth, label ? [{ label }] : null);
 }
 
-function standIn(type, label, part, ctx, depth) {
+/**
+ * The type's value for a label: what the part's callers hand it along `trail` (`fromCallers`), else a literal the app hands that
+ * label elsewhere, else a stand-in made from the type and the label's words.
+ */
+function standIn(type, label, part, ctx, depth, trail = null) {
   const bare = type.replace(/^@\w+\s+/, "").trim();
   const binding = /^Binding<([\s\S]+)>$/.exec(bare);
   if (binding) {
@@ -134,16 +235,35 @@ function standIn(type, label, part, ctx, depth) {
     return inner === null ? null : `.constant(${inner})`;
   }
   if (isClosure(bare)) return viewClosure(bare) ? "{ DesignCanvasSampleContent() }" : closureOf(bare);
+  if (!/^Bool$/.test(bare)) {
+    const leaf = /^(?:String|LocalizedStringKey|AttributedString|Text|Image|Int\d*|UInt|Double|CGFloat|Float|TimeInterval|Color|Font|Alignment|HorizontalAlignment|URL|Date|UUID|Data)\??$/.test(bare);
+    const real = fromCallers(part, trail, ctx, { leaf });
+    if (real !== null) {
+      if (visibleType(bare)) sawReal(ctx);
+      return real;
+    }
+  }
   if (/\?$/.test(bare) || /^Optional</.test(bare)) {
     const known = ctx.literals?.get(label)?.find((one) => one !== "nil");
     /* An optional's stand-in is nothing, unless the app hands that label something (an icon's name). */
-    return known && /icon|image|symbol/i.test(label ?? "") ? known : "nil";
+    if (known && /icon|image|symbol/i.test(label ?? "")) {
+      sawReal(ctx);
+      return known;
+    }
+    return "nil";
   }
   /* What another part is handed under a plain label (`text`, `title`) says nothing about this one: only a specific label's
      value (an icon's asset name, a condition) is taken from elsewhere. */
   const known = GENERIC_LABELS.has(label) ? undefined : ctx.literals?.get(label)?.[0];
-  if (/^String$/.test(bare) && part.job === "button" && /^(?:text|title|label)$/.test(label ?? "")) return swiftString("Continue");
-  if (/^String$/.test(bare)) return known ?? swiftString(WORDS[label] ?? capital(words(label ?? "text")));
+  /* A button's own word reads as a real one: it is not counted as made up. */
+  if (/^(?:String|LocalizedStringKey)$/.test(bare) && part.job === "button" && /^(?:text|title|label)$/.test(label ?? "")) return swiftString("Continue");
+  if (/^(?:String|LocalizedStringKey)$/.test(bare)) {
+    if (known) {
+      sawReal(ctx);
+      return known;
+    }
+    return sawStandIn(ctx, swiftString(WORDS[label] ?? capital(words(label ?? "text"))));
+  }
   if (/^(?:Int|Int\d+|UInt)$/.test(bare)) return known ?? (/total|count|steps|max/i.test(label ?? "") ? "5" : /current|index|selected/i.test(label ?? "") ? "2" : "1");
   if (/^(?:Double|CGFloat|Float|TimeInterval)$/.test(bare)) return known ?? (/delay|duration/i.test(label ?? "") ? "0" : /size/i.test(label ?? "") ? "44" : /progress|fraction|value/i.test(label ?? "") ? "0.4" : "16");
   if (/^Bool$/.test(bare)) return "false";
@@ -151,7 +271,10 @@ function standIn(type, label, part, ctx, depth) {
   if (/^Font$/.test(bare)) return known ?? ".body";
   if (/^Alignment$/.test(bare)) return ".center";
   if (/^HorizontalAlignment$/.test(bare)) return ".center";
-  if (/^Image$/.test(bare)) return 'Image(systemName: "photo")';
+  if (/^Image$/.test(bare)) {
+    sawStandIn(ctx, '"photo"');
+    return 'Image(systemName: "photo")';
+  }
   /* A file on the phone, written when the sample is drawn: a part that opens what a URL holds (a file preview) needs a real file,
      never an address on the web. */
   if (/^URL$/.test(bare)) return '{ () -> URL in let url = FileManager.default.temporaryDirectory.appendingPathComponent("Blood test results.txt"); try? Data("Blood test results\\nCholesterol: 182 mg/dL\\nGlucose: 94 mg/dL\\n".utf8).write(to: url); return url }()';
@@ -172,7 +295,7 @@ function standIn(type, label, part, ctx, depth) {
     const plain = found.cases.find((one) => one.params.length === 0);
     if (plain) return `.${plain.name}`;
     const first = found.cases[0];
-    const args = caseArgs(first, part, ctx, depth + 1);
+    const args = caseArgs(first, part, ctx, depth + 1, trail);
     return args === null ? null : `.${first.name}(${args})`;
   }
   /* A type the app declares: its own sample member when it has one, else its memberwise initializer, two levels deep. */
@@ -185,12 +308,15 @@ function standIn(type, label, part, ctx, depth) {
     }
   const declared = ctx.types?.get(named);
   if (declared && depth < 3) {
-    if (declared.sample) return `${named}.${declared.sample}`;
+    if (declared.sample) {
+      sawReal(ctx);
+      return `${named}.${declared.sample}`;
+    }
     if (declared.params) {
       const args = [];
       for (const one of declared.params) {
         if (one.default !== null && one.default !== undefined) continue;
-        const value = standIn(String(one.type ?? ""), one.label ?? one.name, part, ctx, depth + 1);
+        const value = standIn(String(one.type ?? ""), one.label ?? one.name, part, ctx, depth + 1, trail && one.label ? [...trail, { label: one.label, head: named }] : null);
         if (value === null) return null;
         args.push(one.label ? `${one.label}: ${value}` : value);
       }
@@ -201,11 +327,11 @@ function standIn(type, label, part, ctx, depth) {
 }
 
 /** The values one enum case carries, written for the call (`title: "Continue"`), its defaults left out; null when one cannot be. */
-function caseArgs(one, part, ctx, depth) {
+function caseArgs(one, part, ctx, depth, trail = null) {
   const args = [];
   for (const param of one.params) {
     if (param.default !== null) continue;
-    const value = standIn(param.type, param.label, part, ctx, depth);
+    const value = standIn(param.type, param.label, part, ctx, depth, trail && param.label ? [...trail, { label: param.label, head: one.name }] : null);
     if (value === null) return null;
     args.push(param.label ? `${param.label}: ${value}` : value);
   }
@@ -248,9 +374,12 @@ function variantsOf(part, params, ctx) {
         for (const inner of nestedCases) {
           const args = [];
           let ok = true;
+          /* What this case shows, counted for its variant; its values taken from the callers that pass this case. */
+          const tally = newTally();
+          const here = { ...ctx, tally, prefer: { [name]: `.${one.name}` } };
           for (const p of one.params) {
             if (p.default !== null && p !== nested) continue;
-            const value = p === nested ? `.${inner.name}` : standIn(p.type, p.label, part, ctx, 1);
+            const value = p === nested ? `.${inner.name}` : standIn(p.type, p.label, part, here, 1, name && p.label ? [{ label: name }, { label: p.label, head: one.name }] : null);
             if (value === null) {
               ok = false;
               break;
@@ -258,7 +387,7 @@ function variantsOf(part, params, ctx) {
             args.push(p.label ? `${p.label}: ${value}` : value);
           }
           if (!ok) continue;
-          values.push({ id: slug(inner ? `${one.name}-${inner.name}` : one.name), label: capital(words(inner ? `${one.name} ${inner.name}` : one.name)), text: `.${one.name}(${args.join(", ")})` });
+          values.push({ id: slug(inner ? `${one.name}-${inner.name}` : one.name), label: capital(words(inner ? `${one.name} ${inner.name}` : one.name)), text: `.${one.name}(${args.join(", ")})`, tally });
         }
       }
       if (values.length > 0) keys.push({ name, values, from: "enum" });
@@ -277,7 +406,13 @@ function variantsOf(part, params, ctx) {
           continue;
         }
         const plain = combo.id === "default";
-        next.push({ id: plain ? value.id : `${combo.id}-${value.id}`, label: plain ? value.label : `${combo.label}, ${value.label.toLowerCase()}`, set: { ...combo.set, [key.name]: value.text } });
+        const tally = newTally(combo.tally);
+        if (value.tally) {
+          tally.real += value.tally.real;
+          tally.standIn += value.tally.standIn;
+          for (const word of value.tally.words) tally.words.add(word);
+        }
+        next.push({ id: plain ? value.id : `${combo.id}-${value.id}`, label: plain ? value.label : `${combo.label}, ${value.label.toLowerCase()}`, set: { ...combo.set, [key.name]: value.text }, tally });
       }
     combos = next;
   }
@@ -429,12 +564,18 @@ export function draftBlock(part, ctx) {
   /* A part with no variant and a preview that names nothing of its file is drawn as its preview draws it. */
   const preview = variants.length === 1 && variants[0].id === "default" ? (part.previews ?? []).find((one) => !one.unsure && one.text && one.trailing?.length === 0 && selfContained(one.text) && one.text.startsWith(`${part.name}(`)) : null;
   const written = [];
+  const standIns = new Set();
+  const wrote = new Set();
   let why = null;
+  let allStandIn = false;
   for (const variant of variants) {
     let body;
     if (preview) body = (ctx.callText?.(preview) ?? preview.text).replace(/\n\s*/g, " ");
     else {
-      const got = argsFor(part, params, variant.set, ctx, switchKeys);
+      const tally = newTally(variant.tally);
+      const got = argsFor(part, params, variant.set, { ...ctx, tally, prefer: variant.set }, switchKeys);
+      for (const word of tally.words) standIns.add(word);
+      for (const one of stringsOf((got.args ?? []).join(", "))) wrote.add(one);
       if (!got.args) {
         why = got.why;
         continue;
@@ -443,12 +584,18 @@ export function draftBlock(part, ctx) {
         why = "it only arranges content it is handed, and its sample would show stand-in boxes, never the app's own content: listed, not drawn";
         continue;
       }
+      /* Made-up words and pictures alone would only confuse: the part is listed until a caller hands it real ones. */
+      if (tally.real === 0 && tally.standIn > 0) {
+        why = "every word and picture its sample would show is made up, since no caller in the app hands it real ones: listed, not drawn";
+        allStandIn = true;
+        continue;
+      }
       body = callOf(part.name, got.args);
     }
     const view = withEnvironment(part.kind === "view" ? body : dressedBy(part, body, ctx), part, ctx);
     written.push({ variant: variant.id, label: variant.label, fn: fnName(part.id, variant.id), view });
   }
-  if (written.length === 0) return left(why ?? "no sample could be written for it");
+  if (written.length === 0) return { ...left(why ?? "no sample could be written for it"), standIns: [...standIns], wrote: [...wrote], allStandIn: allStandIn && why?.startsWith("every word") };
   const lines = [head];
   for (const one of written) {
     lines.push(`  // sample: ${part.id}/${one.variant} ${swiftString(one.label)}`);
@@ -456,7 +603,29 @@ export function draftBlock(part, ctx) {
     lines.push(`    AnyView(${one.view})`);
     lines.push("  }");
   }
-  return { text: `${lines.join("\n")}\n`, variants: written.map(({ variant, label, fn }) => ({ variant, label, fn })), why: null };
+  return { text: `${lines.join("\n")}\n`, variants: written.map(({ variant, label, fn }) => ({ variant, label, fn })), why: null, standIns: [...standIns], wrote: [...wrote] };
+}
+
+/** The string literals of a block's code, its comment lines left out. */
+const stringsOf = (text) =>
+  String(text ?? "")
+    .split("\n")
+    .filter((line) => !/^\s*\/\//.test(line))
+    .flatMap((line) => line.match(/"(?:[^"\\]|\\.)*"/g) ?? []);
+
+/**
+ * Whether a kept block is one the draft wrote with made-up words that a fresh draft (`fresh`) now replaces: it holds at least one
+ * word the draft makes up for this part, and every word in it is one the draft writes, made up or from the code. A block someone
+ * gave words of their own holds a word no draft writes, so it is kept.
+ */
+function draftedWithStandIns(had, part, ctx, fresh) {
+  if (fresh.text === had.text) return false;
+  const strings = stringsOf(had.text);
+  const old = draftBlock(part, { ...ctx, noCallers: true });
+  const madeUp = new Set([...(old.standIns ?? []), ...(fresh.standIns ?? [])]);
+  if (!strings.some((one) => madeUp.has(one))) return false;
+  const known = new Set([...madeUp, ...(old.wrote ?? []), ...(fresh.wrote ?? []), ...stringsOf(old.text), ...stringsOf(fresh.text)]);
+  return strings.every((one) => known.has(one));
 }
 
 /* ------------------------------------------------------------------ the file */
@@ -548,6 +717,7 @@ export function keepSamples({ canvasDir, catalog, ctx, file = path.join(canvasDi
   const blocks = [];
   const samples = new Map();
   const added = [];
+  const redrafted = [];
   const left = [];
   for (const part of catalog.parts) {
     const had = kept.get(part.id);
@@ -555,8 +725,14 @@ export function keepSamples({ canvasDir, catalog, ctx, file = path.join(canvasDi
     /* A kept block still drawn on stand-in content, where a fresh draft finds nothing of its own to show, is written again (a
        block someone gave real content keeps it): its picture would only be grey boxes. */
     const standIn = had && had.name === part.name && STAND_IN_CONTENT.test(had.text) ? draftBlock(part, ctx) : null;
+    /* A kept block the draft wrote with made-up words is written again once the app's callers hand real ones (or, when none
+       does, listed like any sample made only of made-up words); a block someone gave words of their own is kept. */
+    const fresh = had && had.name === part.name && !standIn && had.variants.length > 0 ? draftBlock(part, ctx) : null;
     if (standIn && standIn.variants.length === 0) block = { id: part.id, text: standIn.text, variants: [], left: standIn.why };
-    else if (had && had.name === part.name) block = had;
+    else if (fresh && (fresh.variants.length > 0 || fresh.allStandIn) && draftedWithStandIns(had, part, ctx, fresh)) {
+      block = { id: part.id, text: fresh.text, variants: fresh.variants, left: fresh.why };
+      redrafted.push(part.id);
+    } else if (had && had.name === part.name) block = had;
     else {
       const draft = draftBlock(part, ctx);
       block = { id: part.id, text: draft.text, variants: draft.variants, left: draft.why };
@@ -568,7 +744,7 @@ export function keepSamples({ canvasDir, catalog, ctx, file = path.join(canvasDi
   }
   const dropped = [...kept.keys()].filter((id) => !catalog.parts.some((one) => one.id === id));
   const text = fileText(blocks);
-  return { text, changed: text !== before, samples, added, dropped, left };
+  return { text, changed: text !== before, samples, added, redrafted, dropped, left };
 }
 
 /**

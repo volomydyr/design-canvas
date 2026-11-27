@@ -101,6 +101,7 @@ import {
   markReviewed,
   unmarkReviewed,
   markViewed,
+  onWaitingChanged,
   loadShots,
   loadSystem,
   loadCleanup,
@@ -768,15 +769,16 @@ export function CanvasView({
   const [system, setSystem] = useState<SystemManifest | null>(null);
   /**
    * The device the Design System's parts are drawn for: the manifest's `device` (a phone or tablet app's parts), else the desktop.
-   * The Design System canvas declares no screens, so it opens on that device once its manifest arrives. Its parts sit on that
-   * device alone, so a kept device without them (one kept before the manifest named its device, or one pressed before a reload)
-   * gives way to it, and the kept zoom and point, taken on the other device, are dropped with it.
+   * The Design System canvas declares no screens. A phone or tablet app's parts (a manifest that names its device) sit on that
+   * device alone, so it opens there once its manifest arrives, a kept device without them included, and the kept zoom and point,
+   * taken on the other device, are dropped with it. A desktop app's manifest names no device: its kept place stands, an empty
+   * device included, as on every other canvas.
    */
   const partsDevice: CanvasDevice = system?.device ?? "desktop";
   const [openedOnParts, setOpenedOnParts] = useState(false);
   if (!openedOnParts && declaration.system && system) {
     setOpenedOnParts(true);
-    if (device !== partsDevice) {
+    if (system.device && device !== system.device) {
       restoring.current = null;
       setDevice(partsDevice);
     }
@@ -1188,7 +1190,9 @@ export function CanvasView({
           return [one.slug, { fresh: found.fresh.length, changed: found.changed.length, comments: found.comments }] as const;
         }),
       ).catch(() => null);
-      if (!alive || !counts || round.holds()) return;
+      /* Not held by this canvas's round: the freeze keeps this canvas's own data still while its agent works, and the other
+         canvases' marks are only a status, which must follow what the reviewer did there. */
+      if (!alive || !counts) return;
       const next = Object.fromEntries(counts);
       setElsewhere((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
     };
@@ -1204,10 +1208,15 @@ export function CanvasView({
       if (document.visibilityState === "visible") look();
     };
     document.addEventListener("visibilitychange", onVisible);
+    /* A change this page made to another canvas's waiting screens is read at once. */
+    const stopHearing = onWaitingChanged((slug) => {
+      if (alive && others.some((one) => one.slug === slug)) void lookElsewhere();
+    });
     return () => {
       alive = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      stopHearing();
     };
   }, [canvas, siblings, partsPictured]);
   /* This canvas's own row reads its live queues. */

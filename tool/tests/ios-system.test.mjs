@@ -616,7 +616,7 @@ test("an app that keeps itself light has no Dark column, and says why; a part th
   const root = project({
     ...APP,
     "App/Main.swift": "import SwiftUI\n@main struct DemoApp: App {\n  init() { UIWindow.appearance().overrideUserInterfaceStyle = .light }\n  var body: some Scene { WindowGroup { Text(\"a\") } }\n}\n",
-    "App/Components/ConditionsSheet.swift": "import SwiftUI\nstruct ConditionsSheet: View {\n  let title: String\n  var body: some View { ScrollView { Text(title) } }\n}\n",
+    "App/Components/ConditionsSheet.swift": "import SwiftUI\nstruct ConditionsSheet: View {\n  let title: String\n  var body: some View { ScrollView { Text(title) } }\n}\n#Preview { ConditionsSheet(title: \"Your conditions\") }\n",
   });
   const index = indexOf(root);
   const catalog = swiftCatalog(root, index, { compiled: null });

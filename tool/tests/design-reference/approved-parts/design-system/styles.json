@@ -15,10 +15,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 274,
-      "y": 250.5,
-      "w": 1052,
-      "h": 629
+      "x": 120,
+      "y": 449.7,
+      "w": 1360,
+      "h": 463.4
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -52,10 +52,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 346,
-      "y": 510.5,
-      "w": 452,
-      "h": 44
+      "x": 173.04,
+      "y": 641.25,
+      "w": 591.34,
+      "h": 32.42
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -89,10 +89,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 346,
-      "y": 519.3,
-      "w": 66,
-      "h": 26.39
+      "x": 173.04,
+      "y": 647.73,
+      "w": 48.62,
+      "h": 19.44
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -127,10 +127,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 346,
-      "y": 554.5,
-      "w": 452,
-      "h": 207
+      "x": 173.04,
+      "y": 673.67,
+      "w": 591.34,
+      "h": 152.5
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -164,10 +164,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 466,
-      "y": 578.5,
-      "w": 140,
-      "h": 16
+      "x": 261.45,
+      "y": 691.35,
+      "w": 103.14,
+      "h": 11.79
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -202,10 +202,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 630,
-      "y": 578.5,
-      "w": 140,
-      "h": 16
+      "x": 382.28,
+      "y": 691.35,
+      "w": 103.14,
+      "h": 11.79
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -241,10 +241,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 374,
-      "y": 608.5,
-      "w": 68,
-      "h": 48
+      "x": 193.67,
+      "y": 713.45,
+      "w": 50.1,
+      "h": 35.36
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -278,10 +278,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 374,
-      "y": 624.7,
-      "w": 49.45,
-      "h": 15.59
+      "x": 193.67,
+      "y": 725.39,
+      "w": 36.43,
+      "h": 11.49
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -315,10 +315,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 374,
-      "y": 624.7,
-      "w": 49.45,
-      "h": 15.59
+      "x": 193.67,
+      "y": 725.39,
+      "w": 36.43,
+      "h": 11.49
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -353,10 +353,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 374,
-      "y": 672.5,
-      "w": 396,
-      "h": 1
+      "x": 193.67,
+      "y": 760.6,
+      "w": 291.74,
+      "h": 0.74
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -391,10 +391,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 374,
-      "y": 689.5,
-      "w": 68,
-      "h": 48
+      "x": 193.67,
+      "y": 773.13,
+      "w": 50.1,
+      "h": 35.36
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -428,10 +428,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 374,
-      "y": 705.7,
-      "w": 67.89,
-      "h": 15.59
+      "x": 193.67,
+      "y": 785.06,
+      "w": 50.02,
+      "h": 11.49
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -465,10 +465,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 374,
-      "y": 705.7,
-      "w": 67.89,
-      "h": 15.59
+      "x": 193.67,
+      "y": 785.06,
+      "w": 50.02,
+      "h": 11.49
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -503,10 +503,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 466,
-      "y": 610.5,
-      "w": 118,
-      "h": 44
+      "x": 261.45,
+      "y": 714.92,
+      "w": 86.93,
+      "h": 32.42
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -540,10 +540,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 630,
-      "y": 610.5,
-      "w": 118,
-      "h": 44
+      "x": 382.28,
+      "y": 714.92,
+      "w": 86.93,
+      "h": 32.42
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -577,10 +577,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 466,
-      "y": 691.5,
-      "w": 118,
-      "h": 44
+      "x": 261.45,
+      "y": 774.6,
+      "w": 86.93,
+      "h": 32.42
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -614,10 +614,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 630,
-      "y": 691.5,
-      "w": 118,
-      "h": 44
+      "x": 382.28,
+      "y": 774.6,
+      "w": 86.93,
+      "h": 32.42
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -651,10 +651,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 346,
-      "y": 554.5,
-      "w": 452,
-      "h": 207
+      "x": 173.04,
+      "y": 673.67,
+      "w": 591.34,
+      "h": 152.5
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -688,10 +688,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 346,
-      "y": 554.5,
-      "w": 452,
-      "h": 207
+      "x": 173.04,
+      "y": 673.67,
+      "w": 591.34,
+      "h": 152.5
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -725,10 +725,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 894,
-      "y": 510.5,
-      "w": 360,
-      "h": 44
+      "x": 835.11,
+      "y": 641.25,
+      "w": 591.34,
+      "h": 32.42
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -762,10 +762,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 894,
-      "y": 519.3,
-      "w": 107.98,
-      "h": 26.39
+      "x": 835.11,
+      "y": 647.73,
+      "w": 79.56,
+      "h": 19.44
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -800,10 +800,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 894,
-      "y": 554.5,
-      "w": 360,
-      "h": 126
+      "x": 835.11,
+      "y": 673.67,
+      "w": 591.34,
+      "h": 92.83
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -837,10 +837,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 922,
-      "y": 578.5,
-      "w": 140,
-      "h": 16
+      "x": 855.74,
+      "y": 691.35,
+      "w": 103.14,
+      "h": 11.79
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -875,10 +875,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 1086,
-      "y": 578.5,
-      "w": 140,
-      "h": 16
+      "x": 976.56,
+      "y": 691.35,
+      "w": 103.14,
+      "h": 11.79
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -913,10 +913,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 922,
-      "y": 610.5,
-      "w": 44,
-      "h": 44
+      "x": 855.74,
+      "y": 714.92,
+      "w": 32.42,
+      "h": 32.42
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -950,10 +950,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 1086,
-      "y": 610.5,
-      "w": 44,
-      "h": 44
+      "x": 976.56,
+      "y": 714.92,
+      "w": 32.42,
+      "h": 32.42
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -987,10 +987,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 894,
-      "y": 554.5,
-      "w": 360,
-      "h": 126
+      "x": 835.11,
+      "y": 673.67,
+      "w": 591.34,
+      "h": 92.83
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -1024,10 +1024,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 894,
-      "y": 554.5,
-      "w": 360,
-      "h": 126
+      "x": 835.11,
+      "y": 673.67,
+      "w": 591.34,
+      "h": 92.83
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -1061,10 +1061,10 @@
      "part": "design-system",
      "margin": "0px",
      "box": {
-      "x": 346,
-      "y": 322.5,
-      "w": 395.25,
-      "h": 126
+      "x": 173.04,
+      "y": 502.75,
+      "w": 291.19,
+      "h": 92.83
      },
      "style": {
       "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -1072,6 +1072,44 @@
       "fontWeight": "600",
       "lineHeight": "126px",
       "letterSpacing": "-3px",
+      "color": "rgb(255, 255, 255)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     },
+     "drawnIn": ".SF NS"
+    },
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div > h2 \"Components\"": {
+     "tag": "h2",
+     "text": "Components",
+     "part": "design-system",
+     "margin": "0px",
+     "box": {
+      "x": 120,
+      "y": 216.9,
+      "w": 801.24,
+      "h": 154.71
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "200px",
+      "fontWeight": "600",
+      "lineHeight": "210px",
+      "letterSpacing": "-6px",
       "color": "rgb(255, 255, 255)",
       "backgroundColor": "rgba(0, 0, 0, 0)",
       "backgroundImage": "none",

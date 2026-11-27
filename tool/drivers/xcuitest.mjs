@@ -241,6 +241,12 @@ const LEFT_OUT = new Set(["statusBar", "keyboard", "key", "scrollBar"]);
 const SURFACES = { alert: "alert", sheet: "sheet", dialog: "dialog", popover: "dialog", menu: "menu", drawer: "sheet" };
 /** Element types that hold the screen and are never nodes themselves. */
 const HOLDERS = new Set(["application", "window"]);
+/**
+ * The identifier the canvas's part in the app gives a window while an opaque window above it holds its whole frame
+ * (stubs/ios/DesignCanvas.swift, `DesignCanvasOverlay.coveredWindow`): its nodes are drawn but nobody can see them, so they are
+ * read as `covered` (drivers/tree.mjs).
+ */
+export const COVERED_WINDOW = "design-canvas-covered";
 /** Bars whose own name is the system's ("Toolbar") or repeats their title: their tag is kept, their name and value are not words. */
 const BARS = new Set(["toolbar", "navigationBar", "tabBar"]);
 const SCROLLERS = new Set(["table", "collectionView", "outline", "scrollView", "webView"]);
@@ -319,12 +325,18 @@ export function awayOf(reply) {
 export function treeOf(snapshot) {
   const surfaces = [];
   const nodes = [];
-  const walk = (element, { surface = null, inTabBar = false, inNavBar = false, scroller = null, ownLabel = null } = {}) => {
+  const walk = (element, { surface = null, inTabBar = false, inNavBar = false, scroller = null, ownLabel = null, covered = false } = {}) => {
     if (!element || typeof element !== "object") return;
     const type = String(element.type ?? "other");
     if (LEFT_OUT.has(type) || scrollIndicator(element, scroller)) return;
     const children = Array.isArray(element.children) ? element.children : [];
+    const under = covered || (type === "window" && element.identifier === COVERED_WINDOW);
     if (SURFACES[type]) {
+      /* A surface inside a covered window is not open on the screen anyone sees: its nodes stay on the screen, covered. */
+      if (under) {
+        for (const child of children) walk(child, { surface, inTabBar, inNavBar, covered: under });
+        return;
+      }
       surfaces.push({ role: SURFACES[type], title: given(element.label) ?? given(element.title) });
       const at = surfaces.length - 1;
       for (const child of children) walk(child, { surface: at, inTabBar, inNavBar });
@@ -358,6 +370,7 @@ export function treeOf(snapshot) {
           selected: element.selected === true,
           focused: element.focused === true,
           surface,
+          ...(under ? { covered: true } : {}),
         });
       }
     }
@@ -368,6 +381,7 @@ export function treeOf(snapshot) {
       inNavBar: inNavBar || type === "navigationBar",
       scroller: SCROLLERS.has(type) ? element : null,
       ownLabel: ownName ?? ownLabel,
+      covered: under,
     };
     for (const child of children) walk(child, inside);
   };
@@ -409,9 +423,23 @@ const inside = (a, b, slack = 0.5) => a.x >= b.x - slack && a.y >= b.y - slack &
 const overlap = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) >= OVERLAP && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) >= OVERLAP;
 
 /**
- * The app's report of where its parts sit (`{ w, h, parts: { [name]: [[x, y, w, h]] } }`, points) in drawn-parts.mjs's shape and
- * unit, picture pixels (`scale` pixels per point): `{ drew: { [name]: { boxes } } }`, with `parts: { [set id]: boxes }` once a
- * Design System exists (`names.parts`). A box is kept
+ * One instance in the app's report as a box in points, or null when it is not drawn or not readable. A plain `[x, y, w, h]` is a
+ * box the app saw drawn (a UIKit part, or a runtime from before instances carried their state); `{ box, appeared, visible }` is
+ * a SwiftUI part's instance, drawn only when it has appeared and is not hidden (stubs/ios/DesignCanvas.swift
+ * `DesignCanvasPartBoxes`): a tab kept mounted at opacity 0, a NavigationStack layer under the top one, a view that has gone.
+ */
+export function shownBox(one) {
+  const numbers = Array.isArray(one) ? one : one && typeof one === "object" && Array.isArray(one.box) ? one.box : null;
+  if (!numbers || numbers.length !== 4 || !numbers.every((n) => Number.isFinite(Number(n)))) return null;
+  if (!Array.isArray(one) && (one.appeared === false || one.visible === false)) return null;
+  const [x, y, w, h] = numbers.map(Number);
+  return { x, y, w, h };
+}
+
+/**
+ * The app's report of where its parts sit (`{ w, h, parts: { [name]: [instance] } }`, points; an instance as `shownBox` reads
+ * it) in drawn-parts.mjs's shape and unit, picture pixels (`scale` pixels per point): `{ drew: { [name]: { boxes } } }`, with
+ * `parts: { [set id]: boxes }` once a Design System exists (`names.parts`). An instance not drawn is left out first. A box is kept
  * only when the whole part is on the screen and no press of the screen's tree lies over part of it (a bar drawn over a row): a box
  * a picture can be cut to. Null for no report.
  */
@@ -427,19 +455,18 @@ export function placedDrew(report, { names = {}, tree = null, scale = 1 } = {}) 
   const designSystem = Object.keys(names.parts ?? {}).length > 0;
   for (const [name, list] of Object.entries(report.parts).sort(([a], [b]) => a.localeCompare(b))) {
     if (!Array.isArray(list)) continue;
+    const shown = list.map(shownBox).filter(Boolean);
     const boxes = [];
-    const all = list
-      .filter((one) => Array.isArray(one) && one.length === 4 && one.every((n) => Number.isFinite(Number(n))))
-      .map(([x, y, w, h]) => ({ x: round2(x), y: round2(y), w: round2(w), h: round2(h) }))
+    const all = shown
+      .map(({ x, y, w, h }) => ({ x: round2(x), y: round2(y), w: round2(w), h: round2(h) }))
       .filter((box) => box.w > 0 && box.h > 0 && (screen.w <= 0 || inside(box, screen, EDGE)) && !covered(box))
       .sort((a, b) => a.y - b.y || a.x - b.x);
     for (const box of all) if (boxes.length < BOXES_PER_SHOT && !boxes.some((one) => inside(box, one, 0))) boxes.push(box);
     if (boxes.length === 0) {
       /* A part only partly on screen (a section taller than it, a bar past its edge) is no picture to cut, but it is drawn on this
          screen: its visible part, for Where It's Used. */
-      const partial = list
-        .filter((one) => Array.isArray(one) && one.length === 4 && one.every((n) => Number.isFinite(Number(n))))
-        .map(([x, y, w, h]) => clip({ x: Number(x), y: Number(y), w: Number(w), h: Number(h) }, screen))
+      const partial = shown
+        .map((box) => clip(box, screen))
         .filter((box) => box && box.w > 0 && box.h > 0 && screen.w > 0)
         .slice(0, BOXES_PER_SHOT);
       if (partial.length > 0) drew[name] = { boxes: [], partial: partial.map(inPixels) };

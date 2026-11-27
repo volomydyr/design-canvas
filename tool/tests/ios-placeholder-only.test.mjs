@@ -20,7 +20,9 @@ test("a container part with only a content closure gets no sample", () => {
 });
 
 test("a part handed words keeps its sample", () => {
-  const part = { id: "info-card", name: "InfoCard", file: "Views/InfoCard.swift", kind: "view", alone: true, params: [[{ label: "title", name: "title", type: "String" }, { label: "content", name: "content", type: "@ViewBuilder () -> Content" }]] };
+  /* Its words come from a caller: a part whose only words are made up is listed, not drawn (ios-sample-words.test.mjs). */
+  const sites = [{ file: "Views/Home.swift", line: 4, in: "Home", preview: null, args: [{ label: "title", text: '"Upcoming visits"', value: { kind: "string", value: "Upcoming visits" } }], trailing: [] }];
+  const part = { id: "info-card", name: "InfoCard", file: "Views/InfoCard.swift", kind: "view", alone: true, sites, params: [[{ label: "title", name: "title", type: "String" }, { label: "content", name: "content", type: "@ViewBuilder () -> Content" }]] };
   const block = draftBlock(part, { enums: {}, literals: new Map(), types: new Map() });
   assert.equal(block.variants.length, 1);
 });

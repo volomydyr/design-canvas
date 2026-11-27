@@ -150,10 +150,13 @@ describe("Send to Agent's two parts and its menu", () => {
     vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn(async () => {}) } });
     render(["c1"]);
     act(() => more().click());
+    expect(summary()).toBe("1 comment to send");
     await act(async () => (host.querySelector("[data-canvas-send-copy]") as HTMLButtonElement).click());
-    expect(rows()).toEqual(["Copied", "Clear Unsent"]);
+    /* Copied is handed over through the chat: no longer to send, and not unsent, so Clear Unsent goes. */
+    expect(rows()).toEqual(["Copied"]);
+    expect(summary()).toBe("1 comment copied");
     await act(async () => vi.advanceTimersByTime(COPIED_MS + 50));
-    expect(rows()).toEqual(["Copy Prompt", "Clear Unsent"]);
+    expect(rows()).toEqual(["Copy Prompt"]);
     expect(menu()?.getAttribute("data-open")).toBe("true");
     expect(posts(fetch).map(([, init]) => JSON.parse(String((init as RequestInit).body)))).toEqual([{ handoff: "copy" }]);
   });
@@ -179,5 +182,35 @@ describe("Send to Agent's two parts and its menu", () => {
     await act(async () => vi.advanceTimersByTime(50));
     expect(clear()).toBeNull();
     expect(rows()).toEqual(["Copy Prompt"]);
+  });
+
+  it("a comment a Copy or a kept Send already stamped is not to send and offers no Clear, wherever the stamp came from", async () => {
+    pending(false);
+    const clear = () => host.querySelector("[data-canvas-send-clear]") as HTMLButtonElement | null;
+    /* Stamped by the server (a Copy in another browser, or a Send no agent was waiting for), with nothing in this browser. */
+    render(["c1"], [], { c1: "2026-11-09T11:00:00Z" });
+    act(() => more().click());
+    await act(async () => vi.advanceTimersByTime(50));
+    expect(summary()).not.toContain("to send");
+    expect(summary()).toBe("Sent: 1 comment");
+    expect(clear()).toBeNull();
+    /* Copied in this browser: said as a copy. */
+    act(() => root.unmount());
+    root = createRoot(host);
+    window.localStorage.setItem("design-canvas:handed-off:trips", JSON.stringify({ ids: ["c1@2026-11-09T10:00:00Z"], summary: "1 comment", outcome: "copied" }));
+    render(["c1"], [], { c1: "2026-11-09T11:00:00Z" });
+    act(() => more().click());
+    await act(async () => vi.advanceTimersByTime(50));
+    expect(summary()).toBe("1 comment copied");
+    expect(clear()).toBeNull();
+    /* A new comment beside the copied one: only it is to send, and only it is cleared. */
+    act(() => root.unmount());
+    root = createRoot(host);
+    render(["c1", "c2"], [], { c1: "2026-11-09T11:00:00Z" });
+    act(() => more().click());
+    await act(async () => vi.advanceTimersByTime(50));
+    expect(summary()).toBe("1 comment to send");
+    await act(async () => clear()!.click());
+    expect(clear()?.textContent?.trim()).toBe("Clear 1 unsent comment?");
   });
 });

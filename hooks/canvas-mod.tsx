@@ -539,7 +539,7 @@ export const register: Register = on => {
     /* The person's own prompt: a finished round has been seen. */
     if (e.origin?.kind !== 'plugin' && done) {
       done = null
-      void publish($)
+      void publish($).catch(() => undefined)
     }
     return next(e)
   })
