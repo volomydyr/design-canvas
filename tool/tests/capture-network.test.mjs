@@ -1,21 +1,21 @@
 /**
- * Tests for what the capture does with `network` rules, selector steps and broken pictures, on REAL pages: the real `capture.mjs`,
+ * Tests for what the capture does with `network` rules, selector steps and broken pictures, on real pages: the real `capture.mjs`,
  * `preflight.mjs`, `round.mjs` and `capture-run.mjs`, run as child processes in a scratch project, against a fixture app and a fake
  * GraphQL API (`fixture-app.mjs`). It proves:
  *
  *   - a held, failed and answered request each photograph the state they say, and the same route with no rule is the live page
- *   - four frames of ONE route run at once in lanes, and one frame's held request reaches no other frame (a held request never
+ *   - four frames of one route run at once in lanes, and one frame's held request reaches no other frame (a held request never
  *     reaches the server at all, not even when its page closes, and the second pass starts on a clean page)
  *   - every save is aborted (the context's write guard), and a frame can answer a save with a refusal instead
  *   - an answer carries the CORS headers when the API is on another origin
- *   - a rule the page never asks for FAILS the frame, in the capture and in the preflight's live pass, and a hold does not wait out
+ *   - a rule the page never asks for fails the frame, in the capture and in the preflight's live pass, and a hold does not wait out
  *     the loading placeholders it asked for
  *   - the wait for data that arrives with no skeleton and no claim (the quiet wait), and `--no-network-wait` switching it off
  *   - a step that cannot be done is listed apart (`  !`), never queued for the second pass
  *   - the broken-shot guard keeps a picture of a page that did not arrive out of a canvas, and lets a real redesign through
- *   - THE SAME FRAMES from every way the capture runs: the declaration read from the dump (`--screens-file`) or from the served
- *     route, with and without the warm pass, through `round.mjs` (the DEV path: preflight, then capture) and through `capture-run.mjs`
- *     (the PRODUCTION path: the dump, no warm pass), with `--lanes` reaching the capture from both
+ *   - the same frames from every way the capture runs: the declaration read from the dump (`--screens-file`) or from the served
+ *     route, with and without the warm pass, through `round.mjs` (the dev path: preflight, then capture) and through `capture-run.mjs`
+ *     (the production path: the dump, no warm pass), with `--lanes` reaching the capture from both
  *
  * They need Playwright and esbuild, which a project carries and the skill does not: point CANVAS_TEST_PROJECT at a project that has
  * both (only its node_modules is used, read only) and they run; without it they are skipped, by name, never silently.
@@ -23,13 +23,11 @@
  *   CANVAS_TEST_PROJECT=/path/to/project node --test tool/tests/capture-network.test.mjs
  *
  * Nothing here touches a dev server: the fixture app is a throwaway server on a port the system picks.
- *
- * NOT INSTALLED into a project: the installer copies only the files it lists.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -39,6 +37,7 @@ import { fileURLToPath } from "node:url";
 
 import { NEAR_EMPTY_CHARS, SHRINK_RATIO } from "../shot-guard.mjs";
 import { startFixture } from "./fixture-app.mjs";
+import { stopCanvasServer, toolArgs } from "./skill-tools.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL = path.join(HERE, "..", "..");
@@ -67,7 +66,7 @@ before(async () => {
 after(() => fixture?.close());
 const base = () => `http://127.0.0.1:${fixture.port}`;
 
-/** The fixture as its OWN process, which is what a server `capture-run.mjs --reuse` is pointed at looks like, with HTTP control endpoints. */
+/** The fixture as its own process, which is what a server `capture-run.mjs --reuse` is pointed at looks like, with HTTP control endpoints. */
 async function startChild() {
   const child = spawn(process.execPath, [path.join(HERE, "fixture-app.mjs"), "0"], { stdio: ["ignore", "pipe", "inherit"] });
   const port = await new Promise((resolve, reject) => {
@@ -89,18 +88,16 @@ async function startChild() {
 
 /* ------------------------------------------------------------------ a scratch project, and runs of the real tools */
 
-/** A project with the skill's tools installed the way the installer lays them out, and the prototype's node_modules beside it. */
+/** A project whose `design-canvas/` folder holds only its data (the tools run from the skill), and the test project's node_modules. */
 function makeProject() {
   const dir = scratch();
   symlinkSync(path.join(PROJECT, "node_modules"), path.join(dir, "node_modules"));
   const canvas = path.join(dir, "design-canvas");
   mkdirSync(path.join(canvas, "project"), { recursive: true });
-  for (const file of readdirSync(TOOL)) if (file.endsWith(".mjs")) copyFileSync(path.join(TOOL, file), path.join(canvas, file));
-  cpSync(path.join(SKILL, "core"), path.join(canvas, "core"), { recursive: true, filter: (source) => !source.includes("__tests__") });
   return { dir, canvas };
 }
 
-/* Labels follow the canvas's own copy rules (Title Case), because the preflight checks them. */
+/* Labels in Title Case, as an author writes them. */
 const titleCase = (id) => id.split("-").map((word) => `${word[0].toUpperCase()}${word.slice(1)}`).join(" ");
 const screen = (id, route, extra = {}) => ({
   id,
@@ -129,22 +126,25 @@ function writeFlows(project, canvases) {
 
 /** `dump-screens.mjs` run for real, which is how `capture-run.mjs` and `round.mjs` give the capture its declaration. */
 function dump(project, slug) {
-  const result = spawnSync(process.execPath, [path.join(project.canvas, "dump-screens.mjs"), "--canvas", slug], { cwd: project.dir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const result = spawnSync(process.execPath, toolArgs("dump-screens.mjs", project.dir, ["--canvas", slug]), { cwd: project.dir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   assert.equal(result.status, 0, `dump-screens failed: ${result.stderr}`);
   const file = path.join(project.dir, `${slug}.screens.json`);
   writeFileSync(file, result.stdout);
   return { file, json: JSON.parse(result.stdout) };
 }
 
-/** One of the tools run for real. Asynchronous, because the in-process fixture lives in THIS process and must stay free to answer. */
+/** One of the tools run for real. Asynchronous, because the in-process fixture lives in this process and must stay free to answer. */
+/** A tool run: resolves to `{ code, out }` once it exits; `soFar()` is what it printed until now, for a test that waits on a line. */
 function runTool(project, script, args, env = {}) {
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(project.canvas, script), ...args], { cwd: project.dir, env: { ...process.env, ...env } });
-    let out = "";
+  let out = "";
+  const run = new Promise((resolve) => {
+    const child = spawn(process.execPath, toolArgs(script, project.dir, args), { cwd: project.dir, env: { ...process.env, ...env } });
     child.stdout.on("data", (chunk) => (out += chunk));
     child.stderr.on("data", (chunk) => (out += chunk));
     child.on("close", (code) => resolve({ code, out }));
   });
+  run.soFar = () => out;
+  return run;
 }
 const capture = (project, slug, extra = [], env = {}) =>
   runTool(project, "capture.mjs", ["--canvas", slug, "--url", base(), "--no-login-check", "--delta-out", path.join(project.dir, "delta"), ...extra], env);
@@ -152,20 +152,26 @@ const capture = (project, slug, extra = [], env = {}) =>
 const manifestOf = (project, slug) => JSON.parse(readFileSync(path.join(project.canvas, "shots", slug, "manifest.json"), "utf8"));
 const shotOf = (manifest, id) => manifest.shots.find((one) => one.screenId === id);
 const claimsMet = (shot) => shot.claims.every((one) => one.met);
-const resultLine = (out, id) => out.split("\n").find((line) => new RegExp(`^(ok  |FAIL|STEP|hold|KEPT) ${id}\\b`).test(line)) ?? "";
+/* The frame's final line (ok, FAIL, STEP, KEPT) when it has one, else its first `hold` notice: a frame held for a second pass prints
+   the notice first and its result after. */
+const resultLine = (out, id) => {
+  const lines = out.split("\n");
+  const final = lines.find((line) => new RegExp(`^(ok  |FAIL|STEP|KEPT) ${id}\\b`).test(line));
+  return final ?? lines.find((line) => new RegExp(`^hold ${id}\\b`).test(line)) ?? "";
+};
 
 /* ------------------------------------------------------------------ the frames */
 
 const LIST_EMPTY = { taskList: { data: [], totalRecords: 0 } };
 /**
- * The frames. ONE ADDRESS FOR EVERY TASKS FRAME unless `distinct` is set, which is the real case (a loading, an empty and a failed list
- * share a route) and the one that found a held request reaching the server when its page closed: with a `?frame=` on each route that
- * never showed. `distinct` puts the frame's name in the address, so the API's log can say WHICH frame asked.
+ * The frames. One address for every tasks frame unless `distinct` is set: the shared address is the real case (a loading, an empty
+ * and a failed list share a route), and the one where a held request could reach the server as its page closed. `distinct` puts the
+ * frame's name in the address, so the API's log can say which frame asked.
  */
 const frames = ({ distinct = false } = {}) => {
   const tasks = (frame) => (distinct ? `/tasks?frame=${frame}` : "/tasks");
   return [
-    /* The live frame is FIRST on purpose: the capture opens the first frame's route bare, with no rules, to see a sign-in redirect (the
+    /* The live frame is first on purpose: the capture opens the first frame's route bare, with no rules, to see a sign-in redirect (the
        login probe), and the warm pass opens every route bare to make a dev server compile it. Both ask the real server by design; a
        frame's own page is what carries its rules. */
     screen("tasks-live", tasks("live"), { expect: ["Task 1", "Task 2"] }),
@@ -200,7 +206,7 @@ needsProject("the capture holds, fails and answers a frame's data, runs frames o
   writeFlows(project, { fixture: withWrites([...frames(), ...BAD]) });
   const { file, json } = dump(project, "fixture");
 
-  /* THE DECLARATION REACHES THE CAPTURE WITH ITS RULES: the dump carries each frame's own list and the canvas-wide one. */
+  /* The declaration reaches the capture with its rules: the dump carries each frame's own list and the canvas-wide one. */
   assert.deepEqual(json.network, [{ writes: "abort" }]);
   assert.deepEqual(json.screens.find((one) => one.id === "tasks-loading").network, [{ hold: "TaskList" }]);
   assert.deepEqual(json.screens.find((one) => one.id === "tasks-live").network, [], "a frame with no rules carries an empty list, as the route serves it");
@@ -216,7 +222,7 @@ needsProject("the capture holds, fails and answers a frame's data, runs frames o
     assert.ok(shot, `${id} was captured\n${run.out}`);
     assert.ok(claimsMet(shot), `${id} proved its claims: ${JSON.stringify(shot.claims)}\n${run.out}`);
     assert.equal(shot.stable, true, `${id} came out identical twice`);
-    /* THE QUARTER-SCALE COPY the canvas draws zoomed out: written beside the picture, its size in the manifest. */
+    /* The quarter-scale copy the canvas draws zoomed out: written beside the picture, its size in the manifest. */
     assert.deepEqual(shot.small, { w: Math.round(shot.w / 4), h: Math.round(shot.h / 4) }, `${id} records its small copy`);
     const small = readFileSync(path.join(project.canvas, "shots", "fixture", "small", shot.file));
     assert.ok(small.byteLength > 0 && small.byteLength < shot.bytes, `${id}: the copy is smaller than the picture`);
@@ -231,26 +237,26 @@ needsProject("the capture holds, fails and answers a frame's data, runs frames o
   const hashes = ["tasks-loading", "tasks-live", "tasks-empty", "tasks-error"].map((id) => shotOf(manifest, id).hash);
   assert.equal(new Set(hashes).size, 4, "loading, live, empty and failed look different");
 
-  /* A HELD REQUEST NEVER REACHES THE SERVER, and nothing leaked from one lane to another: only the two frames with no rule asked the real API. */
+  /* A held request never reaches the server, and nothing leaked from one lane to another: only the two frames with no rule asked the real API. */
   assert.equal(fixture.since(before, "TaskList"), 2, `tasks-live and tasks-filter reached the API; the held, answered and failed frames did not. Asked by: ${fixture.state.askedBy.join(" | ")}`);
 
-  /* EVERY SAVE IS ABORTED AND NEVER REACHES THE SERVER, and the guard names it; a frame can answer a save with a refusal instead. */
+  /* Every save is aborted and never reaches the server, and the guard names it; a frame can answer a save with a refusal instead. */
   assert.equal(fixture.since(before, "SaveTask"), 0, "no save reached the server");
   assert.match(run.out, /write guard blocked mutation SaveTask/);
 
-  /* AN ANSWER CARRIES THE CORS HEADERS: the page asked another origin, and got the capture's answer. */
+  /* An answer carries the CORS headers: the page asked another origin, and got the capture's answer. */
   assert.equal(fixture.since(before, "CorsList"), 0, "the real API of the other origin was never asked");
 
-  /* THE QUIET WAIT: the data of total-late arrives after 4.5 seconds with no skeleton and nothing to wait for but the network. */
+  /* The quiet wait: the data of total-late arrives after 4.5 seconds with no skeleton and nothing to wait for but the network. */
   assert.ok(claimsMet(shotOf(manifest, "total-late")), "the frame is not the zero state: the capture waited for the data to be in");
 
-  /* A hold is not failed for its own placeholders, and a rule the page never asked for IS failed, by name. */
+  /* A hold is not failed for its own placeholders, and a rule the page never asked for is failed, by name. */
   assert.ok(!/tasks-loading.*finished loading/.test(run.out), "the held frame's skeleton is its picture");
   assert.match(run.out, /never-asked: captured a page that does not have "the page asked for TaskList and the capture held it"/);
 
-  /* A STEP THAT CANNOT BE DONE: listed apart, naming the step, not queued for the second pass, and not on the problem list. */
+  /* A step that cannot be done: listed apart, naming the step, not queued for the second pass, and not on the problem list. */
   assert.match(resultLine(run.out, "stale-step"), /^STEP stale-step\s+step 1 \(click "css=\[data-testid=gone\]"\): no visible element matching css=\[data-testid=gone\]/);
-  assert.match(run.out, /1 frame\(s\) whose steps could not be done, not run again/);
+  assert.match(run.out, /1 frame\(s\) whose steps could not be done \(/);
   assert.ok(!/stale-step.*second pass queued/.test(run.out), "a stale step is not retried");
   const problems = new Set(run.out.split("\n").map((line) => /^\s+- ([a-zA-Z0-9_-]+):/.exec(line)?.[1]).filter(Boolean));
   assert.ok(problems.has("never-asked"), "a frame that failed its claims is on the problem list");
@@ -258,7 +264,7 @@ needsProject("the capture holds, fails and answers a frame's data, runs frames o
   assert.equal(shotOf(manifest, "stale-step"), undefined, "nothing was written for a frame whose steps could not be done");
   assert.equal(run.code, 1);
 
-  /* THE QUIET WAIT IS WHAT MAKES total-late PASS: without it the frame is photographed while the total still reads zero. */
+  /* The quiet wait is what makes total-late pass: without it the frame is photographed while the total still reads zero. */
   const without = await capture(project, "fixture", ["--screens-file", file, "--no-warm", "--only", "total-late", "--no-network-wait"]);
   assert.equal(without.code, 1, without.out);
   assert.match(without.out, /nothing saying "Total: 0"/);
@@ -311,9 +317,9 @@ needsProject("the same declaration gives the same results from a dump file and r
 
 needsProject("round.mjs (the dev path) and capture-run.mjs (the production path) give the same frames, take --lanes, and let no held request or save reach the server", async () => {
   const child = await startChild();
+  const [dev, prod] = [makeProject(), makeProject()];
   try {
     const list = withWrites(frames({ distinct: true }));
-    const [dev, prod] = [makeProject(), makeProject()];
     for (const project of [dev, prod]) writeFlows(project, { fixture: list });
     /* The dev path reads the project's settings, and asks the server at that address for the declaration it serves. */
     writeFileSync(path.join(dev.canvas, "settings.json"), `${JSON.stringify({ appUrl: child.url })}\n`);
@@ -321,9 +327,11 @@ needsProject("round.mjs (the dev path) and capture-run.mjs (the production path)
     await child.serve("fixture", JSON.stringify(json));
 
     /* round.mjs: the declaration dump, the server check, the preflight (the static checks, then the planned frames opened on the served
-       app WITH their network rules and steps), the capture, the contact sheet. The oracle needs the app's canvas page, which a fixture has not. */
-    const round = await runTool(dev, "round.mjs", ["--canvas", "fixture", "--no-check", "--lanes", "2"]);
+       app WITH their network rules and steps), the capture, the check, the contact sheet. The check opens the canvas page and the
+       comments, which the project's own canvas server serves and the fixture does not, so the round runs on that server. */
+    const round = await runTool(dev, "round.mjs", ["--canvas", "fixture", "--lanes", "2", "--live"]);
     assert.equal(round.code, 0, round.out);
+    assert.match(round.out, /ROUND PASS \(check: PASS\)/);
     assert.match(round.out, /PREFLIGHT PASS|preflight/i);
     assert.match(round.out, /capturing 9 screen\(s\), 2 at a time/, "--lanes reached the capture through round.mjs");
     assert.match(round.out, /ok\s+tasks-loading\s/, "the preflight's live pass proved the loading frame's claims on a page that was loading");
@@ -348,10 +356,12 @@ needsProject("round.mjs (the dev path) and capture-run.mjs (the production path)
     const { seen, askedBy } = await child.seen();
     const asked = askedBy.filter((line) => line.startsWith("TaskList")).map((line) => line.split(" ")[1]);
     assert.ok(asked.length >= 4, `the two live frames asked, on both paths: ${asked.join(" ")}`);
-    for (const who of asked) assert.match(who, /frame=(live|filter)$/, `only a frame with no rule asked the real API: ${who}`);
+    /* The round's check opens frames through the canvas server, which adds the frame it replays to the address. */
+    for (const who of asked) assert.match(who, /frame=(live|filter)(&design-canvas-open=[^&]+)?$/, `only a frame with no rule asked the real API: ${who}`);
     assert.equal(seen.SaveTask, undefined, "no save reached the server on either path");
     assert.equal(seen.CorsList, undefined, "the other origin's API was never asked");
   } finally {
+    stopCanvasServer(dev.dir);
     child.stop();
   }
 });
@@ -375,6 +385,31 @@ needsProject("capture-run.mjs runs the capture once and passes its exit code on,
   } finally {
     child.stop();
   }
+});
+
+needsProject("a step that cannot be done writes this run's picture of the page where failed pictures go, replacing an older one", async () => {
+  const project = makeProject();
+  writeFlows(project, { fixture: declaration([screen("stale-step", "/plain", { steps: [{ click: "css=[data-testid=gone]" }] })]) });
+  const { file } = dump(project, "fixture");
+  const picture = path.join(project.canvas, "rounds", "fixture", "failed", "stale-step.webp");
+  mkdirSync(path.dirname(picture), { recursive: true });
+  writeFileSync(picture, "an older run's picture");
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(picture, old, old);
+  const startedAt = Date.now();
+
+  const run = await capture(project, "fixture", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.equal(run.code, 1, run.out);
+  const relative = path.join("design-canvas", "rounds", "fixture", "failed", "stale-step.webp");
+  const line = resultLine(run.out, "stale-step");
+  assert.match(line, /^STEP stale-step\s+step 1 \(click "css=\[data-testid=gone\]"\): no visible element matching css=\[data-testid=gone\]\. Matches: 0 in the page/);
+  assert.ok(line.endsWith(`. What the page showed is in ${relative}`), line);
+  assert.ok(statSync(picture).mtimeMs >= startedAt - 1000, "the picture is this run's");
+  const bytes = readFileSync(picture);
+  assert.equal(bytes.subarray(0, 4).toString(), "RIFF");
+  assert.equal(bytes.subarray(8, 12).toString(), "WEBP");
+  /* A scratch picture only: the canvas's manifest gains nothing for the frame. */
+  assert.equal(existsSync(path.join(project.canvas, "shots", "fixture", "manifest.json")) ? shotOf(manifestOf(project, "fixture"), "stale-step") : undefined, undefined);
 });
 
 needsProject("a rule on an address holds, fails and answers a REST request the page makes, and the real API hears only the live frame", async () => {
@@ -460,12 +495,13 @@ needsProject("the broken-shot guard keeps a picture of a page that did not arriv
   assert.match(broken.out, /hold flaky\s+.*looks like a page that did not arrive \(sparse: true says the page is meant to be this small\), second pass queued/s);
   assert.match(broken.out, /a picture of \d+kb where the last one was \d+kb, from a page with \d+ characters? of text: it looks like a page that did not arrive/);
   assert.match(broken.out, /KEPT flaky\b/);
-  assert.match(broken.out, /flaky: captured .*on both passes, so the previous picture was kept/);
-  /* sparse says the page IS this empty: the new picture is written. */
+  assert.match(broken.out, /flaky: captured .*on both passes, so the previous picture was kept\. What the page drew is in design-canvas\/rounds\/guard\/failed\/flaky\.webp/);
+  assert.ok(existsSync(path.join(project.canvas, "rounds", "guard", "failed", "flaky.webp")), "the attempt is kept apart from the canvas, to see what went wrong");
+  /* sparse says the page is this empty: the new picture is written. */
   assert.notEqual(shotOf(afterBroken, "flaky-sparse").hash, sparseGood.hash, "a sparse frame is allowed to be small");
   assert.ok(!/KEPT flaky-sparse/.test(broken.out));
   if (process.env.STILLS_DEBUG) console.log(`guard sizes: skeleton ${shotOf(afterBroken, "flaky-sparse").bytes}`);
-  /* THE HOLD APPLIED ON BOTH PASSES: the page asks for TaskList every time, and the real API never heard of it. */
+  /* The hold applied on both passes: the page asks for TaskList every time, and the real API never heard of it. */
   assert.equal(fixture.since(before, "TaskList"), 0, "the held request reached no server on the first pass, on the second pass or on any run");
 
   /* A short page that really is this small, with words on it, is a redesign and goes through. */
@@ -523,9 +559,11 @@ needsProject("a capture says which frames are new, changed, renamed and removed,
   assert.match(line, /2 renamed \(.*old-name -> new-name.*\)/, line);
   assert.match(line, /move -> moved/, line);
   assert.match(line, /1 removed \(drop\)/, line);
-  /* moved keeps its entry; new-name was reviewed under its old id and came back redrawn; drop left with its entry. */
-  assert.deepEqual(JSON.parse(readFileSync(review, "utf8")).waiting, { moved: "new", edit: "changed", "new-name": "changed", added: "new" });
-  assert.match(two.out, /screens waiting for review: 2 new, 2 changed/);
+  /* moved keeps its entry; drop left with its entry. edit was redeclared at another address and new-name came back redrawn
+     from other declared data: both are the canvas rebuilt, not an edit to the product, so the capture reports them and the
+     queue does not. */
+  assert.deepEqual(JSON.parse(readFileSync(review, "utf8")).waiting, { moved: "new", added: "new" });
+  assert.match(two.out, /screens waiting for review: 2 new, 0 changed/);
 });
 
 /* ------------------------------------------------------------------ the shutter: long-lived requests, broken images, Chrome's viewport */
@@ -545,16 +583,16 @@ needsProject("a request held open forever is learned once per run and never wait
   assert.equal(run.code, 0, run.out);
   const manifest = manifestOf(project, "stream");
   for (const id of ["stream-a", "stream-b", "stream-c"]) assert.ok(claimsMet(shotOf(manifest, id)), `${id} waited for its rows: ${run.out}`);
-  /* THE CHANNEL IS NAMED ONCE, for the run, and the cap was never reached. */
+  /* The channel is named once, for the run, and the cap was never reached. */
   assert.match(run.out, /not waited for on 3 frame\(s\): POST http:\/\/127\.0\.0\.1:\d+\/api\/graphql Forever, a request open longer than 6s/);
   assert.match(run.out, /still open when its page closed/);
   assert.ok(!/network was not quiet within/.test(run.out), `no frame paid the cap: ${run.out}`);
-  /* THE FIRST FRAME PAYS THE THRESHOLD, THE REST DO NOT: a learned channel costs one quiet window. */
+  /* The first frame pays the threshold, the rest do not: a learned channel costs one quiet window. */
   const [first, second, third] = ["stream-a", "stream-b", "stream-c"].map((id) => secondsOf(run.out, id));
   if (process.env.STILLS_DEBUG) console.log(`stream frames: ${first}s, ${second}s, ${third}s, run ${took}s`);
   assert.ok(first >= 5.5, `the first frame waited the threshold out (${first}s)`);
   assert.ok(second < first - 3 && third < first - 3, `the later frames did not (${first}s, ${second}s, ${third}s)`);
-  /* Three frames at the old cap would be over 30 seconds of waiting alone. */
+  /* Three frames each waiting out a fixed cap would be over 30 seconds of waiting alone. */
   assert.ok(took < 30, `the run took ${took}s`);
 });
 
@@ -564,24 +602,28 @@ needsProject("a broken image is photographed and named, never sent to a second p
   const { file } = dump(project, "gallery");
   const args = ["--screens-file", file, "--no-warm", "--all"];
 
-  /* A FIRST PICTURE IS WRITTEN, the image named, and the frame listed apart from the problems. */
+  /* A first picture is written, the image named, and the frame listed apart from the problems. */
   const first = await capture(project, "gallery", args);
   assert.equal(first.code, 1, first.out);
   const written = shotOf(manifestOf(project, "gallery"), "gallery");
-  assert.deepEqual(written.images, { shown: 2, empty: 1, broken: 1 });
+  /* The manifest also keeps the address of each image that never loaded, which check-canvas.mjs names in its lines. */
+  const { sources, ...counts } = written.images;
+  assert.deepEqual(counts, { shown: 2, empty: 1, broken: 1 });
+  assert.equal(sources?.length, 1, JSON.stringify(sources));
+  assert.match(sources[0], /^http:\/\/127\.0\.0\.1:\d+\/media\/gone\.png$/);
   assert.match(first.out, /1 frame\(s\) with a broken image, not run again/);
   assert.match(first.out, /  ! gallery: photographed with 1 of 2 images broken \(http:\/\/127\.0\.0\.1:\d+\/media\/gone\.png\)/);
   assert.ok(!/^\s+- gallery:/m.test(first.out), "not on the problem list");
   assert.ok(!/second pass/.test(first.out), "a dead file is not retried");
 
-  /* THE OLD PICTURE IS NO BETTER (it had the same hole): the new one replaces it. This is the run that used to keep 32 good frames' old pictures. */
+  /* The previous picture is no better (it had the same hole): the new one replaces it. */
   const again = await capture(project, "gallery", args);
   assert.equal(again.code, 1, again.out);
   assert.match(resultLine(again.out, "gallery"), /^ok   gallery .*images=1\/2\(1 broken\)/);
   assert.ok(!/KEPT gallery|second pass/.test(again.out), again.out);
   assert.notEqual(shotOf(manifestOf(project, "gallery"), "gallery").capturedAt, written.capturedAt, "the picture was written again");
 
-  /* THE OLD PICTURE HAD ITS PHOTOGRAPH (as when a media server is down for the moment): kept, still without a second pass. */
+  /* The previous picture had its photograph (as when a media server is down for the moment): kept, still without a second pass. */
   const manifestFile = path.join(project.canvas, "shots", "gallery", "manifest.json");
   const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
   const whole = manifest.shots.find((one) => one.screenId === "gallery");
@@ -675,6 +717,94 @@ const near = ([r, g, b], hex) => {
   return Math.abs(r - R) < 16 && Math.abs(g - G) < 16 && Math.abs(b - B) < 16;
 };
 
+needsProject("a picture written with the app's own broken image is reported, never owed, so it does not hold up the next whole capture", async () => {
+  const project = makeProject();
+  writeFlows(project, { gallery: declaration([screen("gallery-page", "/broken", { expect: ["Two photographs, one of them gone"] })]) });
+  const { file } = dump(project, "gallery");
+  const run = await capture(project, "gallery", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.match(run.out, /frame\(s\) with a broken image/, run.out);
+  const owed = JSON.parse(readFileSync(path.join(project.canvas, "rounds", "gallery", "last-run.json"), "utf8"));
+  assert.deepEqual(owed.failed, [], "the broken image is the app's: nothing is owed for it");
+});
+
+needsProject("a stamp from another version of the tool, listing a file the new one does not, recaptures nothing; an edit to that file does", async () => {
+  const { fileStamp } = await import(path.join(TOOL, "recapture.mjs"));
+  const project = makeProject();
+  for (const rel of ["lib/plain.ts", "lib/extra.ts"]) {
+    mkdirSync(path.dirname(path.join(project.dir, rel)), { recursive: true });
+    writeFileSync(path.join(project.dir, rel), `export const value = "${rel}";\n`);
+  }
+  writeFlows(project, { restamp: declaration([screen("plain-page", "/plain", { source: ["lib/plain.ts"] })]) });
+  const { file } = dump(project, "restamp");
+  const first = await capture(project, "restamp", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.equal(first.code, 0, first.out);
+  /* A stamp written earlier also listed a file the screen no longer reaches. */
+  const manifestFile = path.join(project.canvas, "shots", "restamp", "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
+  manifest.shots[0].stamp.sources["lib/extra.ts"] = fileStamp(project.dir, "lib/extra.ts");
+  writeFileSync(manifestFile, JSON.stringify(manifest, null, 2));
+  const again = await capture(project, "restamp", ["--screens-file", file, "--no-warm"]);
+  assert.match(again.out, /Nothing has changed/, again.out);
+  writeFileSync(path.join(project.dir, "lib/extra.ts"), 'export const value = "edited";\n');
+  const edited = await capture(project, "restamp", ["--screens-file", file, "--no-warm"]);
+  assert.match(edited.out, /1 of 1 screen\(s\) to capture/, edited.out);
+});
+
+needsProject("a video playing inside a frame of the page is photographed at its first frame, so two captures of the unchanged page are the same picture", async () => {
+  const project = makeProject();
+  writeFlows(project, { video: declaration([screen("video-page", "/video", { expect: ["A spinning hero inside a preview"] })]) });
+  const { file } = dump(project, "video");
+  const first = await capture(project, "video", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.equal(first.code, 0, first.out);
+  const was = shotOf(manifestOf(project, "video"), "video-page").hash;
+  await new Promise((resolve) => setTimeout(resolve, 1700));
+  const second = await capture(project, "video", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.equal(second.code, 0, second.out);
+  assert.equal(shotOf(manifestOf(project, "video"), "video-page").hash, was, `the same picture both times:\n${second.out}`);
+});
+
+needsProject("an animated frame recaptured unchanged is identical but for what moves on its own, so it never waits as changed", async () => {
+  const project = makeProject();
+  writeFlows(project, { turn: declaration([screen("turn-page", "/turntable", { expect: ["A piece that turns on its own"], animated: true })]) });
+  const { file } = dump(project, "turn");
+  const first = await capture(project, "turn", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.equal(first.code, 0, first.out);
+  const second = await capture(project, "turn", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.equal(second.code, 0, second.out);
+  assert.match(second.out, /turn-page\s+identical, but for what moves on its own \(animated\)/, second.out);
+  assert.doesNotMatch(second.out, /FLAG: changed and nothing is commented here/);
+});
+
+needsProject("a slow turntable recaptured unchanged is identical but for what moves on its own, though its shots saw only part of a turn", async () => {
+  const project = makeProject();
+  writeFlows(project, { slow: declaration([screen("slow-turn", "/turntable-slow", { expect: ["A piece that turns slowly"], animated: true })]) });
+  const { file } = dump(project, "slow");
+  const first = await capture(project, "slow", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.equal(first.code, 0, first.out);
+  const second = await capture(project, "slow", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.equal(second.code, 0, second.out);
+  assert.match(second.out, /slow-turn\s+identical, but for what moves on its own \(animated\)/, second.out);
+});
+
+needsProject("a frame waits for the skeleton inside its preview frame to go, moving or not; a loading state is photographed with it", async () => {
+  const project = makeProject();
+  writeFlows(project, {
+    preview: declaration([
+      screen("preview-plain", "/preview-loading", { expect: ["A preview that loads"] }),
+      screen("preview-moving", "/preview-loading", { expect: ["A preview that loads"], animated: true }),
+      screen("preview-loading", "/preview-held", { expect: ["A preview that stays loading"], loading: true }),
+    ]),
+  });
+  const { file } = dump(project, "preview");
+  const run = await capture(project, "preview", ["--screens-file", file, "--no-warm", "--all", "--lanes", "1"]);
+  assert.equal(run.code, 0, run.out);
+  const colour = async (id) => (await coloursAt(path.join(project.canvas, "shots", "preview", `${id}.webp`), [[150, 380]])).at[0];
+  /* The point sits inside the preview: dark once loaded, the skeleton's beige while loading. */
+  assert.ok(near(await colour("preview-plain"), "#203040"), `loaded: ${await colour("preview-plain")}`);
+  assert.ok(near(await colour("preview-moving"), "#203040"), `a moving frame waited too: ${await colour("preview-moving")}`);
+  assert.ok(near(await colour("preview-loading"), "#e6e1d8"), `the loading state keeps its skeleton: ${await colour("preview-loading")}`);
+});
+
 needsProject("the settle ends when the page stops changing, and a panel that arrives after it is photographed finished, not faded out", async () => {
   const project = makeProject();
   writeFlows(project, { late: declaration([screen("late-panel", "/late"), screen("plain-page", "/plain")]) });
@@ -683,16 +813,36 @@ needsProject("the settle ends when the page stops changing, and a panel that arr
   assert.equal(run.code, 0, run.out);
   const { at } = await coloursAt(path.join(project.canvas, "shots", "late", "late-panel.webp"), [[220, 400]]);
   assert.ok(near(at[0], "#0a7d3b"), `the late panel is in the picture at full strength: ${at[0]}\n${run.out}`);
-  /* The time line: every frame's settle is summed, and a page that stopped changing at once does not pay the old fixed 1.2 seconds. */
+  /* The time line: every frame's settle is summed, and a page that stopped changing at once does not pay a fixed wait. */
   const settled = /time in frames, summed: .*\bsettle ([\d.]+)s/.exec(run.out);
   assert.ok(settled, `the run says where its time went:\n${run.out}`);
   assert.ok(Number(settled[1]) < 2.4, `two quiet frames settle in less than two fixed waits: ${settled[1]}s`);
   assert.match(run.out, /^time: .*browser [\d.]+s.*frames [\d.]+s/m);
 });
 
+needsProject("one viewport is the picture: a long page that does not ask, and a dialog over a long page that does", async () => {
+  const project = makeProject();
+  writeFlows(project, {
+    tall: declaration([
+      screen("tall-default", "/lazy", { oneViewport: false }),
+      screen("tall-dialog", "/long-dialog", { fullPage: true, expect: ["Pick photos"] }),
+    ]),
+  });
+  const { file } = dump(project, "tall");
+  const run = await capture(project, "tall", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.equal(run.code, 0, run.out);
+  const manifest = manifestOf(project, "tall");
+  for (const id of ["tall-default", "tall-dialog"]) {
+    const shot = shotOf(manifest, id);
+    assert.ok(!shot.wholePage, `${id}: one viewport`);
+    assert.ok(shot.h <= 1000, `${id}: ${shot.h}px is one screen`);
+  }
+  assert.match(run.out, /tall-dialog: asks for the whole page, but a dialog, sheet, menu or popover is open/);
+});
+
 needsProject("a lazy picture a script adds below the fold after load is in a whole-page picture", async () => {
   const project = makeProject();
-  writeFlows(project, { lazy: declaration([screen("lazy-deep", "/lazy")]) });
+  writeFlows(project, { lazy: declaration([screen("lazy-deep", "/lazy", { fullPage: true })]) });
   const { file } = dump(project, "lazy");
   const run = await capture(project, "lazy", ["--screens-file", file, "--no-warm", "--all"]);
   assert.equal(run.code, 0, run.out);
@@ -705,7 +855,7 @@ needsProject("a lazy picture a script adds below the fold after load is in a who
 
 needsProject("a whole-page picture waits for a slow image below the fold before the shutter, not after it", async () => {
   const project = makeProject();
-  writeFlows(project, { deep: declaration([screen("deep-slow", "/deep")]) });
+  writeFlows(project, { deep: declaration([screen("deep-slow", "/deep", { fullPage: true })]) });
   const { file } = dump(project, "deep");
   const run = await capture(project, "deep", ["--screens-file", file, "--no-warm", "--all"]);
   assert.equal(run.code, 0, run.out);
@@ -728,7 +878,11 @@ needsProject("a second capture of the same canvas waits for the running one's lo
   /* This test's own process is the running capture. */
   writeFileSync(lock, JSON.stringify({ pid: process.pid }));
   const running = capture(project, "locked", ["--screens-file", file, "--no-warm", "--all"]);
-  await new Promise((resolve) => setTimeout(resolve, 3000));
+  /* Until the capture says it is waiting, however long a busy machine takes to start it, then a moment more. */
+  const waiting = /waiting: another capture of locked is running \(pid \d+\)/;
+  for (const until = Date.now() + 60_000; !waiting.test(running.soFar()) && Date.now() < until; ) await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.match(running.soFar(), waiting);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
   assert.ok(!existsSync(manifest), "nothing is written while another capture holds the canvas");
   rmSync(lock);
   const run = await running;
@@ -831,6 +985,19 @@ needsProject("a project that keeps its App Router in src/app stamps src/app/glob
   assert.ok(!("app/globals.css" in sources));
 });
 
+needsProject("a pin no page code reads any more is refused: the picture equals the page's frame without a pin, so nothing is written", async () => {
+  const project = makeProject();
+  writeFlows(project, { dead: declaration([screen("pin-plain", "/pinned", { expect: ["Resting page"] })]) });
+  const first = await capture(project, "dead", ["--no-warm", "--all"]);
+  assert.equal(first.code, 0, first.out);
+  writeFlows(project, { dead: declaration([screen("pin-plain", "/pinned", { expect: ["Resting page"] }), screen("pin-dead", "/pinned", { state: "unread", expect: ["Fixture App"] })]) });
+  const second = await capture(project, "dead", ["--no-warm", "--only", "pin-dead"]);
+  assert.equal(second.code, 1, second.out);
+  assert.match(resultLine(second.out, "pin-dead"), /^FAIL pin-dead\s+pin "unread" changed nothing/);
+  assert.match(second.out, /pin-dead: its pin "unread" changed nothing: the page looks exactly like pin-plain, its frame without a pin/);
+  assert.equal(shotOf(manifestOf(project, "dead"), "pin-dead"), undefined, "the default is never written under the state's name");
+});
+
 needsProject("a frame whose pinned state no longer exists fails and keeps its picture, and a new one gets no picture of the default", async () => {
   const project = makeProject();
   const pinned = (state, extra = {}) => screen("pin-panel", "/pinned", { state, expect: ["Fixture App"], ...extra });
@@ -883,8 +1050,8 @@ needsProject("a dead address stops the capture and the oracle in one line, befor
 
 needsProject("a round that did not pass is continued by the next run, whose before pictures stay the ones the round started from", async () => {
   const child = await startChild();
+  const project = makeProject();
   try {
-    const project = makeProject();
     writeFileSync(path.join(project.canvas, "settings.json"), `${JSON.stringify({ appUrl: child.url })}\n`);
     const at = async (route) => {
       writeFlows(project, { retry: declaration([screen("retry-frame", route)]) });
@@ -895,14 +1062,14 @@ needsProject("a round that did not pass is continued by the next run, whose befo
     const picture = () => readFileSync(path.join(project.canvas, "shots", "retry", "retry-frame.webp"));
 
     await at("/plain");
-    const passed = await runTool(project, "round.mjs", ["--canvas", "retry", "--no-check"]);
+    const passed = await runTool(project, "round.mjs", ["--canvas", "retry"]);
     assert.equal(passed.code, 0, passed.out);
     const original = picture();
     await new Promise((resolve) => setTimeout(resolve, 1100));
 
     /* The first attempt captures a new design and then fails (a comment id that does not exist cannot be drained). */
     await at("/goals");
-    const failed = await runTool(project, "round.mjs", ["--canvas", "retry", "--no-check", "--drain", "c999"]);
+    const failed = await runTool(project, "round.mjs", ["--canvas", "retry", "--drain", "c999"]);
     assert.equal(failed.code, 1, failed.out);
     assert.match(failed.out, /ROUND FAIL: drain found problems/);
     assert.equal(rounds().length, 2, "a round after a passed one is a new round");
@@ -910,7 +1077,7 @@ needsProject("a round that did not pass is continued by the next run, whose befo
 
     /* The retry: the same round, and its "before" is the picture from before the first attempt, not the first attempt's. */
     await at("/late");
-    const retried = await runTool(project, "round.mjs", ["--canvas", "retry", "--no-check"]);
+    const retried = await runTool(project, "round.mjs", ["--canvas", "retry"]);
     assert.equal(retried.code, 0, retried.out);
     assert.match(retried.out, /continuing round \d{8}-\d{6}: it did not pass/);
     assert.equal(rounds().length, 2, "the retry continued the round that failed");
@@ -920,18 +1087,19 @@ needsProject("a round that did not pass is continued by the next run, whose befo
     assert.equal(delta.frames.find((frame) => frame.id === "retry-frame").sinceFirstAttempt, true);
     assert.ok(!existsSync(path.join(folder, "open")), "a round that passed is no longer open, so the next run starts a new one");
   } finally {
+    stopCanvasServer(project.dir);
     child.stop();
   }
 });
 
 needsProject("an option that redesigns today's screen is listed with what it no longer shows, by the capture and by the round", async () => {
   const child = await startChild();
+  const project = makeProject();
   try {
-    const project = makeProject();
     writeFileSync(path.join(project.canvas, "settings.json"), `${JSON.stringify({ appUrl: child.url })}\n`);
     const today = screen("goals-today", "/goals");
     const option = { ...screen("goals-plain", "/plain"), kind: undefined, redesigns: "goals-today" };
-    writeFlows(project, { opts: declaration([today], { explorations: [{ id: "goal layout", title: "Goal Layout", note: "Two ways to lay out the goals", original: "goals-today", mode: "simple", screens: [option] }] }) });
+    writeFlows(project, { opts: declaration([today], { explorations: [{ id: "goal layout", surface: "Goals", title: "Goal Layout", note: "Two ways to lay out the goals", original: "goals-today", mode: "simple", screens: [option] }] }) });
     await child.serve("opts", JSON.stringify(dump(project, "opts").json));
 
     /* Today's screen was never captured with its controls: the capture takes it along once, then compares. */
@@ -939,15 +1107,16 @@ needsProject("an option that redesigns today's screen is listed with what it no 
     assert.equal(run.code, 0, run.out);
     assert.match(run.out, /also capturing goals-today: goals-plain redesigns it, and its controls are not on record yet/);
     assert.deepEqual(shotOf(manifestOf(project, "opts"), "goals-today").controls.sort(), ["Fixture App", "Goal Report", "Goals", "New Goal"]);
-    assert.match(run.out, /what each option no longer shows of today's screen \(its controls and labels\):\n {2}goals-plain against goals-today: "Goals", "New Goal", "Goal Report"\nnext: include this list in the hand-over, per option/);
+    assert.match(run.out, /what each option no longer shows of the original screen \(its controls and labels\):\n {2}goals-plain against goals-today: "Goals", "New Goal", "Goal Report"\nnext: include this list in the hand-over, per option/);
 
     /* The round says it too, at its end, where the hand-over is written from. */
-    const round = await runTool(project, "round.mjs", ["--canvas", "opts", "--no-check", "--only", "goals-plain"]);
+    const round = await runTool(project, "round.mjs", ["--canvas", "opts", "--only", "goals-plain"]);
     assert.equal(round.code, 0, round.out);
     const tail = round.out.slice(round.out.indexOf("this round:"));
     assert.match(tail, /goals-plain against goals-today: "Goals", "New Goal", "Goal Report"\nnext: include this list in the hand-over/);
     assert.ok(!/also capturing/.test(round.out), "once today's controls are on record it is not taken again");
   } finally {
+    stopCanvasServer(project.dir);
     child.stop();
   }
 });
@@ -960,8 +1129,10 @@ needsProject("a frame's stamp is what its files were when its capture began, so 
   const before = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 16);
   writeFlows(project, { stamped: declaration([screen("total-late", "/total", { expect: ["Totals"], expectMissing: "Total: 0", source: ["app/total.tsx"] })]) });
   const running = capture(project, "stamped", ["--no-warm", "--all"]);
-  /* The page's data takes 4.5 seconds: the file is edited while the capture waits for it. */
-  await new Promise((resolve) => setTimeout(resolve, 2500));
+  /* The page's data takes 4.5 seconds: the file is edited while the capture waits for it, once the capture has started, however
+     long a busy machine takes to get there. */
+  for (const until = Date.now() + 60_000; !/^capturing 1 screen/m.test(running.soFar()) && Date.now() < until; ) await new Promise((resolve) => setTimeout(resolve, 100));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
   writeFileSync(file, "export const Total = () => 'after';\n");
   const run = await running;
   assert.equal(run.code, 0, run.out.slice(-1500));
@@ -976,14 +1147,180 @@ needsProject("a round on a canvas declared a moment ago waits for the server to 
     writeFlows(project, { fresh: declaration([screen("fresh-frame", "/plain")]) });
     const json = JSON.stringify(dump(project, "fresh").json);
     /* The server learns the canvas three seconds after the round asks. */
-    const running = runTool(project, "round.mjs", ["--canvas", "fresh", "--no-check"]);
+    const running = runTool(project, "round.mjs", ["--canvas", "fresh", "--canvas-url", child.url]);
     await new Promise((resolve) => setTimeout(resolve, 3000));
     await child.serve("fresh", json);
     const round = await running;
-    assert.equal(round.code, 0, round.out);
+    /* The fixture stands in for the canvas server's declaration only: the round gets through to its check, which then finds no
+       comments or canvas page there. */
+    assert.match(round.out, /ROUND FAIL: check found problems \(check: FAIL/, round.out);
+    assert.match(round.out, /capturing 1 screen/);
     assert.match(round.out, /waiting up to 30 s for it to reload the declaration/);
     assert.doesNotMatch(round.out, /not this project's dev server/);
   } finally {
     child.stop();
   }
+});
+
+needsProject("a round with no canvas address starts the project's own canvas server, which serves the declared frames, and drains through it", async () => {
+  const child = await startChild();
+  const project = makeProject();
+  try {
+    writeFileSync(path.join(project.canvas, "settings.json"), `${JSON.stringify({ appUrl: child.url })}\n`);
+    writeFlows(project, { own: declaration([screen("own-frame", "/plain")]) });
+    mkdirSync(path.join(project.canvas, "comments"), { recursive: true });
+    writeFileSync(path.join(project.canvas, "comments", "own.json"), JSON.stringify({ comments: [{ id: "c1", flowId: "fixture", screenId: "own-frame", region: { xPct: 10, yPct: 10, wPct: 20, hPct: 10 }, note: "Worked in this round", createdAt: new Date().toISOString(), consumedAt: null }] }));
+    const round = await runTool(project, "round.mjs", ["--canvas", "own", "--drain", "c1", "--shown-on", "c1:own-frame"]);
+    assert.equal(round.code, 0, round.out);
+    const record = JSON.parse(readFileSync(path.join(project.canvas, "rounds", "server.json"), "utf8"));
+    assert.match(round.out, new RegExp(`the server at http://localhost:${record.port} serves all 1 declared frames`));
+    const review = JSON.parse(readFileSync(path.join(project.canvas, "comments", "own.json"), "utf8"));
+    assert.ok(review.comments.find((one) => one.id === "c1").consumedAt, "the drain went through the canvas server into the project's review file");
+  } finally {
+    stopCanvasServer(project.dir);
+    child.stop();
+  }
+});
+
+needsProject("a round ends with the automatic check, and a check that fails fails the round, its verdict on the round's line", async () => {
+  const child = await startChild();
+  const project = makeProject();
+  try {
+    writeFileSync(path.join(project.canvas, "settings.json"), `${JSON.stringify({ appUrl: child.url })}\n`);
+    /* Two steps of one journey that photograph one page: every claim passes, and only the check sees the step that did nothing. */
+    writeFlows(project, { twice: declaration([screen("plain-first", "/plain"), screen("plain-again", "/plain?again=1")]) });
+    const round = await runTool(project, "round.mjs", ["--canvas", "twice"]);
+    assert.equal(round.code, 1, round.out);
+    assert.match(round.out, /ROUND FAIL: .*\(check: FAIL \(1\): missing state 1\)/);
+  } finally {
+    stopCanvasServer(project.dir);
+    child.stop();
+  }
+});
+
+needsProject("an option's states are photographed on one page, switched in place, and each picture shows its own state", async () => {
+  const project = makeProject();
+  const states = ["one", "two", "three"];
+  const optionFrames = ["a", "b"].flatMap((option) =>
+    states.map((state) =>
+      screen(`option-${option}-${state}`, `/design-canvas/explore/fix/q/${option}?state=${state}`, {
+        expect: [`Option in state ${state}`],
+        expectSelector: `[data-explore-state="fix/q/${option}:${state}"]:not(:empty)`,
+      }),
+    ),
+  );
+  writeFlows(project, { fixture: declaration(optionFrames) });
+  const before = new Map(fixture.state.optionLoads);
+  /* As the exploration round runs it: no warm pass, which would open each address once more. */
+  const { code, out } = await capture(project, "fixture", ["--all", "--lanes", "2", "--no-warm"]);
+  assert.equal(code, 0, out);
+  const manifest = manifestOf(project, "fixture");
+  for (const one of optionFrames) {
+    const shot = shotOf(manifest, one.id);
+    assert.ok(shot && claimsMet(shot), `${one.id}: ${resultLine(out, one.id)}`);
+  }
+  for (const option of ["a", "b"]) assert.equal(fixture.state.optionLoads.get(`fix/q/${option}`) - (before.get(`fix/q/${option}`) ?? 0), 1, `option ${option} loaded once for its three states`);
+});
+
+needsProject("an option page that follows only popstate is switched in place, and one that never follows its address is opened fresh per state", async () => {
+  const project = makeProject();
+  const states = ["one", "two", "three"];
+  const optionFrames = ["pop", "deaf"].flatMap((option) =>
+    states.map((state) =>
+      screen(`option-${option}-${state}`, `/design-canvas/explore/fix/q/${option}?state=${state}`, {
+        expect: [`Option in state ${state}`],
+        expectSelector: `[data-explore-state="fix/q/${option}:${state}"]:not(:empty)`,
+      }),
+    ),
+  );
+  writeFlows(project, { fixture: declaration(optionFrames) });
+  const before = new Map(fixture.state.optionLoads);
+  const { code, out } = await capture(project, "fixture", ["--all", "--lanes", "2", "--no-warm"]);
+  assert.equal(code, 0, out);
+  const manifest = manifestOf(project, "fixture");
+  for (const one of optionFrames) {
+    const shot = shotOf(manifest, one.id);
+    assert.ok(shot && claimsMet(shot), `${one.id}: ${resultLine(out, one.id)}`);
+  }
+  const loads = (option) => fixture.state.optionLoads.get(`fix/q/${option}`) - (before.get(`fix/q/${option}`) ?? 0);
+  assert.equal(loads("pop"), 1, "the page that follows popstate loaded once for its three states");
+  assert.equal(loads("deaf"), 3, "the page that never redraws was opened fresh for each state");
+});
+
+/* ------------------------------------------------------------------ the canvas's markup, flakes, slot lines */
+
+needsProject("a frame that prints the canvas's own marker comment as text fails, naming the frame and the words", async () => {
+  const project = makeProject();
+  writeFlows(project, { fixture: declaration([screen("marker", "/marker"), screen("plain", "/plain")]) });
+  const { file } = dump(project, "fixture");
+  const run = await capture(project, "fixture", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.equal(run.code, 1, run.out);
+  assert.match(run.out, /marker: captured .*no canvas markup printed on the screen \(it shows "design-canvas:local"/s);
+  assert.doesNotMatch(run.out, /plain: captured/);
+  assert.match(run.out, /a page that really shows these words names them in the frame's expect/);
+  /* A page that really shows the word, and whose frame says so in its expect, passes. */
+  writeFlows(project, { fixture: declaration([screen("marker", "/marker", { expect: ["design-canvas:local"] })]) });
+  const declared = dump(project, "fixture");
+  const allowed = await capture(project, "fixture", ["--screens-file", declared.file, "--no-warm", "--all"]);
+  assert.equal(allowed.code, 0, allowed.out);
+  assert.match(resultLine(allowed.out, "marker"), /^ok/);
+});
+
+needsProject("a step that passed last time under the same declaration gets a second pass alone before it fails", async () => {
+  const project = makeProject();
+  const frame = screen("once-late", "/once-late", { expect: ["Panel open"], steps: [{ waitText: "Once late" }, { click: "Open Panel" }] });
+  writeFlows(project, { fixture: declaration([frame]) });
+  const { file } = dump(project, "fixture");
+  const args = ["--screens-file", file, "--no-warm", "--all"];
+  fixture.state.lateOnce = false;
+  const first = await capture(project, "fixture", args);
+  assert.equal(first.code, 0, first.out);
+  /* The button is missing on the next load only: the first try fails its step, the second pass alone passes. */
+  fixture.state.lateOnce = true;
+  const again = await capture(project, "fixture", args);
+  assert.equal(again.code, 0, again.out);
+  assert.match(again.out, /hold once-late\s+step 2 \(click "Open Panel"\).*its steps passed last time with this declaration, second pass queued/);
+  assert.match(again.out, /needed a second pass alone: once-late/);
+  /* A changed declaration is not retried: its step is final at once. */
+  writeFlows(project, { fixture: declaration([{ ...frame, steps: [{ waitText: "Once late" }, { click: "Open the Panel" }] }]) });
+  const changed = dump(project, "fixture");
+  const stale = await capture(project, "fixture", ["--screens-file", changed.file, "--no-warm", "--all"]);
+  assert.equal(stale.code, 1, stale.out);
+  assert.match(stale.out, /STEP once-late/);
+  assert.doesNotMatch(stale.out, /hold once-late/);
+});
+
+needsProject("placing a slot in a file every frame draws from recaptures only the frames that ask for an option", async () => {
+  const project = makeProject();
+  mkdirSync(path.join(project.dir, "app"), { recursive: true });
+  const card = path.join(project.dir, "app", "card.tsx");
+  writeFileSync(card, 'export const Card = () => (\n  <section>\n    <div className="card">A card</div>\n  </section>\n);\n');
+  const source = ["app/card.tsx"];
+  writeFlows(project, {
+    fixture: declaration([screen("plain", "/plain", { source }), screen("goals", "/goals", { source, expect: ["Goals"] }), screen("option", "/plain?explore=fix/q/a&state=default", { source })]),
+  });
+  const { file } = dump(project, "fixture");
+  const all = await capture(project, "fixture", ["--screens-file", file, "--no-warm", "--all"]);
+  assert.equal(all.code, 0, all.out);
+  /* The slot's lines, as an exploration places them, written in pieces so this file carries no slot line of its own. */
+  const slot = "Canvas" + "Slot";
+  const local = "design-canvas" + ":local";
+  writeFileSync(
+    card,
+    `import { ${slot} } from "../design-canvas/project/canvas-slot"; // ${local}\n` +
+      `export const Card = () => (\n  <section>\n    <${slot} name="fix/q"> {/* ${local} */}\n      <div className="card">A card</div>\n    </${slot}>{/* ${local} */}\n  </section>\n);\n`,
+  );
+  const slotted = await capture(project, "fixture", ["--screens-file", file, "--no-warm"]);
+  assert.equal(slotted.code, 0, slotted.out);
+  assert.match(slotted.out, /1 of 3 screen\(s\) to capture/);
+  assert.match(resultLine(slotted.out, "option"), /^ok/);
+  /* The slot's opening line is a local line, its props included: giving it props retakes only the frame that asks for an option. */
+  writeFileSync(card, readFileSync(card, "utf8").replace(`<${slot} name="fix/q">`, `<${slot} name="fix/q" props={{ label: "A card" }}>`));
+  const props = await capture(project, "fixture", ["--screens-file", file, "--no-warm"]);
+  assert.equal(props.code, 0, props.out);
+  assert.match(props.out, /1 of 3 screen\(s\) to capture/);
+  /* A product change in the same file reaches every frame again. */
+  writeFileSync(card, readFileSync(card, "utf8").replace(">A card<", ">A new card<"));
+  const product = await capture(project, "fixture", ["--screens-file", file, "--no-warm"]);
+  assert.match(product.out, /3 of 3 screen\(s\) to capture/);
 });

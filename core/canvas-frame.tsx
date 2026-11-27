@@ -8,26 +8,29 @@
  * agent gets the screenshot with that outline burned in.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 /* Relative imports only, nothing from the host project, so a frame's chrome looks the same in every repo. */
-import { DANGER, MOTION_STYLE } from "./canvas-motion";
-import { drawsSmall, hangsBelow } from "./picture-size";
+import { FOCUS_RING, MOTION_STYLE, PULSE_LATER_STYLE } from "./canvas-motion";
+import { drawsSmall } from "./picture-size";
 import { cn } from "./cn";
+import { Findable } from "./canvas-search";
+import { ClaimLook, CommentLayer, type CommentPicture, type FramePin, type NewRegionComment, NOTE_LOOK } from "./canvas-comments";
+import { HOLD_LABEL, HoldPlace, useHoldBefore, type HoldBefore } from "./canvas-hold";
 import { reviewable } from "./comments-client";
-import { CanvasTooltip } from "./canvas-tooltip";
+import { CanvasTooltip, CutTextHint, isCut } from "./canvas-tooltip";
 import {
   IconClose,
   IconDislike,
   IconLike,
-  IconDesktop,
+  IconDevice,
+  IconBefore,
   IconExpand,
+  IconInfo,
   IconLeft,
   IconOpenExternal,
   IconRight,
-  IconPhone,
-  IconSpinner,
   IconToday,
 } from "./icons";
 import {
@@ -40,39 +43,50 @@ import {
   TILE_LABEL,
 } from "./remarks-layout";
 import type {
-  CanvasComment,
   CanvasDevice,
   CanvasEvidence,
-  CanvasRegion,
   CanvasScreen,
   CanvasShot,
 } from "./types";
-import { openAddress, openHint } from "./types";
+import { DEVICE_NAME, openHint, openHref } from "./types";
+import { shotFailed } from "./frame-status";
 
-/** Smaller than this, in frame pixels, and it was a click rather than an outline. */
-const MIN_REGION = 12;
+export type { FramePin, NewRegionComment } from "./canvas-comments";
 
+/**
+ * A phone or a tablet frame's Open: the page in a window of that device's screen size (`size`, the frame's viewport), as the
+ * device shows it, instead of a desktop tab. A click with a modifier key (a new tab, a new window, a download), a click another
+ * handler took, and every desktop frame keep what the link does by itself.
+ */
+function openAtDeviceSize(event: ReactMouseEvent<HTMLAnchorElement>, device: CanvasDevice, size?: { w: number; h: number }) {
+  if (device === "desktop" || !size?.w || !size?.h) return;
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  window.open(event.currentTarget.href, "_blank", `popup,noopener,noreferrer,width=${Math.round(size.w)},height=${Math.round(size.h)}`);
+}
+
+/** How long a frame takes to fade in when the canvas first shows it (its entrance, after its own delay). */
+const ENTRANCE_MS = 260;
 /**
  * The type scale, in world pixels, so labels zoom with the canvas like the frames. Three steps far enough apart to
  * tell at a glance: the name, what it is for, the developer's line. The group title sits above, in canvas-view.tsx.
  */
 const NAME_SIZE = 42;
+/** A phone frame's name: a little smaller, so it fits inside the narrow picture it heads. */
+const PHONE_NAME_SIZE = 34;
+/** A verdict button's circle, in ems of the frame's name; its glyph is one em. `PHONE_VERDICT_LINE` in graph-layout.ts follows it. */
+const VERDICT_BOX = 1.7;
 /**
- * Remark colors, one meaning each. Yellow is a proposal: a suggestion's tint and edge, and the sticky-note paper.
- * Orange is where to look: every highlight and the line from a note to its target. Red is kept for comments.
+ * Remark colors, one meaning each. Yellow is the sticky-note paper. Orange is where to look: every highlight and the
+ * line from a note to its target. Red is kept for comments.
  */
-const SUGGESTION_TINT = "#fffbe3";
-const SUGGESTION_EDGE = "#ffd84d";
 const STICKY_PAPER = "#ffe766";
 const ANNOTATE = "#f76707";
 const NOTE_SIZE = 28;
 const META_SIZE = 23;
-const CHIP_SIZE = 23;
 /** The open button under a frame: fixed, so it is the same target in the same place on every frame. */
 const BUTTON_W = 116;
 const BUTTON_H = 52;
-/** A comment pin, in world pixels, so it sits on the design the way a sticker would. */
-const PIN_SIZE = 44;
 
 /** Space between the caption and the frame, and under the frame. */
 const CAPTION_GAP = 26;
@@ -83,69 +97,43 @@ const FOOT_GAP = 20;
  * picture inside it and leaves a seam. Two rings: a light hairline for dark screens, a soft shadow for light ones.
  */
 const RING = 3;
-const REGION_RADIUS = 14;
 /* A literal red rather than the host's `--destructive`, so an annotation stays red and findable on any design. */
-const RED = "hsl(0 84.2% 60.2%)";
-const RED_TINT = "hsl(0 84.2% 60.2% / 0.22)";
-const SAVED_REGION = `0 0 0 5px ${RED}, 0 0 0 9px ${RED_TINT}`;
-/* The outline stays red in every state; the buttons in its pin say whether the comment has been answered. */
-const PIN_SHADOW = `0 8px 24px hsl(0 0% 0% / 0.45)`;
-/** The buttons in a note box, in screen pixels like the box. */
-const NOTE_GHOST =
-  "h-9 rounded-full px-4 text-[0.75rem] font-medium text-white/70 transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.08] hover:text-white";
-const NOTE_PRIMARY =
-  "inline-flex h-9 items-center justify-center rounded-full bg-white px-4 text-[0.75rem] font-medium text-[hsl(180_15%_5.5%)]";
-/** The secondary beside a primary: the outlined treatment of the buttons under a frame, at the note box's size. */
-const NOTE_SECONDARY =
-  "h-9 rounded-full px-4 text-[0.75rem] font-medium text-white ring-1 ring-white/[0.22] transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.12]";
-/** The one destructive treatment, shared with Clear All in the toolbar. */
-const NOTE_DANGER = cn("h-9 rounded-full px-4 text-[0.75rem] font-medium", DANGER);
-/** The X in the corner of an open pin. A control, so it keeps its size on screen like the box does. */
-const NOTE_CLOSE =
-  "absolute right-3 top-3 grid h-7 w-7 place-items-center rounded-full text-white/45 transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/[0.08] hover:text-white";
-/* The note field, shared by a new note, an edit and a reply. `select-text` because the world disables selection
-   (`canvas-surface.tsx`) and Safari, unlike Chrome, inherits that into form fields. */
-const NOTE_FIELD =
-  "w-full select-text resize-none rounded-xl bg-white/[0.06] px-4 py-3.5 text-[0.875rem] font-medium leading-relaxed text-white outline-none placeholder:text-white/40 focus-visible:ring-1 focus-visible:ring-white/25";
-/** Screen pixels: the note box is a control, so it keeps its size on screen via `--canvas-inv-zoom` (canvas-surface.tsx). */
-const NOTE_BOX_W = 468;
-const NOTE_BOX_RADIUS = 18;
-const NOTE_BOX_SHADOW = `0 18px 44px hsl(0 0% 0% / 0.55)`;
-const FRAME_EDGE = `0 0 0 ${RING}px hsl(0 0% 100% / 0.14), 0 ${RING * 8}px ${RING * 22}px hsl(0 0% 0% / 0.55)`;
-/** The frame's edge in the new-screen blue, brighter and thicker so an unseen frame is findable at low zoom. */
-const NEW_EDGE = `0 0 0 ${RING * 1.5}px hsl(206 92% 66% / 0.95), 0 ${RING * 8}px ${RING * 22}px hsl(0 0% 0% / 0.55)`;
+export const RED = "hsl(0 84.2% 60.2%)";
+const FRAME_EDGE = `0 0 0 ${RING}px var(--canvas-frame-line, hsl(0 0% 100% / 0.14)), var(--canvas-frame-shadow, 0 ${RING * 8}px ${RING * 22}px hsl(0 0% 0% / 0.55))`;
 /**
- * A seen frame whose picture changed since: a white line with a gap of the canvas ground between it and the picture,
+ * Every status edge, one shape: a line in the status's color with a gap of the canvas ground between it and the picture,
  * so it reads on light screenshots too, held at a few screen pixels at any zoom so it shows when the canvas is fitted.
+ * Blue for a screen not seen before, orange for a seen screen whose picture changed since, red for one that is not what it
+ * claims. The element must carry
+ * `data-canvas-zoom-vars`, which is how it reads the zoom.
  */
-const CHANGED_EDGE = `0 0 0 calc(2px * var(--canvas-inv-zoom, 1)) hsl(192 12% 13%), 0 0 0 calc(4px * var(--canvas-inv-zoom, 1)) hsl(0 0% 100% / 0.95), 0 ${RING * 8}px ${RING * 22}px hsl(0 0% 0% / 0.55)`;
+export const statusLine = (color: string) =>
+  `0 0 0 calc(2px * var(--canvas-inv-zoom, 1)) var(--canvas-stage, hsl(192 12% 13%)), 0 0 0 calc(4px * var(--canvas-inv-zoom, 1)) ${color}`;
+/** The new and changed status lines, shared with the Design System's cards (system-world.tsx), which cast no shadow. */
+export const NEW_EDGE = statusLine("hsl(206 92% 66% / 0.95)");
+export const CHANGED_EDGE = statusLine("hsl(32 100% 62% / 0.95)");
+/** A frame's status edge: the line, and the soft shadow every frame casts. */
+const statusEdge = (line: string) => `${line}, var(--canvas-frame-shadow, 0 ${RING * 8}px ${RING * 22}px hsl(0 0% 0% / 0.55))`;
+const FAILED_EDGE = statusEdge(statusLine(RED));
 
-/** The pills under a frame (file badges, the failure and wireframe pills), and the file badge's own look. */
+/** The pills under a frame (file badges, the failure pill), and the file badge's own look. */
 const PILL = { fontSize: META_SIZE, lineHeight: 1.5, padding: "6px 14px" } as const;
-const BADGE = "shrink-0 rounded-full bg-white/[0.09] font-mono text-white/60";
-/** The round icon buttons under a frame (today's version, the other device), outlined at rest. */
-const ROUND =
-  "inline-flex shrink-0 items-center justify-center rounded-full font-medium transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]";
-const OUTLINED = "text-white ring-1 ring-white/[0.22] hover:bg-white/[0.12]";
+const BADGE = "shrink-0 rounded-full bg-[rgb(63_69_70)] [.canvas-explore_&]:bg-[rgb(49_55_57)] font-mono text-[rgb(179_181_181)] [.canvas-explore_&]:text-[rgb(171_173_174)]";
+/** The round icon buttons under a frame (the original version, the other device), outlined at rest. */
+export const ROUND = `inline-flex shrink-0 items-center justify-center rounded-full font-medium transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${FOCUS_RING}`;
+export const OUTLINED = "text-white ring-1 ring-[rgb(92_96_96)] [.canvas-explore_&]:ring-[rgb(80_83_83)] hover:bg-[rgb(71_75_75)] [.canvas-explore_&]:hover:bg-[rgb(58_62_62)]";
 const ROUND_SIZE = { height: BUTTON_H, width: BUTTON_H, lineHeight: 1 } as const;
-
-/** A comment's red outline on the frame, as percentages of it; `fill` tints the one being dragged. */
-function Outline({ region, fill }: { region: CanvasRegion; fill?: string }) {
-  return (
-    <div
-      className="pointer-events-none absolute"
-      style={{
-        left: `${region.xPct}%`,
-        top: `${region.yPct}%`,
-        width: `${region.wPct}%`,
-        height: `${region.hPct}%`,
-        borderRadius: REGION_RADIUS,
-        boxShadow: SAVED_REGION,
-        ...(fill ? { background: fill } : {}),
-      }}
-    />
-  );
-}
+/**
+ * What a frame linked to no original screen (no `redesigns`, or `null`) shows while its switch is pressed: in place of a picture,
+ * this title over this body, in the empty-tab look, with Add Original under it where the canvas offers it (`addOriginal`).
+ */
+export const NO_ORIGINAL_TITLE = "No original version";
+export const NO_ORIGINAL = "If this screen existed before your changes, how it looked shows up here";
+/** Below this frame width (world units) the no-original note keeps a narrower margin, so its buttons fit a phone frame. */
+const NARROW_NOTE_W = 640;
+const NARROW_NOTE_PAD = 24;
+/** The note's and the foot's own sizes, in world units, which Add Original under the note is drawn at. */
+export const NO_ORIGINAL_SIZES = { note: NOTE_SIZE, meta: META_SIZE, button: BUTTON_H } as const;
 
 /**
  * How many badges fit under a frame, by arithmetic rather than measurement, so dragging causes no reflow: the
@@ -162,51 +150,121 @@ const monoBadgeW = (text: string) =>
 const sansBadgeW = (text: string) =>
   Math.round(text.length * META_SIZE * SANS_RATIO) + BADGE_PAD;
 
-/** The badges that fit and the ones `+N` takes, dropped only from the tail because the declared order is meaningful. */
-function fitBadges(
-  files: readonly string[],
-  room: number,
-): { shown: string[]; hidden: string[] } {
-  for (let k = files.length; k > 0; k -= 1) {
-    const shown = files.slice(0, k);
-    const hidden = files.length - k;
-    let total = shown.reduce(
-      (sum, file) => sum + CAPTION_GAP_X + monoBadgeW(badgeFor(file)),
-      0,
-    );
-    /* The overflow badge costs its own pill and its gap. No mark beside it: see the `mark={0}` below. */
-    if (hidden > 0) total += CAPTION_GAP_X + monoBadgeW(`+${hidden}`);
-    if (total <= room) return { shown, hidden: files.slice(k) };
+/** The failure pill's words, and its width in the row. */
+const FAILED_WORDS = "Not what it claims";
+
+/** How the row under a frame fits its width: each item's form, and the parts chips that fit. See `fitFoot`. */
+export type FootFit<T> = {
+  open: "words" | "icon";
+  failed: "pill" | "icon" | null;
+  twins: "each" | "one";
+  parts: { shown: T[]; hidden: T[]; plus: boolean };
+  /** Narrower than the row's every item in its smallest form: it goes on in lines under the frame, never past its edge. */
+  wrap: boolean;
+  /** The row's reckoned width. */
+  width: number;
+};
+
+/**
+ * One fitting rule for the whole row under a frame, reckoned from widths so nothing reflows while the canvas moves. The row is, in
+ * this order: the original switch (`clock`), hold to see before (`hold`), Open, the other devices' icons (`twins`), the failure pill
+ * (`failed`), the parts chips. Until it fits `room` (the frame's width), it gives way in a fixed order: the chips (to `+N`, then
+ * gone), then Open becomes its icon, then the failure pill becomes an icon with its words in the hint, then the devices' icons
+ * become one button offering them. A frame narrower still keeps every item in its smallest form and goes on in lines under the
+ * frame: an action is never dropped, never scaled, and never past the frame's edge.
+ */
+export function fitFoot<T extends { name: string }>({
+  room,
+  clock,
+  hold,
+  twins,
+  failed,
+  parts = [],
+}: {
+  room: number;
+  clock: boolean;
+  hold: boolean;
+  twins: number;
+  failed: boolean;
+  parts?: readonly T[];
+}): FootFit<T> {
+  const widthOf = (items: number[]) => items.reduce((sum, one) => sum + one, 0) + Math.max(0, items.length - 1) * CAPTION_GAP_X;
+  const itemsOf = (open: "words" | "icon", fail: "pill" | "icon", many: "each" | "one") => [
+    ...(clock ? [BUTTON_H] : []),
+    ...(hold ? [BUTTON_H] : []),
+    open === "words" ? BUTTON_W : BUTTON_H,
+    ...(many === "each" ? Array.from({ length: twins }, () => BUTTON_H) : twins > 0 ? [BUTTON_H] : []),
+    ...(failed ? [fail === "pill" ? sansBadgeW(FAILED_WORDS) : BUTTON_H] : []),
+  ];
+  const none = { shown: [] as T[], hidden: [] as T[], plus: false };
+  const steps: Array<["words" | "icon", "pill" | "icon", "each" | "one"]> = [
+    ["words", "pill", "each"],
+    ["icon", "pill", "each"],
+    ["icon", "icon", "each"],
+    ["icon", "icon", "one"],
+  ];
+  for (const [index, [open, fail, many]] of steps.entries()) {
+    const fixed = widthOf(itemsOf(open, fail, many));
+    if (fixed > room) continue;
+    const base = { open, failed: failed ? fail : null, twins: many, wrap: false } as const;
+    /* Only the full row keeps its chips: they are the first to give way. */
+    if (index > 0 || parts.length === 0) return { ...base, parts: { ...none, hidden: index > 0 ? [...parts] : [] }, width: fixed };
+    for (let k = parts.length; k >= 0; k -= 1) {
+      const shown = parts.slice(0, k);
+      const hidden = parts.length - k;
+      const chips = shown.reduce((sum, one) => sum + CAPTION_GAP_X + monoBadgeW(one.name), 0) + (hidden > 0 ? CAPTION_GAP_X + monoBadgeW(`+${hidden}`) : 0);
+      if (fixed + chips <= room) return { ...base, parts: { shown, hidden: parts.slice(k), plus: hidden > 0 }, width: fixed + chips };
+    }
+    return { ...base, parts: { ...none, hidden: [...parts] }, width: fixed };
   }
-  return { shown: [], hidden: [...files] };
+  return { open: "icon", failed: failed ? "icon" : null, twins: "one", parts: { ...none, hidden: [...parts] }, wrap: true, width: widthOf(itemsOf("icon", "icon", "one")) };
 }
 
-/** A badge's text: the file name, or folder and file for `page.tsx` and `route.ts`, which every route shares. */
-function badgeFor(file: string): string {
-  const parts = file.split("/");
-  const name = parts[parts.length - 1];
-  if (name !== "page.tsx" && name !== "route.ts") return name;
-  return parts.slice(-2).join("/");
+/**
+ * Hold to see before's button: the original switch's round outlined button, its hover, and while held the switch's look when it
+ * is on. Its name is the canvas's hint (closed while held) and its accessible name. Used by frames and Design System cards alike.
+ */
+export function HoldBeforeButton({ hold }: { hold: HoldBefore }) {
+  const place = useContext(HoldPlace);
+  /* In review mode, in the strip under the item's box: the box's outlined pill, its words on it, held as it is hovered. */
+  if (place)
+    return createPortal(
+      <>
+        <ClaimLook which="hold" />
+        <button {...hold.button} aria-label={undefined} data-canvas-hold-shown="" className={cn(NOTE_LOOK, hold.held && "bg-[rgb(42_46_46)]")} style={{ touchAction: "none" }}>
+          <IconBefore size={16} />
+          {HOLD_TO_SEE_BEFORE}
+        </button>
+      </>,
+      place,
+    );
+  return (
+    <CanvasTooltip
+      mark={0}
+      compact
+      part="hold-before"
+      quiet={hold.hintQuiet}
+      label={
+        <button
+          {...hold.button}
+          data-canvas-hold-shown=""
+          className={cn(ROUND, hold.held ? "bg-white text-[hsl(180_15%_5.5%)] hover:bg-[rgb(223_224_225)] [.canvas-explore_&]:hover:bg-[rgb(221_222_222)]" : OUTLINED)}
+          style={{ ...ROUND_SIZE, touchAction: "none" }}
+        >
+          <IconBefore size={META_SIZE + 2} />
+        </button>
+      }
+    >
+      {HOLD_LABEL}
+    </CanvasTooltip>
+  );
 }
 
-export type FramePin = {
-  comment: CanvasComment;
-  /** Its number in the canvas-wide list, which is what the designer will say out loud. */
-  n: number;
-  /** Reopened with new feedback after an agent worked it (see `reopenedAfterWork`): drawn as a light marker. */
-  reopened?: boolean;
-};
+/** Hold to see before's words where they show on its button (review mode's strip). */
+export const HOLD_TO_SEE_BEFORE = "Hold to See Before";
 
-export type NewRegionComment = {
-  screenId: string;
-  /** The flow or exploration the frame was drawn in, since one screen can sit in several. See `belongsOnFrame`. */
-  groupId: string;
-  region: CanvasRegion;
-  note: string;
-  /** The shot with the outline drawn on it, as a data URL. Written to a file beside the JSON. */
-  image: string;
-  shotHash: string;
-};
+/** The row under a frame, in world units, for a Design System card's own row under it: the gap below the picture and a button. */
+export const FOOT_ROW = { gap: FOOT_GAP, button: BUTTON_H } as const;
 
 /** Where an evidence screenshot is served: the shots route, which only serves files a declaration names. */
 function evidenceSrc(canvas: string, file: string): string {
@@ -241,20 +299,30 @@ function EvidenceMarks({ marks, stroke }: { marks?: CanvasEvidence["marks"]; str
 /**
  * One screenshot opened large. Portalled to the body, since a fixed overlay inside the transformed world would pan
  * and scale with it; it stops presses and wheels at its root because React still bubbles them to the pan surface.
- * Escape or a press outside closes it; the arrows step through the frame's other screenshots.
+ * Escape or a press outside closes it; the arrows step through the frame's other screenshots. An item with its own `src` is a
+ * picture from elsewhere on the canvas (a screen a Design System part is drawn on).
  */
-function EvidenceLarge({
+export function EvidenceLarge({
   canvas,
   items,
   at,
   onAt,
   onClose,
+  counted,
+  actions,
 }: {
   canvas: string;
-  items: CanvasEvidence[];
+  items: Array<CanvasEvidence & { src?: string }>;
+  /** Buttons for the picture shown, under it (a comment's picture being written with offers Remove). */
+  actions?: ReactNode;
   at: number;
   onAt: (index: number) => void;
   onClose: () => void;
+  /**
+   * What the pictures are of, said once above them with where you are in them ("Button · 1 of 3"), and nothing under the
+   * picture: the outlines say the rest. Without it, the screenshot's name, source and caption are under it.
+   */
+  counted?: string;
 }) {
   const item = items[at];
   const step = useCallback(
@@ -275,8 +343,7 @@ function EvidenceLarge({
   }, [items.length, onClose, step]);
   if (typeof document === "undefined") return null;
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
-  const round =
-    "grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/[0.1] text-white transition-colors duration-[220ms] hover:bg-white/[0.2]";
+  const round = `grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[rgb(31_35_35)] text-white transition-colors duration-[220ms] hover:bg-[rgb(58_62_62)] ${FOCUS_RING}`;
   return createPortal(
     <div
       className="fixed inset-0 flex flex-col items-center justify-center gap-4 bg-[hsl(180_15%_4%_/_0.9)] p-8"
@@ -292,19 +359,35 @@ function EvidenceLarge({
       }}
       data-canvas-evidence-large={item.file}
     >
-      <button type="button" onClick={onClose} aria-label="Close" className={cn(round, "absolute right-6 top-6")}>
+      {/* Counted, it is the viewer of "Where it's used" (the Design System's and the Cleanup tab's): its close, count line and
+          picture row are that part's look. The backdrop is not, since everything behind it shows through. */}
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Close"
+        className={cn(round, "absolute right-6 top-6")}
+        data-canvas-new={counted ? "part-uses" : undefined}
+      >
         <IconClose size={20} />
       </button>
-      <div className="flex max-w-full items-center gap-4">
+      {counted ? (
+        /* One line: long words are cut with an ellipsis, the count always shows, and the full words are the heading's title. */
+        <div className="flex max-w-[min(56rem,100%)] text-[0.9375rem] font-medium text-[rgb(182_183_183)]" title={counted} data-canvas-evidence-count="" data-canvas-new="part-uses">
+          <span className="min-w-0 truncate">{counted}</span>
+          <span className="shrink-0 whitespace-pre">{` · ${at + 1} of ${items.length}`}</span>
+        </div>
+      ) : null}
+      <div className="flex max-w-full items-center gap-4" data-canvas-new={counted ? "part-uses" : undefined}>
         {items.length > 1 ? (
           <button type="button" onClick={() => step(-1)} aria-label="Previous" className={round}>
             <IconLeft size={20} />
           </button>
         ) : null}
-        <div className="relative inline-block overflow-hidden rounded-xl bg-white leading-[0]">
+        {/* Square: a picture is never rounded, which would cut into it. */}
+        <div className="relative inline-block overflow-hidden bg-white leading-[0]">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={evidenceSrc(canvas, item.file)}
+            src={item.src ?? evidenceSrc(canvas, item.file)}
             alt={item.caption ?? item.name}
             draggable={false}
             className="block select-none"
@@ -327,23 +410,87 @@ function EvidenceLarge({
           </button>
         ) : null}
       </div>
-      <div className="max-w-[72ch] text-center text-white">
-        <div className="text-[1.25rem] font-semibold">{item.name}</div>
-        {item.source ? <div className="mt-1 text-[0.875rem] text-white/60">{item.source}</div> : null}
-        {item.caption ? <div className="mt-2 text-[1rem] leading-relaxed text-white/85">{item.caption}</div> : null}
-      </div>
+      {actions}
+      {counted ? null : (
+        <div className="max-w-[72ch] text-center text-white">
+          <div className="text-[1.25rem] font-semibold">{item.name}</div>
+          {item.source ? <div className="mt-1 text-[0.875rem] text-[rgb(158_159_159)]">{item.source}</div> : null}
+          {item.caption ? <div className="mt-2 text-[1rem] leading-relaxed text-[rgb(219_219_219)]">{item.caption}</div> : null}
+        </div>
+      )}
     </div>,
     document.body,
+  );
+}
+
+/**
+ * Like and dislike, as icons beside a name: an exploration option's, and a cleanup item's. Pressing the one already given
+ * clears it. `size` is the name's type size, which the circle and the glyph follow.
+ */
+export function VerdictButtons({
+  verdict,
+  onVerdict,
+  size,
+  className,
+  style,
+}: {
+  verdict: "like" | "dislike" | null;
+  onVerdict: (value: "like" | "dislike" | null) => void;
+  size: number;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <span className={cn("flex shrink-0 items-center", className)} style={{ gap: 4, ...style }}>
+      {(["like", "dislike"] as const).map((value) => {
+        const on = verdict === value;
+        const Glyph = value === "like" ? IconLike : IconDislike;
+        return (
+          <button
+            key={value}
+            type="button"
+            onClick={() => onVerdict(on ? null : value)}
+            /* Without this the pan surface captures the pointer on pointerdown and the click never fires. */
+            onPointerDown={(event) => event.stopPropagation()}
+            aria-pressed={on}
+            aria-label={value === "like" ? "Like" : "Dislike"}
+            title={value === "like" ? "Like" : "Dislike"}
+            data-canvas-verdict={value}
+            className={cn(
+              "inline-flex shrink-0 items-center justify-center rounded-full transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
+              FOCUS_RING,
+              /**
+               * At rest no circle, just the glyph in its own color; on hover the circle appears; once given it
+               * stays solid. The alpha goes inside `hsl()`: Tailwind drops a slash opacity on an arbitrary value.
+               */
+              value === "like" &&
+                (on
+                  ? "bg-[hsl(152_58%_42%)] text-white hover:bg-[hsl(152_58%_33%)]"
+                  : "text-[hsl(152_58%_72%)] hover:bg-[rgb(34_76_60)] hover:text-[hsl(152_58%_82%)]"),
+              value === "dislike" &&
+                (on
+                  ? "bg-[hsl(0_84.2%_58%)] text-white hover:bg-[hsl(0_84.2%_47%)]"
+                  : "text-[hsl(0_84.2%_80%)] hover:bg-[rgb(88_45_46)] hover:text-[hsl(0_84.2%_88%)]"),
+            )}
+            style={{ width: size * VERDICT_BOX, height: size * VERDICT_BOX }}
+          >
+            <Glyph size={Math.round(size)} />
+          </button>
+        );
+      })}
+    </span>
   );
 }
 
 export function CanvasFrame({
   canvas,
   screen,
+  name,
   groupId,
   shot,
   manifestLoaded,
   scale,
+  viewport,
   pins,
   nextNumber,
   showTitle,
@@ -357,7 +504,7 @@ export function CanvasFrame({
   onFeedback,
   openPin,
   onOpenPin,
-  onTwin,
+  twins = [],
   today,
   chromeW,
   revealed = true,
@@ -365,14 +512,26 @@ export function CanvasFrame({
   isNew = false,
   isChanged = false,
   zoomStep = 1,
+  parts = null,
+  addOriginal,
 }: {
+  /**
+   * Under the note of a frame with no original, in place of its body: the note and its Add Original button (`FrameRequest`).
+   * Absent draws the note alone.
+   */
+  addOriginal?: ReactNode;
+  /**
+   * The Design System parts this screen draws, as measured on its picture, most used first: its chips, each opening that
+   * part's card. Only parts: a file or page name helps no one. Absent or empty draws no chips.
+   */
+  parts?: { items: Array<{ id: string; name: string }>; open: (id: string) => void } | null;
   /** Which canvas this frame belongs to; sent with every picture request so the route never guesses between canvases. */
   canvas: string;
-  /** The same screen on the other device, shown by moving the canvas. Absent draws no control. */
-  onTwin?: { device: CanvasDevice; go: () => void } | null;
-  /** Exploration only: the screen this option redesigns and its shot, shown in place. Absent draws no switch. */
+  /** The same screen on each other device, in the switch's order, shown by moving the canvas. Empty draws no control. */
+  twins?: Array<{ device: CanvasDevice; go: () => void }>;
+  /** The screen this frame redesigns (its `redesigns`) and its shot, shown in place, on every tab. Absent, a press shows that there is no original version. */
   today?: { screen: CanvasScreen; shot: CanvasShot | null };
-  /** Caption and foot width in world units, wider than a phone picture (`chromeWidth` in graph-layout.ts). */
+  /** Caption and foot width in world units (`chromeWidth` in graph-layout.ts). */
   chromeW?: number;
   /** Whether the world has been placed; the frame is invisible until then. Defaults to true outside a surface. */
   revealed?: boolean;
@@ -385,12 +544,16 @@ export function CanvasFrame({
   /** The canvas zoom rounded up to a power of two (`zoomStep` in picture-size.ts): picks the full picture or its small copy. */
   zoomStep?: number;
   screen: CanvasScreen;
+  /** The frame's name as the canvas builds it (core/frame-name.ts); absent, its label. */
+  name?: string;
   /** What was captured for this screen, or null when it has never been captured. */
   shot: CanvasShot | null;
   /** Whether the manifest has arrived: until then every frame is a skeleton, never "Not captured yet". */
   manifestLoaded: boolean;
   /** How much of real size the picture is drawn at on the canvas. */
   scale: number;
+  /** The size of the screen this frame shows (`viewportFor`): what it is drawn at before its picture arrives. */
+  viewport?: { w: number; h: number };
   /** The group this frame is drawn in, so its pins and its new comments are its own. */
   groupId: string;
   pins: FramePin[];
@@ -399,11 +562,10 @@ export function CanvasFrame({
   /** Name the frame above it: on when grouped, off in a flow, where the arrows explain the screens. */
   showTitle: boolean;
   /**
-   * Present only on the Exploration tab, with the frame's place there: its 1-based option number, whether it is
-   * today's design (the reference, named "Today:"), and whether it hangs under another frame as a suggestion. The
-   * screen's own remarks (`evidence`, `sticky`, `marks`) are drawn only there too.
+   * Present only on the Exploration tab, with the frame's place there: its 1-based option number. The screen's own
+   * remarks (`evidence`, `sticky`, `marks`) are drawn only there too.
    */
-  explore?: { option?: number; incumbent?: boolean; suggestion?: boolean };
+  explore?: { option?: number };
   /** This option's standing, or null. Only meaningful with `onVerdict`. */
   verdict?: "like" | "dislike" | null;
   /** Present only in an exploration: without it the two buttons are not drawn at all. */
@@ -422,218 +584,115 @@ export function CanvasFrame({
   onOpenPin: (id: string | null) => void;
 }) {
   const optionNumber = explore?.option;
-  const incumbent = Boolean(explore?.incumbent);
-  /** Hung under another frame: draws none of the chrome under a frame. A reference hangs too, without the yellow. */
-  const hung = Boolean(explore?.suggestion);
-  const suggestion = hung && !screen.reference;
-  const evidence = explore && !incumbent ? screen.evidence : undefined;
+  const evidence = explore ? screen.evidence : undefined;
   const { sticky, marks, stickyOn } = explore ? screen : ({} as Partial<CanvasScreen>);
   const imageRef = useRef<HTMLImageElement | null>(null);
   /** Whether the picture has arrived. The effect on `src` reads `complete`, since a cached image may never fire `onLoad`. */
   const [loaded, setLoaded] = useState(false);
-  const [drag, setDrag] = useState<{
-    x1: number;
-    y1: number;
-    x2: number;
-    y2: number;
-  } | null>(null);
-  const [draft, setDraft] = useState<CanvasRegion | null>(null);
-  const [note, setNote] = useState("");
-  const [saving, setSaving] = useState(false);
-  /** An open pin's words being rewritten (`edit`) or answered with another round (`feedback`), and the words so far. */
-  const [pinDraft, setPinDraft] = useState<{ id: string; note: string; mode: "edit" | "feedback" } | null>(null);
-  const popRef = useRef<HTMLDivElement | null>(null);
-  const draftBoxRef = useRef<HTMLDivElement | null>(null);
-  /** Whether the open note box (an open pin, or a new note) hangs above its region: see `useLayoutEffect` below `boxAnchor`. */
-  const [boxAbove, setBoxAbove] = useState(false);
+  /**
+   * Until when the frame itself is still fading in (its entrance, `revealed`): a picture that arrives before then, or while the
+   * frame is not shown yet, lands with the frame rather than fading in on its own (`landsQuietly`).
+   */
+  const enteringUntil = useRef(Number.POSITIVE_INFINITY);
+  useEffect(() => {
+    if (revealed && enteringUntil.current === Number.POSITIVE_INFINITY) enteringUntil.current = performance.now() + entranceDelay + ENTRANCE_MS;
+  }, [revealed, entranceDelay]);
+  const [landsQuietly, setLandsQuietly] = useState(false);
 
-  const w = Math.round((shot?.w ?? 1440) * scale);
-  const h = Math.round((shot?.h ?? 900) * scale);
-  /* A declared-animated screen records `stable: false` by design; only a real failure gets the red pill. */
-  const failed =
-    (shot?.claims ?? []).some((claim) => !claim.met) ||
-    (shot?.stable === false && !screen.animated);
+  /* A phone frame's caption and foot stay inside its narrow picture: a smaller name that truncates (the whole of it on hover;
+     on an exploration's frames it wraps to a second line instead),
+     the verdicts on a line of their own under it, and no file badges. */
+  const phone = (screen.device ?? "desktop") === "phone";
+  const nameSize = phone ? PHONE_NAME_SIZE : NAME_SIZE;
+  /** A phone frame's name is a row of its own. */
+  const nameLine = (children: ReactNode) =>
+    phone ? (
+      <span className="flex w-full min-w-0 items-center" style={{ gap: 12 }}>
+        {children}
+      </span>
+    ) : (
+      children
+    );
+  /* Until its picture arrives, a frame is the size of its own device's screen, the size the layout keeps for it. */
+  const w = Math.round((shot?.w ?? viewport?.w ?? 1440) * scale);
+  const h = Math.round((shot?.h ?? viewport?.h ?? 900) * scale);
+  /* A declared-animated screen records `stable: false` by design; only a real failure gets the red pill. A failed frame is left
+     off the canvas before it gets here (`withoutFailed`); this mark remains for any other page that draws one. */
+  const failed = shotFailed(shot, screen);
   const missing = (shot?.claims ?? [])
     .filter((claim) => !claim.met)
     .map((claim) => claim.claim);
-  /** The caption row's budget: the frame's width less the Open button and any failure pill, which are never dropped. */
-  const { shown: shownSource, hidden: hiddenSource } = fitBadges(
-    screen.source ?? [],
-    w -
-      BUTTON_W -
-      (failed ? CAPTION_GAP_X + sansBadgeW("not what it claims") : 0),
-  );
-
-  /** Percentages of the frame, so a comment means the same at any zoom and after any recapture. */
-  const asRegion = (box: {
-    x1: number;
-    y1: number;
-    x2: number;
-    y2: number;
-  }): CanvasRegion => ({
-    xPct: (Math.min(box.x1, box.x2) / w) * 100,
-    yPct: (Math.min(box.y1, box.y2) / h) * 100,
-    wPct: (Math.abs(box.x2 - box.x1) / w) * 100,
-    hPct: (Math.abs(box.y2 - box.y1) / h) * 100,
-  });
-
-  /* Measured from the box, whose size already includes both the frame's `scale` and the canvas zoom. */
-  const pointIn = (event: React.PointerEvent) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    return {
-      x: ((event.clientX - rect.left) / rect.width) * w,
-      y: ((event.clientY - rect.top) / rect.height) * h,
-    };
-  };
-
-  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!commenting || event.button !== 0) return;
-    event.stopPropagation();
-    /* Drawing a rectangle must not also select text. */
-    event.preventDefault();
-    const at = pointIn(event);
-    setDraft(null);
-    setDrag({ x1: at.x, y1: at.y, x2: at.x, y2: at.y });
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-
-  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!drag) return;
-    const at = pointIn(event);
-    setDrag({ ...drag, x2: at.x, y2: at.y });
-  };
-
-  const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!drag) return;
-    const box = drag;
-    setDrag(null);
-    if (
-      Math.abs(box.x2 - box.x1) < MIN_REGION ||
-      Math.abs(box.y2 - box.y1) < MIN_REGION
-    )
-      return;
-    event.stopPropagation();
-    setDraft(asRegion(box));
-    setNote("");
-  };
-
   /**
-   * The handoff picture: the full shot with the outline and number burned in. The pictures are served same-origin
-   * so the canvas is not tainted and `toDataURL` works.
+   * What a comment is drawn on: the full capture, whichever copy the frame is drawing. The pictures are served same-origin so
+   * the canvas is not tainted and `toDataURL` works.
    */
-  const annotate = useCallback(
-    async (region: CanvasRegion, n: number): Promise<string | null> => {
-      let image = imageRef.current;
-      if (!image || !shot) return null;
-      /* The annotated picture is always cut from the full capture, whichever copy the frame is drawing. */
-      if (image.src.endsWith("&size=small")) {
-        const full = new Image();
-        full.src = image.src.slice(0, -"&size=small".length);
-        try {
-          await full.decode();
-          image = full;
-        } catch {
-          /* Drawn from the copy on screen rather than not at all. */
-        }
-      }
-      const canvas = document.createElement("canvas");
-      canvas.width = shot.w;
-      canvas.height = shot.h;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return null;
-      ctx.drawImage(image, 0, 0, shot.w, shot.h);
-      const x = (region.xPct / 100) * shot.w;
-      const y = (region.yPct / 100) * shot.h;
-      const rw = (region.wPct / 100) * shot.w;
-      const rh = (region.hPct / 100) * shot.h;
-      /* Red, so the outline is findable on any design. */
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = "#e11d48";
-      ctx.strokeRect(x, y, rw, rh);
-      const label = String(n);
-      ctx.font = "bold 22px system-ui, sans-serif";
-      const pad = 8;
-      const tw = ctx.measureText(label).width;
-      ctx.fillStyle = "#e11d48";
-      ctx.fillRect(x, Math.max(0, y - 30), tw + pad * 2, 30);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText(label, x + pad, Math.max(22, y - 8));
-      return canvas.toDataURL("image/png");
-    },
+  const commentPicture = useMemo<CommentPicture | null>(
+    () =>
+      shot
+        ? {
+            w: shot.w,
+            h: shot.h,
+            hash: shot.hash,
+            draw: async (ctx) => {
+              let image = imageRef.current;
+              if (!image) return false;
+              if (image.src.endsWith("&size=small")) {
+                const full = new Image();
+                full.src = image.src.slice(0, -"&size=small".length);
+                try {
+                  await full.decode();
+                  image = full;
+                } catch {
+                  /* Drawn from the copy on screen rather than not at all. */
+                }
+              }
+              ctx.drawImage(image, 0, 0, shot.w, shot.h);
+              return true;
+            },
+          }
+        : null,
     [shot],
   );
 
-  const save = async () => {
-    if (!draft || !shot || note.trim().length === 0) return;
-    const image = await annotate(draft, nextNumber);
-    if (!image) return;
-    setSaving(true);
-    try {
-      await onSave({
-        screenId: screen.id,
-        groupId,
-        region: draft,
-        note: note.trim(),
-        image,
-        shotHash: shot.hash,
-      });
-      setDraft(null);
-      setNote("");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  /** Another round on a comment already answered: new words, new picture, back into the agent's queue. */
-  const sendFeedback = async (draft: { id: string; note: string }) => {
-    if (!shot) return;
-    const pin = pins.find((one) => one.comment.id === draft.id);
-    if (!pin) return;
-    const image = await annotate(pin.comment.region, pin.n);
-    if (!image) return;
-    setSaving(true);
-    try {
-      await onFeedback(draft.id, draft.note.trim(), image, shot.hash);
-      setPinDraft(null);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  /** Send the pin draft: another round of feedback, or the rewritten words (nothing else about the comment changes). */
-  const sendPinDraft = async () => {
-    if (!pinDraft || pinDraft.note.trim().length === 0) return;
-    if (pinDraft.mode === "feedback") return sendFeedback(pinDraft);
-    setPinDraft(null);
-    await onEditPin(pinDraft.id, pinDraft.note.trim());
-  };
-
-  /**
-   * A press outside closes an open pin. Capture phase, so it runs before the pan handler; the pin buttons are
-   * excluded, or opening one would close it again.
-   */
-  useEffect(() => {
-    /* Only the frame that renders the open pin listens; every other frame's `popRef` is null and would close it. */
-    if (!openPin || !pins.some((pin) => pin.comment.id === openPin)) return;
-    const closeIfOutside = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (popRef.current?.contains(target ?? null)) return;
-      if (target instanceof Element && target.closest("[data-canvas-pin]"))
-        return;
-      onOpenPin(null);
-    };
-    document.addEventListener("pointerdown", closeIfOutside, true);
-    return () =>
-      document.removeEventListener("pointerdown", closeIfOutside, true);
-  }, [openPin, onOpenPin, pins]);
-
   /** The switch to today: while flipped, everything below reads `pictured` rather than `shot`. */
   const [showingToday, setShowingToday] = useState(false);
+  /** The name above the picture, and whether its whole is showing in the hint because its ellipsis cuts it. */
+  const nameRef = useRef<HTMLSpanElement | null>(null);
+  const [nameHint, setNameHint] = useState(false);
   /** Which evidence tile is open large, or null. See `EvidenceLarge`. */
   const [openEvidence, setOpenEvidence] = useState<number | null>(null);
+  /* Pressed: a linked frame shows the original screen (`flipped`), a frame linked to none shows that it has none (`noOriginal`). */
   const flipped = showingToday && today ? today : null;
+  const noOriginal = showingToday && !today;
+  const turned = Boolean(flipped) || noOriginal;
   const pictured = flipped ? flipped.shot : shot;
   const picturedId = flipped ? flipped.screen.id : screen.id;
+  /* Hold to see before (`canvas-hold.tsx`): with an earlier picture, on a changed screen, one with comments to review, or one the
+     latest round changed, until the agent takes work again. */
+  const hold = useHoldBefore({
+    canvas,
+    screenId: screen.id,
+    label: screen.label,
+    shot,
+    frameW: w,
+    eligible: isChanged || pins.some((pin) => reviewable(pin.comment)),
+    away: turned,
+  });
+  /* The row under the frame, fitted to its width (`fitFoot`). */
+  const hasSwitch = !screen.context && !screen.explain;
+  const foot = fitFoot({
+    room: chromeW ?? w,
+    clock: hasSwitch,
+    hold: hold.offered,
+    twins: twins.length,
+    failed,
+    parts: turned || phone || !parts ? [] : parts.items,
+  });
+  const openName = `Open ${flipped ? flipped.screen.label : (name ?? screen.label)}`;
+  const failedWhy =
+    missing.length > 0
+      ? `Captured a page without ${missing.map((claim) => `"${claim}"`).join(", ")}`
+      : "Two captures of this page came out different, so it was still moving";
   const fullSrc = useMemo(
     () =>
       pictured
@@ -650,6 +709,7 @@ export function CanvasFrame({
     w,
     zoomStep,
     typeof window === "undefined" ? 1 : window.devicePixelRatio || 1,
+    pictured?.scale,
   );
   const src = fullSrc && small ? `${fullSrc}&size=small` : fullSrc;
   /**
@@ -661,66 +721,25 @@ export function CanvasFrame({
   const backdrop =
     arrived && arrived.key === pictureKey && arrived.src !== src ? arrived.src : null;
 
-  /* After `src`, because it is what this watches: a new picture for the same frame goes back to the skeleton. */
-  useEffect(() => {
+  /*
+   * After `src`, because it is what this watches: a new picture for the same frame is shown when it has arrived. Before the first
+   * paint, so a picture the browser already holds (a frame seen before, drawn again after a tab or device switch) is on screen
+   * from the frame's first frame, with no fade of its own.
+   */
+  useLayoutEffect(() => {
     const image = imageRef.current;
     const done = image?.complete === true && image.naturalWidth > 0;
+    if (done) setLandsQuietly(true);
     setLoaded(image?.complete === true);
     if (done && src && pictureKey) setArrived({ key: pictureKey, src });
   }, [src, pictureKey]);
 
-  const dragBox = drag ? asRegion(drag) : null;
 
-  /* The drop below the region's top is capped at 420 frame pixels, so on a tall frame the box stays near the drag. */
-  const dropPct = (region: CanvasRegion) => Math.min(region.hPct, h > 0 ? (420 / h) * 100 : 100);
-
-  /**
-   * Where a note box hangs: the region's left edge, or its right edge past the middle, so it stays by its region. Below
-   * the region, or above it when `above` (its buttons would otherwise sit under the window's edge or the review row).
-   */
-  const boxAnchor = (region: CanvasRegion, above = false) => {
-    const flip = region.xPct + region.wPct / 2 > 55;
-    return {
-      ...(flip
-        ? { right: `${100 - (region.xPct + region.wPct)}%` }
-        : { left: `${region.xPct}%` }),
-      ...(above
-        ? { bottom: `${100 - region.yPct}%`, marginBottom: 12 }
-        : { top: `${region.yPct + dropPct(region)}%`, marginTop: 12 }),
-      width: NOTE_BOX_W,
-      borderRadius: NOTE_BOX_RADIUS,
-      boxShadow: NOTE_BOX_SHADOW,
-      /* Screen-constant, growing away from the corner it hangs from rather than across the frame. */
-      transform: "scale(var(--canvas-inv-zoom, 1))",
-      transformOrigin: `${above ? "bottom" : "top"} ${flip ? "right" : "left"}`,
-      padding: 14,
-    };
-  };
-
-  /**
-   * BELOW OR ABOVE, by the tooltip's rule (`hangsBelow`), measured when a box opens or changes what it holds: below when its
-   * buttons clear the window's bottom edge and the review row, else above the region. The review row sits over the canvas,
-   * so a box under it would show buttons nobody can press.
-   */
-  const openRegion = draft ?? pins.find((one) => one.comment.id === openPin)?.comment.region ?? null;
-  useLayoutEffect(() => {
-    const box = draft ? draftBoxRef.current : popRef.current;
-    const layer = box?.offsetParent;
-    if (!box || !layer || !openRegion) {
-      setBoxAbove(false);
-      return;
-    }
-    const area = layer.getBoundingClientRect();
-    const row = document.querySelector("[data-canvas-review-row]")?.getBoundingClientRect();
-    const bottom = Math.min(window.innerHeight, row && row.height > 0 ? row.top : Infinity) - 12;
-    const anchorBottom = area.top + ((openRegion.yPct + dropPct(openRegion)) / 100) * area.height;
-    setBoxAbove(!hangsBelow({ anchorBottom, height: box.getBoundingClientRect().height, gap: 12, bottom }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openPin, draft, pinDraft?.id, pinDraft?.mode]);
 
   return (
     <figure
-      className="relative m-0"
+      {...hold.frame}
+      className="group/frame relative m-0"
       style={{
         width: w,
         height: h,
@@ -729,17 +748,17 @@ export function CanvasFrame({
          * stutters. `entranceDelay` follows the diagram's reading order, so the canvas composes left to right.
          */
         opacity: revealed ? 1 : 0,
-        transition: `opacity 260ms cubic-bezier(0.16, 1, 0.3, 1) ${revealed ? entranceDelay : 0}ms`,
+        transition: `opacity ${ENTRANCE_MS}ms cubic-bezier(0.16, 1, 0.3, 1) ${revealed ? entranceDelay : 0}ms`,
       }}
       data-canvas-screen={screen.id}
-      data-canvas-incumbent={incumbent ? "true" : undefined}
-      data-canvas-showing={flipped ? "today" : undefined}
+      data-canvas-showing={flipped ? "today" : noOriginal ? "no-original" : hold.held ? "before" : undefined}
     >
       {/* Above the frame: its title when the screens are grouped. A flow has none; its arrows explain the screens. */}
       {showTitle ? (
         <figcaption
-          /* `left-0` and a width rather than `inset-x-0`: a phone frame's chrome is wider than its picture. */
-          className="absolute bottom-full left-0 flex items-center text-white"
+          /* `left-0` and a width rather than `inset-x-0`: the chrome's width is the layout's (`chromeWidth`). A phone frame
+             stacks its name line over its verdicts. */
+          className={cn("absolute bottom-full left-0 flex text-white", phone ? "flex-col items-start" : "items-center")}
           style={{
             marginBottom: CAPTION_GAP,
             gap: 12,
@@ -747,64 +766,51 @@ export function CanvasFrame({
           }}
           title={screen.note}
         >
+          {nameLine(<>
           {/* An exploration option's number is plain text before its name, since options are referred to by number. */}
           <span
-            className="min-w-0 flex-1 truncate font-semibold tracking-[-0.015em]"
-            style={{ fontSize: NAME_SIZE, lineHeight: 1.15 }}
+            className={cn(
+              /* An option's name on a narrow phone frame wraps to a second line rather than losing its words to an ellipsis:
+                 the name says what the option does (graph-layout keeps the room, PHONE_NAME_SECOND_LINE). */
+              phone && explore ? "line-clamp-2 min-w-0 break-words font-semibold tracking-[-0.015em]" : "min-w-0 truncate font-semibold tracking-[-0.015em]",
+              phone ? "flex-initial" : "flex-1",
+            )}
+            style={{ fontSize: nameSize, lineHeight: 1.15 }}
+            ref={nameRef}
+            /* A name its ellipsis cuts shows its whole in the canvas's hint while the pointer is on it; one that fits, nothing. */
+            onPointerEnter={() => setNameHint(isCut(nameRef.current))}
+            onPointerLeave={() => setNameHint(false)}
           >
-            {/* The incumbent says what it is the same way the options say their number: as plain text. */}
-            {flipped || incumbent
-              ? "Today: "
-              : suggestion
-                ? "Suggestion: "
-                : optionNumber
-                  ? `${optionNumber}. `
-                  : ""}
-            {flipped ? flipped.screen.label : screen.label}
+            {/* The original screen says what it is the same way the options say their number: as plain text. */}
+            <Findable
+              id={`title:${groupId}/${screen.id}`}
+              text={[
+                turned ? "Original: " : optionNumber ? `${optionNumber}. ` : "",
+                flipped ? flipped.screen.label : (name ?? screen.label),
+              ]}
+            />
+            <CutTextHint
+              anchor={nameRef.current}
+              open={nameHint}
+              text={`${turned ? "Original: " : optionNumber ? `${optionNumber}. ` : ""}${flipped ? flipped.screen.label : (name ?? screen.label)}`}
+            />
           </span>
+          </>)}
 
           {/**
            * Like and dislike, as icons. A verdict says whether an option survives, apart from the comments on what
            * is wrong with it. Pressing the one already given clears it.
            */}
+          {/* A phone frame's verdicts start where its name and picture do: the row moves left by the circle's margin around the
+              glyph, so the glyph, not its circle, lines up with them. */}
           {onVerdict ? (
-            <span className="flex shrink-0 items-center" style={{ gap: 4 }}>
-              {(["like", "dislike"] as const).map((value) => {
-                const on = verdict === value;
-                const Glyph = value === "like" ? IconLike : IconDislike;
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => onVerdict(on ? null : value)}
-                    /* Without this the pan surface captures the pointer on pointerdown and the click never fires. */
-                    onPointerDown={(event) => event.stopPropagation()}
-                    aria-pressed={on}
-                    aria-label={value === "like" ? "Like" : "Dislike"}
-                    title={value === "like" ? "Like" : "Dislike"}
-                    data-canvas-verdict={value}
-                    className={cn(
-                      "inline-flex shrink-0 items-center justify-center rounded-full transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
-                      /**
-                       * At rest no circle, just the glyph in its own color; on hover the circle appears; once given it
-                       * stays solid. The alpha goes inside `hsl()`: Tailwind drops a slash opacity on an arbitrary value.
-                       */
-                      value === "like" &&
-                        (on
-                          ? "bg-[hsl(152_58%_42%)] text-white hover:bg-[hsl(152_58%_33%)]"
-                          : "text-[hsl(152_58%_72%)] hover:bg-[hsl(152_58%_45%_/_0.28)] hover:text-[hsl(152_58%_82%)]"),
-                      value === "dislike" &&
-                        (on
-                          ? "bg-[hsl(0_84.2%_58%)] text-white hover:bg-[hsl(0_84.2%_47%)]"
-                          : "text-[hsl(0_84.2%_80%)] hover:bg-[hsl(0_84.2%_60.2%_/_0.28)] hover:text-[hsl(0_84.2%_88%)]"),
-                    )}
-                    style={{ width: NAME_SIZE * 1.7, height: NAME_SIZE * 1.7 }}
-                  >
-                    <Glyph size={Math.round(NAME_SIZE)} />
-                  </button>
-                );
-              })}
-            </span>
+            <VerdictButtons
+              verdict={verdict ?? null}
+              onVerdict={onVerdict}
+              size={nameSize}
+              className={cn(!phone && "ml-auto")}
+              style={{ marginLeft: phone ? (-(VERDICT_BOX - 1) * nameSize) / 2 : undefined }}
+            />
           ) : null}
         </figcaption>
       ) : null}
@@ -814,43 +820,52 @@ export function CanvasFrame({
        * naming the files the screen is built from, with the full path on hover.
        */}
       <figcaption
-        className="absolute left-0 top-full flex items-center"
+        className={cn("absolute left-0 top-full flex items-center", foot.wrap && "flex-wrap")}
         style={{ marginTop: FOOT_GAP, gap: 12, width: chromeW ?? "100%" }}
         data-canvas-chrome=""
+        data-canvas-foot=""
       >
-        {/* The switch to today's screen: outlined while the option shows, solid while today does. */}
-        {/* A suggestion carries none of this row: the design it departs from is the frame right above it. */}
-        {today && !hung ? (
+        {/* The switch to the original screen: outlined while the redesign shows, solid while the original does. A real screen shown
+            around an exploration's options (`context`) is the app as it is, so it has no original to compare with. */}
+        {!screen.context && !screen.explain ? (
           <CanvasTooltip
             mark={0}
             compact
+            /* Outside the Exploration tab the switch is an added part of the frame's foot, for the design test. */
+            part={explore ? undefined : "original-switch"}
             label={
               <button
                 type="button"
                 onClick={() => setShowingToday((on) => !on)}
-                aria-pressed={Boolean(flipped)}
-                className={cn(ROUND, flipped ? "bg-white text-[hsl(180_15%_5.5%)] hover:bg-white/85" : OUTLINED)}
+                aria-pressed={turned}
+                /* The tooltip is not the button's name, and an icon has none: named with the frame, so each switch is told apart. */
+                aria-label={`${turned ? "Show the redesign" : "Show the original, before the redesign"}: ${screen.label}`}
+                className={cn(ROUND, turned ? "bg-white text-[hsl(180_15%_5.5%)] hover:bg-[rgb(223_224_225)] [.canvas-explore_&]:hover:bg-[rgb(221_222_222)]" : OUTLINED)}
                 style={ROUND_SIZE}
-                data-canvas-today={today.screen.id}
+                data-canvas-today={today ? today.screen.id : undefined}
+                data-canvas-today-missing={today ? undefined : ""}
               >
                 <IconToday size={META_SIZE + 2} />
               </button>
             }
           >
             {/* Short and generic, no full stop: the copy rule for a hint on an icon. */}
-            {flipped ? "Show the redesign" : "Show today's version"}
+            {turned ? "Show the redesign" : "Show the original, before the redesign"}
           </CanvasTooltip>
         ) : null}
 
-        {/* No Open on a wireframe: there is no running page behind it. The pill beside the badges says what it is. */}
-        {/* A still may name where its state runs (`opens`): then Open goes there, as on a live frame. */}
-        {screen.wireframe && !screen.opens ? null : (
+        {/* Hold to see before, right after the switch it sits beside in meaning and in look. */}
+        {hold.offered ? <HoldBeforeButton hold={hold} /> : null}
+
+        {foot.open === "words" ? (
           <a
-            href={openAddress(screen, shot?.url)}
+            /* Open lands on what the frame shows: the original screen while the switch shows it, on the app that screen is taken from. */
+            href={flipped ? openHref(flipped.screen, flipped.shot?.url) : openHref(screen, shot?.url)}
             target="_blank"
             rel="noreferrer"
+            onClick={(event) => openAtDeviceSize(event, (flipped ? flipped.screen : screen).device ?? "desktop", viewport)}
             /* Solid white: the way from a picture back to the running page, the first thing to find under a frame. */
-            className="inline-flex shrink-0 items-center justify-center rounded-full bg-white font-medium text-[hsl(180_15%_5.5%)] transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white/85"
+            className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-white font-medium text-[hsl(180_15%_5.5%)] transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[rgb(223_224_225)] [.canvas-explore_&]:hover:bg-[rgb(221_222_222)]", FOCUS_RING)}
             style={{
               fontSize: META_SIZE,
               lineHeight: 1,
@@ -860,101 +875,170 @@ export function CanvasFrame({
             }}
             /* Where it goes and what the reviewer would not otherwise know, such as the presses that reach the state.
                One pure function (`openHint`), so the words are held by a test. */
-            title={openHint(screen, shot?.url)}
+            title={flipped ? openHint(flipped.screen, flipped.shot?.url) : openHint(screen, shot?.url)}
+            /* Every frame has an Open: its name says which screen it opens, and keeps the visible word first. */
+            aria-label={openName}
             data-canvas-open=""
           >
             Open
             <IconOpenExternal size={META_SIZE + 1} />
           </a>
-        )}
-
-        {/* The same screen on the other device: an outlined icon beside Open that moves the canvas, only when declared. */}
-        {onTwin ? (
-          /* The canvas tooltip names the device, since the icon has no word; `mark={0}` as the button is visibly pressable. */
+        ) : (
+          /* Too narrow a row for its word: Open's arrow alone in the same solid round button, its word in the hint. */
           <CanvasTooltip
             mark={0}
-            title={onTwin.device === "phone" ? "Show on phone" : "Show on desktop"}
+            compact
+            part="foot-fit"
             label={
-              <button
-                type="button"
-                onClick={onTwin.go}
-                className={cn(ROUND, OUTLINED)}
+              <a
+                href={flipped ? openHref(flipped.screen, flipped.shot?.url) : openHref(screen, shot?.url)}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(event) => openAtDeviceSize(event, (flipped ? flipped.screen : screen).device ?? "desktop", viewport)}
+                className={cn(ROUND, "bg-white text-[hsl(180_15%_5.5%)] hover:bg-[rgb(223_224_225)] [.canvas-explore_&]:hover:bg-[rgb(221_222_222)]")}
                 style={ROUND_SIZE}
-                data-canvas-twin={onTwin.device}
+                aria-label={openName}
+                data-canvas-open=""
               >
-                {onTwin.device === "phone" ? (
-                  /* A touch bigger than the monitor, for the same reason as in the toolbar. */
-                  <IconPhone size={META_SIZE + 4} />
-                ) : (
-                  <IconDesktop size={META_SIZE + 2} />
-                )}
-              </button>
+                <IconOpenExternal size={META_SIZE + 1} />
+              </a>
             }
           >
-            {/* No "photographed": "at a phone's size" already does that work. */}
-            {onTwin.device === "phone"
-              ? "The same screen at a phone's size. The canvas switches device and lands on it."
-              : "The same screen at a desktop's size. The canvas switches device and lands on it."}
+            Open
           </CanvasTooltip>
-        ) : null}
+        )}
 
-        {failed ? (
+        {/* The same screen on each other device: an outlined icon beside Open that moves the canvas, only when declared. */}
+        {foot.twins === "each"
+          ? twins.map((twin) => (
+              /* The canvas tooltip names the device, since the icon has no word; `mark={0}` as the button is visibly pressable. */
+              <CanvasTooltip
+                key={twin.device}
+                mark={0}
+                title={`Show on ${twin.device}`}
+                label={
+                  <button
+                    type="button"
+                    onClick={twin.go}
+                    className={cn(ROUND, OUTLINED)}
+                    style={ROUND_SIZE}
+                    aria-label={`Show on ${twin.device}`}
+                    data-canvas-twin={twin.device}
+                  >
+                    <IconDevice device={twin.device} size={META_SIZE + 2} />
+                  </button>
+                }
+              >
+                {`The same screen at a ${twin.device}'s size. The canvas switches device and lands on it.`}
+              </CanvasTooltip>
+            ))
+          : twins.length > 0 ? (
+              /* Too narrow a row for each device's icon: one, the first other device's, whose hint offers them all. */
+              <CanvasTooltip
+                mark={0}
+                title="Show on another device"
+                interactive
+                part="foot-fit"
+                label={
+                  <button
+                    type="button"
+                    onClick={twins[0].go}
+                    className={cn(ROUND, OUTLINED)}
+                    style={ROUND_SIZE}
+                    aria-label={`Show on ${twins[0].device}`}
+                    data-canvas-twins=""
+                  >
+                    <IconDevice device={twins[0].device} size={META_SIZE + 2} />
+                  </button>
+                }
+              >
+                {twins.map((twin) => (
+                  <button
+                    key={twin.device}
+                    type="button"
+                    className={cn("block rounded transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-white hover:underline", FOCUS_RING)}
+                    onClick={twin.go}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    data-canvas-twin={twin.device}
+                  >
+                    {`Show on ${DEVICE_NAME[twin.device]}`}
+                  </button>
+                ))}
+              </CanvasTooltip>
+            ) : null}
+
+        {foot.failed === "pill" ? (
           <span
             className="shrink-0 rounded-full bg-[hsl(0_84.2%_60.2%)] font-medium text-[hsl(210_40%_98%)]"
             style={PILL}
-            title={
-              missing.length > 0
-                ? `Captured a page without ${missing.map((claim) => `"${claim}"`).join(", ")}`
-                : "Two captures of this page came out different, so it was still moving"
-            }
+            title={failedWhy}
           >
-            not what it claims
+            {FAILED_WORDS}
           </span>
-        ) : null}
-        {screen.wireframe && !flipped && !hung ? (
-          <span
-            className="shrink-0 rounded-full bg-white/[0.09] font-medium text-white/60"
-            style={PILL}
-            title={
-              screen.still
-                ? screen.opens
-                  ? "A screenshot of the real app, driven into this state by hand; Open goes to where it runs"
-                  : "A screenshot of the real app, driven into this state by hand: no URL lands here, so nothing to open"
-                : "A lo-fi wireframe served outside the app: nothing to open, no component behind it yet"
-            }
-            data-canvas-wireframe={screen.still ? "still" : ""}
-          >
-            {screen.still ? "Still" : "Wireframe"}
-          </span>
-        ) : null}
-        {flipped || hung
-          ? null
-          : shownSource.map((file) => (
-          <span
-            key={file}
-            className={BADGE}
-            style={PILL}
-            title={file}
-          >
-            {badgeFor(file)}
-          </span>
-        ))}
-        {!flipped && !hung && hiddenSource.length > 0 ? (
+        ) : foot.failed === "icon" ? (
+          /* Too narrow a row for its words: the same red, round, its words in the hint. */
           <CanvasTooltip
-            title="Also built from"
+            mark={0}
+            compact
+            part="foot-fit"
+            label={
+              <span
+                role="img"
+                aria-label={`Not what it claims: ${failedWhy}`}
+                className={cn(ROUND, "bg-[hsl(0_84.2%_60.2%)] text-[hsl(210_40%_98%)]")}
+                style={ROUND_SIZE}
+                data-canvas-failed=""
+              >
+                <IconInfo size={META_SIZE + 2} />
+              </span>
+            }
+          >
+            {`Not what it claims: ${failedWhy}`}
+          </CanvasTooltip>
+        ) : null}
+        {parts
+          ? foot.parts.shown.map((part) => (
+          <button
+            key={part.id}
+            type="button"
+            className={cn(BADGE, "transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[rgb(73_78_79)] [.canvas-explore_&]:hover:bg-[rgb(61_67_68)] hover:text-white", FOCUS_RING)}
+            style={PILL}
+            title={`${part.name} in the Design System`}
+            onClick={() => parts.open(part.id)}
+            onPointerDown={(event) => event.stopPropagation()}
+            data-canvas-new="part-chips"
+            data-canvas-part-chip={part.id}
+          >
+            <Findable id={`badge:${groupId}/${screen.id}/${part.id}`} text={part.name} />
+          </button>
+        ))
+          : null}
+        {foot.parts.plus ? (
+          <CanvasTooltip
+            title="Also on this screen"
             /* No mark: the badge is already visibly a stand-in for what it is not showing. */
             mark={0}
-            className="shrink-0 text-white/60"
+            className="shrink-0 text-[rgb(171_173_174)] [.canvas-explore_&]:text-[rgb(165_167_168)]"
+            /* Its names open their parts, like the chips, so the list stays open under the pointer. */
+            interactive={Boolean(parts)}
             label={
               <span className={BADGE} style={PILL}>
-                {`+${hiddenSource.length}`}
+                {`+${foot.parts.hidden.length}`}
               </span>
             }
           >
-            {hiddenSource.map((file) => (
-              <span key={file} className="block font-mono">
-                {file}
-              </span>
+            {foot.parts.hidden.map((part) => (
+              <button
+                key={part.id}
+                type="button"
+                className={cn("block rounded font-mono transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-white hover:underline", FOCUS_RING)}
+                onClick={() => parts?.open(part.id)}
+                onPointerDown={(event) => event.stopPropagation()}
+                data-canvas-new="part-chips"
+                data-canvas-part-link={part.id}
+              >
+                {part.name}
+              </button>
             ))}
           </CanvasTooltip>
         ) : null}
@@ -964,39 +1048,57 @@ export function CanvasFrame({
       <div
         /* White behind today's picture: it is drawn to fit the option's frame, and the band it does not fill
            reads as paper rather than as a hole in the canvas. */
-        className={cn("relative h-full w-full", flipped ? "bg-white" : "bg-white/[0.04]")}
-        /* The changed edge reads the zoom, so it keeps its width while the canvas zooms. */
-        data-canvas-zoom-vars={isChanged ? "" : undefined}
+        className={cn("relative h-full w-full", flipped ? "bg-[#fff]" : noOriginal ? "bg-[rgb(61_67_68)] [.canvas-explore_&]:bg-[rgb(46_50_50)]" : "bg-[rgb(53_59_60)] [.canvas-explore_&]:bg-[rgb(37_43_44)]")}
+        /* The status edges read the zoom, so they keep their width while the canvas zooms. */
+        data-canvas-zoom-vars={failed || isNew || isChanged ? "" : undefined}
+        data-canvas-new={isChanged && !isNew && !failed ? "changed-screens" : undefined}
         style={{
-          /* A failed claim outranks everything; a suggestion wears a yellow edge all round. */
+          /* A failed claim outranks everything. */
           boxShadow: failed
-            ? `0 0 0 ${RING}px ${RED}, 0 ${RING * 8}px ${RING * 22}px hsl(0 0% 0% / 0.55)`
-            : suggestion
-              ? `0 0 0 ${RING * 4}px ${SUGGESTION_EDGE}, ${FRAME_EDGE}`
-              : isNew
-                ? NEW_EDGE
-                : isChanged
-                  ? CHANGED_EDGE
-                  : FRAME_EDGE,
+            ? FAILED_EDGE
+            : isNew
+              ? statusEdge(NEW_EDGE)
+              : isChanged
+                ? statusEdge(CHANGED_EDGE)
+                : FRAME_EDGE,
           contentVisibility: "auto",
           containIntrinsicSize: `${w}px ${h}px`,
         }}
       >
         {/* A picture, or the skeleton standing in for one that is still on its way — see `manifestLoaded`. */}
-        {src || !manifestLoaded ? (
+        {noOriginal ? (
+          /* Drawn at the frame's own sizes, so a narrow (phone) frame keeps less margin, and its two buttons stack, centered, when
+             they do not fit side by side; each keeps its words on one line. */
+          <div
+            className="flex h-full w-full flex-col items-center justify-center text-center [&_[data-canvas-request]]:flex-wrap [&_[data-canvas-request]]:justify-center [&_[data-canvas-request]_button]:whitespace-nowrap"
+            style={{ gap: 16, padding: w < NARROW_NOTE_W ? NARROW_NOTE_PAD : 80 }}
+            data-canvas-no-original=""
+          >
+            <p className="m-0 font-semibold text-white" style={{ fontSize: NAME_SIZE, lineHeight: 1.15 }}>
+              {NO_ORIGINAL_TITLE}
+            </p>
+            {addOriginal ?? (
+              <p className="m-0 text-[rgb(167_170_170)] [.canvas-explore_&]:text-[rgb(160_164_164)]" style={{ fontSize: NOTE_SIZE, lineHeight: 1.45, maxWidth: 900, textWrap: "balance" }}>
+                {NO_ORIGINAL}
+              </p>
+            )}
+          </div>
+        ) : src || !manifestLoaded ? (
           <>
             {/**
              * The skeleton: plain fills and an opacity pulse, no shimmer, since a moving gradient repaints on every
              * frame while panning. Offscreen frames never build it, thanks to `content-visibility: auto` above.
              */}
             {loaded || backdrop ? null : (
-              <div
-                className="absolute inset-0 animate-pulse motion-reduce:animate-none"
-                aria-hidden
-              >
-                <div className="h-full w-full bg-white/[0.05]" />
-                <div className="absolute left-0 right-0 top-0 h-[9%] bg-white/[0.05]" />
-                <div className="absolute left-[6%] top-[16%] h-[4%] w-[38%] rounded-full bg-white/[0.06]" />
+              /* From the frame's first painted frame, so a frame without its picture reads as loading; it pulses only once the
+                 wait has lasted (`PULSE_LATER_STYLE`). */
+              <div className="absolute inset-0" aria-hidden>
+                {/* Solid greys of the stage's hue: what the white washes they replace drew over a frame on a section panel. */}
+                <div className="absolute inset-0 motion-reduce:animate-none" style={PULSE_LATER_STYLE}>
+                  <div className="h-full w-full bg-[rgb(63_69_70)]" />
+                  <div className="absolute left-0 right-0 top-0 h-[9%] bg-[rgb(73_78_79)]" />
+                  <div className="absolute left-[6%] top-[16%] h-[4%] w-[38%] rounded-full bg-[rgb(75_80_81)]" />
+                </div>
               </div>
             )}
             {/* A plain <img>, not next/image: it must stay same-origin and untainted so the annotated PNG can be drawn
@@ -1021,48 +1123,66 @@ export function CanvasFrame({
               /* The frame's own picture, told apart from the evidence screenshots beside it by the oracle. */
               data-canvas-shot=""
               src={src}
-              alt={flipped ? flipped.screen.label : screen.label}
+              alt={flipped ? flipped.screen.label : (name ?? screen.label)}
               width={pictured?.w}
               height={pictured?.h}
               loading="lazy"
               decoding="async"
               draggable={false}
-              onLoad={() => {
+              onLoad={(event) => {
+                /* A sharper copy of the picture already on screen: it replaces the old one in one frame once decoded, and the old one
+                   leaves from under it only after that, so the frame never shows anything but a whole picture. */
+                if (backdrop) {
+                  const image = event.currentTarget;
+                  const shown = src;
+                  void Promise.resolve(image.decode?.())
+                    .catch(() => undefined)
+                    .then(() => {
+                      if (imageRef.current !== image || image.getAttribute("src") !== shown) return;
+                      setLandsQuietly(true);
+                      setLoaded(true);
+                      window.requestAnimationFrame(() => {
+                        if (shown && pictureKey) setArrived({ key: pictureKey, src: shown });
+                      });
+                    });
+                  return;
+                }
+                setLandsQuietly(performance.now() < enteringUntil.current);
                 setLoaded(true);
                 if (src && pictureKey) setArrived({ key: pictureKey, src });
               }}
               /* Fades in over the skeleton, opacity only, with the canvas's one duration (`canvas-motion.tsx`). */
               style={MOTION_STYLE}
               className={cn(
-                "relative h-full w-full select-none transition-opacity motion-reduce:transition-none",
+                "relative h-full w-full select-none motion-reduce:transition-none",
+                /* No fade over the old picture or a frame still entering: the swap is one frame. */
+                landsQuietly || backdrop ? "transition-none" : "transition-opacity",
                 /* Today's shot keeps its own proportions inside the option's frame, pinned to the top left. */
                 flipped ? "object-contain object-left-top" : "",
                 loaded ? "opacity-100" : "opacity-0",
               )}
             />
             ) : null}
+            {/* The earlier picture while the action is held, at the current picture's scale from the top left. */}
+            {hold.picture ? (
+              <div style={hold.picture.ground} data-canvas-before="">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={hold.picture.src} alt={`${screen.label}, before`} draggable={false} className="select-none" style={hold.picture.style} />
+              </div>
+            ) : null}
           </>
         ) : (
           <div className="grid h-full w-full place-items-center">
-            <span className="text-white/40" style={{ fontSize: NOTE_SIZE }}>
+            <span className="text-[rgb(133_136_136)] [.canvas-explore_&]:text-[rgb(125_129_130)]" style={{ fontSize: NOTE_SIZE }}>
               Not captured yet
             </span>
           </div>
         )}
-        {/* A suggestion's yellow tint, multiplied so white turns yellow and lines stay black; drawn by the canvas so
-            every suggestion looks the same, whatever drew it. */}
-        {suggestion && !flipped ? (
-          <div
-            className="pointer-events-none absolute inset-0"
-            style={{ background: SUGGESTION_TINT, mixBlendMode: "multiply" }}
-            aria-hidden
-          />
-        ) : null}
       </div>
 
       {/* Remarks over the design: highlights and the sticky note with its line. Never on today's picture, and
           pointer events pass through so a comment can still be drawn anywhere. */}
-      {!flipped && (sticky || (marks && marks.length)) ? (
+      {!turned && (sticky || (marks && marks.length)) ? (
         <div className="pointer-events-none absolute inset-0" aria-hidden>
           {(marks ?? []).map((mark, index) => (
             <div
@@ -1092,7 +1212,7 @@ export function CanvasFrame({
                     borderRadius: 8,
                   }}
                 >
-                  {mark.label}
+                  <Findable id={`mark-label:${groupId}/${screen.id}/${index}`} text={mark.label} />
                 </span>
               ) : null}
             </div>
@@ -1137,14 +1257,14 @@ export function CanvasFrame({
                 zIndex: 3,
               }}
             >
-              {sticky}
+              <Findable id={`sticky:${groupId}/${screen.id}`} text={sticky} />
             </div>
           ) : null}
         </div>
       ) : null}
 
       {/* Evidence beside the frame: other systems' screens, laid out by `remarkTiles`; a press opens one large. */}
-      {!flipped && evidence && evidence.length ? (
+      {!turned && evidence && evidence.length ? (
         <div className="absolute left-0 top-0" style={{ width: 0, height: 0 }}>
           {remarkTiles({ sticky, evidence }, w, h).map((tile, index) => (
             <div
@@ -1156,7 +1276,7 @@ export function CanvasFrame({
                 className="truncate font-semibold text-white"
                 style={{ fontSize: 28, lineHeight: `${TILE_LABEL - 8}px`, height: TILE_LABEL }}
               >
-                {tile.evidence.name}
+                <Findable id={`evidence:${groupId}/${screen.id}/${index}`} text={tile.evidence.name} />
               </div>
               <button
                 type="button"
@@ -1166,12 +1286,12 @@ export function CanvasFrame({
                 aria-label={`Open ${tile.evidence.name} large`}
                 title={tile.evidence.source ?? tile.evidence.name}
                 data-canvas-evidence={tile.evidence.file}
-                className="group relative block cursor-zoom-in overflow-hidden bg-white p-0"
+                /* The tile's edge and shadow as a class, not a style, so the focus ring draws beside them. */
+                className={cn("group relative block cursor-zoom-in overflow-hidden bg-[#fff] p-0 shadow-[0_0_0_3px_hsl(0_0%_100%_/_0.22),0_14px_36px_hsl(0_0%_0%_/_0.5)]", FOCUS_RING)}
+                /* Square: a picture is never rounded, which would cut into it. */
                 style={{
                   width: tile.w,
                   height: tile.h,
-                  borderRadius: 10,
-                  boxShadow: "0 0 0 3px hsl(0 0% 100% / 0.22), 0 14px 36px hsl(0 0% 0% / 0.5)",
                 }}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1186,8 +1306,9 @@ export function CanvasFrame({
                   className="block h-full w-full select-none object-cover object-left-top"
                 />
                 <EvidenceMarks marks={tile.evidence.marks} stroke={5} />
+                {/* The disc fades, not the icon: a translucent icon draws lighter where its strokes cross. */}
                 <span
-                  className="absolute grid place-items-center rounded-full bg-[hsl(180_15%_5.5%)] text-white opacity-80 transition-opacity duration-[220ms] group-hover:opacity-100"
+                  className="absolute grid place-items-center rounded-full bg-[hsl(180_15%_5.5%)] text-white transition-colors duration-[220ms] group-hover:bg-[rgb(42_46_46)]"
                   style={{ right: 12, bottom: 12, width: 48, height: 48 }}
                   aria-hidden
                 >
@@ -1208,245 +1329,24 @@ export function CanvasFrame({
         />
       ) : null}
 
-      {/* The annotation layer: outlines, pins and the note box, over the picture and outside its containment. */}
-      <div
-        className={cn(
-          "absolute inset-0",
-          /* No comments on today's picture: a note drawn here would be filed on the option. */
-          commenting && !flipped ? "cursor-crosshair" : "pointer-events-none",
-        )}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-      >
-        {/* Saved comments: the region, and a marker that opens it. Hidden while the frame shows today. */}
-        {flipped
-          ? null
-          : pins.map(({ comment, n, reopened }) => (
-          <div key={comment.id}>
-            <Outline region={comment.region} />
-            <button
-              type="button"
-              className={cn(
-                "pointer-events-auto absolute grid place-items-center rounded-full font-semibold transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-105",
-                /* Light red with a dark red number: reopened with new feedback after the work, not yet worked again. */
-                reopened
-                  ? "bg-[hsl(0_84.2%_88%)] text-[hsl(0_84.2%_32%)]"
-                  : "bg-[hsl(0_84.2%_60.2%)] text-[hsl(210_40%_98%)]",
-              )}
-              style={{
-                left: `${comment.region.xPct}%`,
-                top: `${comment.region.yPct}%`,
-                width: PIN_SIZE,
-                height: PIN_SIZE,
-                marginLeft: -PIN_SIZE / 3,
-                marginTop: -PIN_SIZE / 3,
-                fontSize: CHIP_SIZE,
-                boxShadow: PIN_SHADOW,
-              }}
-              data-canvas-chrome=""
-              data-canvas-pin={comment.id}
-              data-canvas-pin-reopened={reopened ? "" : undefined}
-              title={comment.note}
-              /* Clickable in either mode: otherwise the press reaches the annotation layer and starts a new outline. */
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={() =>
-                onOpenPin(openPin === comment.id ? null : comment.id)
-              }
-            >
-              {n}
-            </button>
-            {openPin === comment.id ? (
-              <div
-                ref={popRef}
-                className="pointer-events-auto absolute z-[50] bg-[hsl(180_15%_5.5%)] ring-1 ring-white/[0.14]"
-                style={boxAnchor(comment.region, boxAbove)}
-                data-canvas-chrome=""
-                data-canvas-zoom-vars=""
-                data-canvas-pin-open={comment.id}
-                onPointerDown={(event) => event.stopPropagation()}
-              >
-                {/* An X, not a button in the row. Closing is not one of the decisions being offered. */}
-                <button
-                  type="button"
-                  aria-label="Close"
-                  className={NOTE_CLOSE}
-                  onClick={() => onOpenPin(null)}
-                >
-                  <IconClose size={14} />
-                </button>
-
-                {/* The words, with room kept for the X. */}
-                <p className="pr-9 text-[0.875rem] leading-snug text-white">
-                  {comment.note}
-                </p>
-
-                {/* The agent's answer under the note, quieter and labeled so it never reads as the reviewer's words. */}
-                {comment.answer ? (
-                  <div
-                    className="mt-3 border-l-2 border-white/[0.18] pl-3"
-                    data-canvas-answer={comment.id}
-                  >
-                    <div className="text-[0.6875rem] font-medium text-white/50">
-                      Answer
-                    </div>
-                    <p className="mt-1 pr-6 text-[0.8125rem] leading-snug text-white/85">
-                      {comment.answer.text}
-                    </p>
-                  </div>
-                ) : null}
-
-                {/**
-                 * Waiting (not read, or not recaptured since): Edit and Delete. Reviewable: Approve deletes the
-                 * comment, and Dismiss asks for another round on the same rectangle, reopening it.
-                 */}
-                {pinDraft?.id === comment.id ? (
-                  <>
-                    <textarea
-                      autoFocus
-                      rows={3}
-                      value={pinDraft.note}
-                      placeholder={pinDraft.mode === "feedback" ? "What is still wrong?" : undefined}
-                      className={cn(NOTE_FIELD, "mt-3")}
-                      style={{ minHeight: 112 }}
-                      onChange={(event) => setPinDraft({ ...pinDraft, note: event.target.value })}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void sendPinDraft();
-                        if (event.key === "Escape") setPinDraft(null);
-                      }}
-                    />
-                    <div className="mt-3 flex justify-end gap-1.5">
-                      <button
-                        type="button"
-                        className={NOTE_GHOST}
-                        onClick={() => setPinDraft(null)}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving || pinDraft.note.trim().length === 0}
-                        className={cn(NOTE_PRIMARY, "disabled:opacity-40")}
-                        onClick={() => void sendPinDraft()}
-                      >
-                        {pinDraft.mode === "feedback" ? "Send" : "Save"}
-                      </button>
-                    </div>
-                  </>
-                ) : reviewable(comment) ? (
-                  <div className="mt-4 flex justify-end gap-1.5">
-                    <button
-                      type="button"
-                      className={NOTE_GHOST}
-                      onClick={() => setPinDraft({ id: comment.id, note: "", mode: "feedback" })}
-                    >
-                      Dismiss
-                    </button>
-                    <button
-                      type="button"
-                      className={NOTE_SECONDARY}
-                      onClick={() => {
-                        onOpenPin(null);
-                        onDeletePin(comment.id, true);
-                      }}
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      className={NOTE_PRIMARY}
-                      onClick={() => {
-                        onOpenPin(null);
-                        onDeletePin(comment.id);
-                      }}
-                    >
-                      Approve &amp; next
-                    </button>
-                  </div>
-                ) : (
-                  <div className="mt-4 flex justify-end gap-1.5">
-                    <button
-                      type="button"
-                      className={NOTE_DANGER}
-                      onClick={() => {
-                        onOpenPin(null);
-                        onDeletePin(comment.id);
-                      }}
-                    >
-                      Delete
-                    </button>
-                    <button
-                      type="button"
-                      className={NOTE_PRIMARY}
-                      onClick={() => setPinDraft({ id: comment.id, note: comment.note, mode: "edit" })}
-                    >
-                      Edit
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : null}
-          </div>
-        ))}
-
-        {/* The outline being dragged. */}
-        {dragBox ? (
-          <Outline region={dragBox} fill="hsl(0 84.2% 60.2% / 0.1)" />
-        ) : null}
-
-        {/* The outline just drawn, and the note going with it. */}
-        {draft ? (
-          <>
-            <Outline region={draft} />
-            <div
-              ref={draftBoxRef}
-              className="pointer-events-auto absolute z-[50] bg-[hsl(180_15%_5.5%)] ring-1 ring-white/[0.14]"
-              style={boxAnchor(draft, boxAbove)}
-              data-canvas-chrome=""
-              data-canvas-zoom-vars=""
-              onPointerDown={(event) => event.stopPropagation()}
-            >
-              <textarea
-                autoFocus
-                value={note}
-                rows={3}
-                placeholder="What is wrong with this?"
-                className={NOTE_FIELD}
-                style={{ minHeight: 132 }}
-                onChange={(event) => setNote(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey))
-                    void save();
-                  if (event.key === "Escape") setDraft(null);
-                }}
-              />
-              <div className="mt-2.5 flex items-center justify-end">
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    className={NOTE_GHOST}
-                    onClick={() => setDraft(null)}
-                  >
-                    Cancel
-                  </button>
-                  {/* The write is long enough to notice, so the button says it is saving and refuses a second press. */}
-                  <button
-                    type="button"
-                    disabled={saving || note.trim().length === 0}
-                    className={cn(NOTE_PRIMARY, "gap-1.5 disabled:opacity-40")}
-                    onClick={() => void save()}
-                  >
-                    {saving ? (
-                      <IconSpinner size={13} className="animate-spin" />
-                    ) : null}
-                    {saving ? "Saving" : "Save"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </>
-        ) : null}
-      </div>
+      {/* The annotation layer: outlines, pins and the note box, over the picture and outside its containment. No comments on
+          today's picture: a note drawn there would be filed on the option. */}
+      <CommentLayer
+        w={w}
+        h={h}
+        picture={commentPicture}
+        target={{ screenId: screen.id, groupId }}
+        pins={pins}
+        nextNumber={nextNumber}
+        commenting={commenting}
+        hidden={turned}
+        onSave={onSave}
+        onDeletePin={onDeletePin}
+        onEditPin={onEditPin}
+        onFeedback={onFeedback}
+        openPin={openPin}
+        onOpenPin={onOpenPin}
+      />
     </figure>
   );
 }

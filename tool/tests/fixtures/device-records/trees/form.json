@@ -1,0 +1,15 @@
+{
+  "about": "Hand-made: a profile form. Fields by label, by placeholder (hint) and by test id; a disabled Save; a control of zero size.",
+  "route": "/settings/profile",
+  "surfaces": [],
+  "nodes": [
+    { "id": "h1", "tag": null, "role": "heading", "label": "Profile", "value": null, "hint": null, "box": { "x": 16, "y": 60, "w": 200, "h": 34 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "f1", "tag": "email-field", "role": "textbox", "label": "Email", "value": "", "hint": "you@example.com", "box": { "x": 16, "y": 120, "w": 370, "h": 44 }, "actions": ["tap", "setText", "focus"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "f2", "tag": null, "role": "textbox", "label": "Name", "value": "Ada", "hint": null, "box": { "x": 16, "y": 180, "w": 370, "h": 44 }, "actions": ["tap", "setText", "focus"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "f3", "tag": null, "role": "searchbox", "label": "", "value": "", "hint": "Search settings", "box": { "x": 16, "y": 240, "w": 370, "h": 44 }, "actions": ["tap", "setText", "focus"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "w1", "tag": null, "role": "switch", "label": "Notifications", "value": "0", "hint": null, "box": { "x": 16, "y": 300, "w": 370, "h": 44 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "b1", "tag": "save-profile", "role": "button", "label": "Save", "value": null, "hint": null, "box": { "x": 16, "y": 780, "w": 180, "h": 50 }, "actions": ["tap"], "enabled": false, "selected": false, "focused": false, "surface": null },
+    { "id": "b2", "tag": null, "role": "button", "label": "Cancel", "value": null, "hint": null, "box": { "x": 206, "y": 780, "w": 180, "h": 50 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "b3", "tag": null, "role": "button", "label": "Help", "value": null, "hint": null, "box": { "x": 0, "y": 0, "w": 0, "h": 0 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": null }
+  ]
+}

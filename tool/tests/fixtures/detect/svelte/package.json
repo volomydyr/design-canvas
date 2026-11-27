@@ -1,0 +1,1 @@
+{ "name": "svelte-app", "private": true, "devDependencies": { "svelte": "5.57.3", "vite": "7.3.1", "@sveltejs/vite-plugin-svelte": "6.0.0" } }

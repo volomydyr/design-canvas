@@ -15,7 +15,43 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const OVERLAY = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "overlay.mjs");
-const { forbiddenIn, lineKind, splitLines, strip } = await import(OVERLAY);
+const { forbiddenIn, lineKind, splitLines, strip, mentionsPush } = await import(OVERLAY);
+
+test("the push guard's scope is any line that runs git and mentions push, whatever form the push takes", () => {
+  for (const command of [
+    "git push origin main$(true)",
+    "git `echo push` origin main",
+    'git push origin "main',
+    "git push origin main '$(",
+    "git push origin main <(true)",
+    'git status; echo "a`git push`"',
+    "git status; python3 - <<EOF\nx = '$(git push origin leak)'\nEOF",
+    "bash <<'EOF'\ngit push origin $(echo leak)\nEOF",
+    "sh -c 'git push origin `echo leak`'",
+    "eval 'git push origin $(echo leak)'",
+    "git status # <<'EOF'\ngit push origin $(echo leak)\nEOF",
+    "echo $'\\'' && git push origin $(echo leak) # '",
+    "echo $'\\'' && git push origin leak # '",
+    "git status $'\\'' ; git push origin `echo leak` ; echo '",
+    "cat <<'EOF'x\nhello\nEOFx\ngit push origin $(echo leak)\nEOF",
+    'cat <<-"EOF"x\n\thello\n\tEOFx\ngit push origin `echo leak`\nEOF',
+    "$SHELL <<'EOF'\ngit push origin $(echo leak)\nEOF",
+    "$SHELL -c 'git push origin $(echo leak)'",
+    "b''ash <<'EOF'\ngit push origin $(echo leak)\nEOF",
+    "s=bash; $s <<'EOF'\ngit push origin $(echo leak)\nEOF",
+  ])
+    assert.equal(mentionsPush(command), true, command);
+  for (const command of [
+    "source <(echo x); git status",
+    'grep -rn "homeChip\\|\\.cause\\.\\`\\|V2" lib; git status',
+    "grep 'a`b $(x)' lib; git status",
+    "git status; python3 -I - <<'EOF'\nimport subprocess\nsubprocess.run([\"git\", \"show\", f\"origin/main:{p}\"])\nprint(\"$(x) `y` don't\")\nEOF",
+    "git status; cat <<EOF\ndon't\nEOF",
+    "git status",
+  ])
+    assert.equal(mentionsPush(command), false, command);
+  assert.equal(mentionsPush("git status; cat <<\\EOF\n`x`\nEOF"), false);
+});
 
 const made = [];
 after(() => {
@@ -79,9 +115,10 @@ test("in a repository: the filter and the backstop keep the same lines, unclosed
   git(repo, "commit", "-qm", "files");
   git(repo, "remote", "add", "origin", "../remote.git");
   git(repo, "push", "-q", "-u", "origin", "main");
-  write(repo, "design-canvas/overlay.mjs", readFileSync(OVERLAY, "utf8"));
+  /* The overlay runs from the skill, by the path its install records; the canvas folder holds only data. */
+  write(repo, "design-canvas/settings.json", "{}\n");
   write(repo, ".git/info/exclude", "/design-canvas/\n");
-  assert.equal(run(repo, [process.execPath, "design-canvas/overlay.mjs", "install"]).status, 0);
+  assert.equal(run(repo, [process.execPath, OVERLAY, "install"]).status, 0);
 
   const cases = CASES.map(([name, text], at) => ({ name, text, viaFilter: `app/[id]/case-${at}.tsx`, viaBackstop: `lib/case-${at}.ts`, ...strip(text) }));
   /* An unclosed begin, on each path: the commit is stopped. */

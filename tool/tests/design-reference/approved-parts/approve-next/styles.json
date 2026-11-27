@@ -1,0 +1,91 @@
+{
+ "reference": "current",
+ "browser": "149.0.7827.55",
+ "states": {
+  "comment-review": {
+   "label": "Reviewing a worked comment with an answer",
+   "viewport": {
+    "w": 1600,
+    "h": 1000
+   },
+   "elements": {
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div:7 > figure[data-canvas-screen=sign-in] > div:2 > div > div[data-canvas-pin-open=c1] > div > div:2 > div > div:3 > button:2 \"Approve & Next\"": {
+     "tag": "button",
+     "text": "Approve & Next",
+     "part": "approve-next",
+     "margin": "0px",
+     "box": {
+      "x": 952.44,
+      "y": 804.39,
+      "w": 128.75,
+      "h": 36
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "500",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "0px 16px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     },
+     "drawnIn": ".SF NS"
+    },
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div:7 > figure[data-canvas-screen=sign-in] > div:2 > div > div[data-canvas-pin-open=c1] > div > div:2 > div > div:3 > button:2 \"Approve\"": {
+     "tag": "button",
+     "text": "Approve",
+     "part": "approve-next",
+     "margin": "0px",
+     "box": {
+      "x": 862.7,
+      "y": 804.39,
+      "w": 83.73,
+      "h": 36
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "500",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(255, 255, 255)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "0px 16px",
+      "gap": "normal normal",
+      "boxShadow": "rgb(255, 255, 255) 0px 0px 0px 0px, rgb(63, 69, 70) 0px 0px 0px 1px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     },
+     "drawnIn": ".SF NS"
+    }
+   }
+  }
+ }
+}

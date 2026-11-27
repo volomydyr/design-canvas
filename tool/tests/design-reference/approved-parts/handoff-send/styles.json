@@ -1,0 +1,30 @@
+{
+ "reference": "current",
+ "browser": "149.0.7827.55",
+ "states": {
+  "handoff": {
+   "label": "Hand Off open",
+   "viewport": {
+    "w": 1600,
+    "h": 1000
+   },
+   "elements": {}
+  },
+  "exploration-handoff": {
+   "label": "Exploration, Hand Off open",
+   "viewport": {
+    "w": 1600,
+    "h": 1000
+   },
+   "elements": {}
+  },
+  "handoff-paste": {
+   "label": "Hand Off open after Copy: the button says Copied",
+   "viewport": {
+    "w": 1600,
+    "h": 1000
+   },
+   "elements": {}
+  }
+ }
+}

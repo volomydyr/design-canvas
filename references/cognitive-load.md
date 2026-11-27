@@ -1,7 +1,6 @@
 # The cognitive-load lens: progressive disclosure and the three levers
 
-The second of the two lenses the exploration workflow runs before composing a round (see
-SKILL.md, the diagnosis step). For task-completion product UI, "conversion" means the user
+A lens an agent may use when shaping an exploration. For task-completion product UI, "conversion" means the user
 finishing the task they came for. The model is the same either way: abandonment is the failure.
 Generic by design: nothing in this file is about any one project.
 
@@ -17,7 +16,7 @@ mental budget users arrive with. When that budget runs out, they leave.
 
 There are two kinds of cognitive load. Only one is your problem to solve.
 
-**Intrinsic load:** the unavoidable thinking required to understand the offer or complete the
+**Intrinsic load:** the unavoidable thinking required to understand the product or complete the
 task. This is why the user showed up. Don't try to eliminate it; just don't add to it.
 
 **Extraneous load:** everything else. Processing that consumes mental resources without
@@ -39,7 +38,7 @@ before discarding it. That evaluation costs something.
 
 **High-cost clutter patterns:**
 - Redundant navigation links that go to the same place
-- Decorative images that don't clarify or reinforce the value proposition
+- Decorative images that don't clarify or reinforce the message
 - Typography variation (size, weight, color) applied without semantic meaning: it signals
   hierarchy that isn't there, so the brain has to reconcile the mismatch
 - Several competing calls to action at the same decision point
@@ -153,7 +152,7 @@ Use these to quickly triage a design under review:
 Not all friction is bad. Some cognitive load is intrinsic: it's the thing the user came to
 think about.
 
-- **Don't simplify the offer.** If the product is genuinely complex, the goal is to present
+- **Don't simplify the subject.** If the product is genuinely complex, the goal is to present
   it clearly, not to hide that complexity
 - **Don't remove confirmation steps** for high-stakes, irreversible actions. Friction here is
   a feature (it prevents errors)
@@ -171,4 +170,4 @@ Cognitive load isn't just visual; it's linguistic too. When reviewing copy:
 - **Plain words over technical terms,** unless the audience is expert and the jargon carries
   precision
 - **Front-load the key information:** put the action or benefit first, conditions second
-- **Avoid negatives:** "Don't miss out" requires parsing; "Offer ends tonight" is direct
+- **Avoid negatives:** "Don't lose your changes" requires parsing; "Save your changes" is direct

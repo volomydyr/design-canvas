@@ -1,12 +1,12 @@
 /**
- * design-canvas — NETWORK CONTROL: a screen says what the page's data requests do while the picture is taken, and the capture,
+ * design-canvas — network control: a screen says what the page's data requests do while the picture is taken, and the capture,
  * the oracle's Open pass and the preflight's live pass do exactly that, through this one module.
  *
  * A list that is still loading, a list that failed, a list with nothing in it and a save the server refused exist only while
- * the DATA is late, refused or empty, so no URL and no press reaches them. A screen declares the data's behavior
+ * the data is late, refused or empty, so no URL and no press reaches them. A screen declares the data's behavior
  * (`CanvasScreen.network`) and nothing in the app has to know the canvas exists.
  *
- * THE RULES, in a list, one key per rule, like `steps`. A rule names a GraphQL operation, or (any value with a `/` in it) a part
+ * The rules, in a list, one key per rule, like `steps`. A rule names a GraphQL operation, or (any value with a `/` in it) a part
  * of a request's address, which is how a REST or any other `fetch`/XHR request is matched:
  *
  *   { hold: "DocumentList" }                           the request is never answered: the page stays in its loading state
@@ -14,31 +14,37 @@
  *   { fail: "X", message: "Offline" }                  the same, with the error text the app may print
  *   { answer: "ContactList", data: {...} }             answered by the capture: an empty list, a record, a refusal
  *   { answer: "ArchiveItem", data: null, errors: [{ message: "refused", extensions: { code: 403 } }] }
+ *                                                      (a GraphQL answer or failure is JSON, or one event stream event when
+ *                                                      the request accepts only `text/event-stream`: `wantsEventStream`)
  *   { hold: "/api/trips" }                             any fetch or XHR whose address contains "/api/trips", never answered
  *   { fail: "/api/trips", message: "Offline" }         answered 500 with `{ "error": "Offline" }`
  *   { answer: "/api/trips", data: [] }                 answered 200 with `data` as the JSON body (`errors` is GraphQL only)
- *   { writes: "abort" }                                CANVAS LEVEL ONLY (`CanvasDeclaration.network`), and THE DEFAULT: every
+ *   { writes: "abort" }                                canvas level only (`CanvasDeclaration.network`), and the default: every
  *                                                      write is aborted (see below); the rule may be left out
- *   { writes: "allow" }                                CANVAS LEVEL ONLY, and DANGEROUS: saves reach the server. Only for an app
+ *   { writes: "allow" }                                canvas level only, and dangerous: saves reach the server. Only for an app
  *                                                      whose data is a throwaway sandbox nobody else uses
  *
- * WRITES ARE BLOCKED BY DEFAULT, by the context-level guard (`guardWrites` in `browser-guards.mjs`, decided by `writeVerdict`
+ * Writes are blocked by default, by the context-level guard (`guardWrites` in `browser-guards.mjs`, decided by `writeVerdict`
  * below): a GraphQL mutation, an operation whose type cannot be read, an upload, a REST call, a server action, a popup's request.
- * A screen's own rule runs first, so a frame can ANSWER a save (a refusal) and nothing reaches the server either way.
+ * A screen's own rule runs first, so a frame can answer a save (a refusal) and nothing reaches the server either way.
+ *
+ * Data from other hosts is refused by the same guard (`readVerdict` below): a fetch, an XHR or a socket to a host that is not the
+ * app's, another app's, this machine's or one listed in `allowReads` fails as offline, so a frame never shows that moment's live
+ * data from a third party. A rule on its address answers it first, the same way.
  *
  * A GraphQL operation is named the way the app sends it: the `operationName`, or the name after `query` or `mutation` in the
- * document, exact and case sensitive. A screen's own rule that no request matches is a FAILED CLAIM: a hold that matches
+ * document, exact and case sensitive. A screen's own rule that no request matches is a failed claim: a hold that matches
  * nothing would photograph live data under a "Loading" label.
  *
- * WHERE A RULE LIVES. On the PAGE, never the context, so one frame's held request cannot reach another lane's frame. A held
+ * Where a rule lives: on the page, never the context, so one frame's held request cannot reach another lane's frame. A held
  * request is never sent to the server, and `dispose` aborts it before its page closes, because a page closed with a request
  * still paused lets the browser send it. A screen's rule for the same operation or address replaces the canvas's.
  *
- * WHAT IT DOES NOT SEE. A request the app's SERVER makes (a server component's fetch never passes through the browser), a
+ * What it does not see: a request the app's server makes (a server component's fetch never passes through the browser), a
  * GraphQL request with no operation name and no named document, a persisted query with no text, and a batch of operations
  * (never answered or held). A service worker answers from the worker: the capture blocks service workers whenever rules exist.
  *
- * THE QUIET WAIT lives here too (`trackRequests`): it waits until no fetch or XHR has been in flight for a moment. A held
+ * The quiet wait lives here too (`trackRequests`): it waits until no fetch or XHR has been in flight for a moment. A held
  * request is not in flight for this purpose.
  *
  * DELETE WITH: the design-canvas/ folder.
@@ -47,15 +53,15 @@ import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
 /**
- * THE CANVAS'S WRITE POLICY, as the last canvas-wide list parsed in this process said it: "abort" unless the canvas declared
+ * The canvas's write policy, as the last canvas-wide list parsed in this process said it: "abort" unless the canvas declared
  * `{ writes: "allow" }`. Every tool parses its canvas's list before it opens a browser, and `openContext` reads this to decide
- * whether to install the context guard, so no tool has to pass the policy along (and none can forget to).
+ * whether to install the context guard, so no tool has to pass the policy along.
  */
 let canvasWrites = "abort";
 export const writesPolicy = () => canvasWrites;
 
 /**
- * PARTS OF AN ADDRESS THE GUARD LETS THROUGH, from `allowWrites` in `design-canvas/settings.json` (set by `loadSettings`): a request
+ * Parts of an address the guard lets through, from `allowWrites` in `design-canvas/settings.json` (set by `loadSettings`): a request
  * an app sends as a POST that only reads, such as a session check on every page. Blocking it logs the capture out.
  */
 let allowedWrites = [];
@@ -87,7 +93,7 @@ const isAddress = (target) => target.includes("/");
 export const DEFAULT_FAIL_MESSAGE = "The capture made this request fail";
 
 /**
- * THE QUIET WAIT's two numbers, shared by the capture, the preflight's live pass and the oracle's Open pass so that all three read
+ * The quiet wait's two numbers, shared by the capture, the preflight's live pass and the oracle's Open pass so that all three read
  * a page in the same condition: nothing may have been in flight for this long, and the wait goes on for this long at most.
  */
 export const QUIET_MS = 400;
@@ -102,7 +108,7 @@ export const isGraphqlUrl = (url) => /graphql/i.test(url.pathname ?? String(url)
 /* ------------------------------------------------------------------ the declaration */
 
 /**
- * VALIDATE A LIST OF RULES AND RETURN IT, or throw with the position and the reason. Runs before a browser exists, so a typo in
+ * Validate a list of rules and return it, or throw with the position and the reason. Runs before a browser exists, so a typo in
  * the third rule fails the run in milliseconds. `canvas: true` is the canvas-wide list, the only place `writes` may be.
  */
 export function parseNetwork(list, where = "a screen", { canvas = false } = {}) {
@@ -166,7 +172,7 @@ export function describeNetwork(list) {
 }
 
 /**
- * WHAT MAKES TWO FRAMES OF ONE ROUTE DIFFERENT PICTURES, in words: a loading, an empty and a failed list share their route, so
+ * What makes two frames of one route different pictures, in words: a loading, an empty and a failed list share their route, so
  * the duplicate-picture rule has to count the rules, and its message says which. Sorted, because two screens that hold the same
  * operations in another order are the same picture. `writes` is left out on purpose: it changes no picture.
  */
@@ -179,7 +185,7 @@ export function networkSignature(list) {
 }
 
 /**
- * THE SAME, AS AN IDENTITY: two frames that answer one operation with different data are different pictures (a list with nothing in
+ * The same, as an identity: two frames that answer one operation with different data are different pictures (a list with nothing in
  * it and a list with one row), which the words above cannot tell apart, so each rule carries a short digest of what it says.
  * Used as the key of the duplicate-picture rule; `networkSignature` is what its message prints.
  */
@@ -196,7 +202,7 @@ export function networkKey(list) {
 }
 
 /**
- * THE RULES ONE FRAME RUNS UNDER: the canvas-wide list, then the screen's own, a screen's rule replacing the canvas's for the
+ * The rules one frame runs under: the canvas-wide list, then the screen's own, a screen's rule replacing the canvas's for the
  * same operation. `required` is true for a screen's own rules only: the frame says what its page asks for, so a rule nothing
  * asked for is a failed claim, while a canvas-wide rule applies to whatever pages happen to ask and proves nothing.
  */
@@ -231,7 +237,7 @@ function tryJson(text) {
 }
 
 /**
- * THE TOP-LEVEL OPERATIONS OF A GRAPHQL DOCUMENT, in order: `[{ type: "query" | "mutation" | "subscription", name: string | null }]`.
+ * The top-level operations of a GraphQL document, in order: `[{ type: "query" | "mutation" | "subscription", name: string | null }]`.
  * Comments and strings are skipped, a fragment is not an operation, and a document that starts with `{` is the anonymous
  * query shorthand. It reads words at the top level only, so a field called `mutation` inside a selection is never taken for one.
  */
@@ -313,7 +319,7 @@ function operationOf(payload) {
 }
 
 /**
- * THE OPERATIONS A REQUEST CARRIES, as `[{ type, name }]`: one for an ordinary request, several for a batch, none for a
+ * The operations a request carries, as `[{ type, name }]`: one for an ordinary request, several for a batch, none for a
  * request that is not GraphQL at all. A POST body that is JSON is read as the payload (or the list of them); one that is not
  * is the document itself. A GET carries its document in the address (`?query=...&operationName=...`), which is how urql
  * sends a read it wants cached.
@@ -346,7 +352,7 @@ const labelOf = (operation) => operation.name ?? "unnamed";
 export const isSave = (operation) => operation.type === "mutation" || operation.type === "unknown";
 
 /**
- * WHAT TO DO WITH ONE REQUEST, as a pure decision so it is tested without a browser: `{ action: "answer" | "hold" | "fail", rule }`
+ * What to do with one request, as a pure decision so it is tested without a browser: `{ action: "answer" | "hold" | "fail", rule }`
  * for a fetch or XHR whose address contains a rule's address, or a GraphQL request carrying one operation a rule names, and
  * `{ action: "continue" }` for everything else, which then meets the context's write guard.
  */
@@ -377,16 +383,17 @@ const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 export const CANVAS_API = "/api/design-canvas/";
 
 /**
- * IS THIS REQUEST A WRITE, for the context-level guard (`guardWrites` in `browser-guards.mjs`): `{ write: false }` or
+ * Is this request a write, for the context-level guard (`guardWrites` in `browser-guards.mjs`): `{ write: false }` or
  * `{ write: true, label }`, a pure decision so it is tested without a browser. A write is:
  *   - a GraphQL request carrying a save (`isSave`: a mutation, or a type that cannot be read), batches included, GET included;
  *   - a GraphQL request that is not a read method and carries no operation this module can read (it cannot be shown to read);
  *   - any other request that is not GET, HEAD or OPTIONS (an upload, a REST call, a server action, an analytics post), except a
  *     same-origin request to the canvas's own API (`CANVAS_API`), which only the canvas's tools send.
- * A request whose address contains a part the project lists in `allowWrites` is never a write.
+ * A request whose address contains a part the project lists in `allowWrites` is never a write (`allowed`, the parts this process
+ * read from the settings unless given).
  * `origin` is the origin of the page that sent the request, when known.
  */
-export function writeVerdict(request, { origin } = {}) {
+export function writeVerdict(request, { origin, allowed = allowedWrites } = {}) {
   const method = String(request.method?.() ?? "GET").toUpperCase();
   let url;
   try {
@@ -394,7 +401,7 @@ export function writeVerdict(request, { origin } = {}) {
   } catch {
     return READ_METHODS.has(method) ? { write: false } : { write: true, label: `${method} (unreadable address)` };
   }
-  if (allowedWrites.some((part) => url.href.includes(part))) return { write: false };
+  if (allowed.some((part) => url.href.includes(part))) return { write: false };
   if (isGraphqlUrl(url)) {
     const operations = operationsOf(request);
     const saves = operations.filter(isSave);
@@ -407,6 +414,229 @@ export function writeVerdict(request, { origin } = {}) {
   return { write: true, label: `${method} ${url.host}${url.pathname}` };
 }
 
+/* ------------------------------------------------------------------ saves over the app's own socket */
+
+/** What the page is told when a save it sent over a socket was held, in the protocols that have an error reply. */
+export const SOCKET_HELD = "The capture held this save";
+
+/**
+ * Whether a socket to the app's own host speaks a protocol whose saves the guard can read, by its address: Socket.IO (`EIO=` in
+ * the query), Phoenix channels and LiveView, Meteor and SockJS (a path ending in `/websocket`), Blazor (`/_blazor`), Action Cable
+ * (`/cable`) and GraphQL over a socket (`graphql`, `gql` or `subscriptions` in the path). A dev server's reload socket matches
+ * none of them and is never routed.
+ */
+export function socketWatched(url) {
+  const pathname = String(url?.pathname ?? "");
+  return (
+    /[?&]EIO=\d/.test(String(url?.search ?? "")) ||
+    /\/websocket\/?$/.test(pathname) ||
+    /\/_blazor(?:\/|$)/.test(pathname) ||
+    /\/cable\/?$/.test(pathname) ||
+    /(?:^|\/)(?:graphql|gql|subscriptions)(?:[/._-]|$)/i.test(pathname)
+  );
+}
+
+/** Phoenix events that join, leave, keep the line open or follow a link: everything else a client sends is handled by the server. */
+const PHOENIX_PASS = new Set(["phx_join", "phx_leave", "heartbeat", "live_patch", "cids_will_destroy", "cids_destroyed"]);
+/** Blazor's invocations that run the app's handlers: a browser event, a call from script, the data an upload sends. */
+const BLAZOR_SAVES = ["DispatchBrowserEvent", "BeginInvokeDotNetFromJS", "ReceiveJSDataChunk", "ReceiveByteArray"];
+
+/** A binary message's bytes as one character each, in Node (a Buffer) and in a page (an ArrayBuffer or a typed array) alike. */
+function latin1Of(message) {
+  const bytes = message instanceof ArrayBuffer ? new Uint8Array(message) : new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return text;
+}
+
+/**
+ * Is one message a page sends on a watched socket (`socketWatched`) a save, while writes are refused: `{ write: false }` or
+ * `{ write: true, label, reply?, attachments? }`, a pure decision so it is tested without a browser. Held, as the HTTP guard
+ * refuses everything that is not a read:
+ *   - GraphQL over a socket (graphql-ws `subscribe`, subscriptions-transport-ws `start`) carrying a save by `isSave`; `reply` is the
+ *     protocol's error for that id, so the page shows a failure instead of waiting;
+ *   - a Phoenix or LiveView message whose event is not a join, a leave, a heartbeat or a link (`PHOENIX_PASS`), in either
+ *     serializer; `reply` is the channel's error reply for that ref;
+ *   - a Socket.IO event (`42`) or binary event (`45`), whose binary parts that follow are held with it (`attachments`);
+ *   - a Blazor invocation that runs the app's handlers (`BLAZOR_SAVES`), in its JSON or its MessagePack form;
+ *   - a Meteor method call and an Action Cable `perform`.
+ * Everything else passes: a read, a subscription, a handshake, a ping. A socket whose address contains a part listed in
+ * `allowWrites` (`allowed`, as in `writeVerdict`) passes whole.
+ */
+export function socketWriteVerdict(url, message, { allowed = allowedWrites } = {}) {
+  if (allowed.some((part) => url.href.includes(part))) return { write: false };
+  const where = `socket ${url.host}${url.pathname}`;
+  const held = (what, more = {}) => ({ write: true, label: `${what} (${where})`, ...more });
+  const blazor = /\/_blazor(?:\/|$)/.test(url.pathname);
+  if (typeof message !== "string") {
+    if (!blazor) return { write: false };
+    const text = latin1Of(message);
+    const target = BLAZOR_SAVES.find((name) => text.includes(name));
+    return target ? held(target) : { write: false };
+  }
+  if (/[?&]EIO=\d/.test(url.search)) {
+    const event = /^4([25])(?:(\d+)-)?(?:\/[^,[]*,)?\d*(\[[\s\S]*)$/.exec(message);
+    if (!event) return { write: false };
+    const name = tryJson(event[3])?.[0];
+    return held(`emit ${typeof name === "string" ? name : "event"}`, event[1] === "5" ? { attachments: Number(event[2] ?? 0) } : {});
+  }
+  if (blazor) {
+    for (const record of message.split("\u001e")) {
+      const parsed = tryJson(record);
+      if ((parsed?.type === 1 || parsed?.type === 4) && BLAZOR_SAVES.includes(parsed.target)) return held(parsed.target);
+    }
+    return { write: false };
+  }
+  const parsed = tryJson(message);
+  if (!parsed || typeof parsed !== "object") return { write: false };
+  if (Array.isArray(parsed)) {
+    const [joinRef, ref, topic, event, payload] = parsed;
+    if (parsed.length !== 5 || typeof topic !== "string" || typeof event !== "string" || PHOENIX_PASS.has(event)) return { write: false };
+    const reply = JSON.stringify([joinRef, ref, topic, "phx_reply", { status: "error", response: { reason: SOCKET_HELD } }]);
+    return held(`event ${event === "event" && typeof payload?.event === "string" ? payload.event : event}`, { reply });
+  }
+  if ((parsed.type === "subscribe" || parsed.type === "start") && parsed.payload && typeof parsed.payload === "object") {
+    const operation = operationOf(parsed.payload);
+    if (!operation || !isSave(operation)) return { write: false };
+    const payload = parsed.type === "subscribe" ? [{ message: SOCKET_HELD }] : { message: SOCKET_HELD };
+    return held(`${operation.type} ${labelOf(operation)}`, { reply: JSON.stringify({ id: parsed.id, type: "error", payload }) });
+  }
+  if (typeof parsed.topic === "string" && typeof parsed.event === "string" && "ref" in parsed) {
+    if (PHOENIX_PASS.has(parsed.event)) return { write: false };
+    const reply = JSON.stringify({ topic: parsed.topic, event: "phx_reply", payload: { status: "error", response: { reason: SOCKET_HELD } }, ref: parsed.ref });
+    return held(`event ${parsed.event === "event" && typeof parsed.payload?.event === "string" ? parsed.payload.event : parsed.event}`, { reply });
+  }
+  if (parsed.msg === "method") return held(`method ${typeof parsed.method === "string" ? parsed.method : "unnamed"}`);
+  if (parsed.command === "message") {
+    const action = typeof parsed.data === "string" ? tryJson(parsed.data)?.action : null;
+    return held(`perform ${typeof action === "string" ? action : "unnamed"}`);
+  }
+  return { write: false };
+}
+
+/**
+ * The save verdicts above, as script text a page can run (an expression for `{ writeVerdict, socketWatched, socketWriteVerdict }`):
+ * the same functions, so a frame's Open, which replays its presses in a browser no tool drives (open-replay.js), holds exactly what
+ * the capture's guard aborts. Each verdict takes `allowed` (the settings' `allowWrites`) from its caller there.
+ */
+export const PAGE_VERDICTS = `(() => {
+  const allowedWrites = [];
+  const READ_METHODS = new Set(${JSON.stringify([...READ_METHODS])});
+  const CANVAS_API = ${JSON.stringify(CANVAS_API)};
+  const SOCKET_HELD = ${JSON.stringify(SOCKET_HELD)};
+  const PHOENIX_PASS = new Set(${JSON.stringify([...PHOENIX_PASS])});
+  const BLAZOR_SAVES = ${JSON.stringify(BLAZOR_SAVES)};
+  const isGraphqlUrl = ${String(isGraphqlUrl)};
+  const isSave = ${String(isSave)};
+  const labelOf = ${String(labelOf)};
+  ${[tryJson, listOperations, operationOf, operationsOf, latin1Of, writeVerdict, socketWatched, socketWriteVerdict].map(String).join("\n  ")}
+  return { writeVerdict, socketWatched, socketWriteVerdict };
+})()`;
+
+/* ------------------------------------------------------------------ data from other hosts */
+
+/**
+ * What the pages may read from hosts other than the app's: from `loadSettings`, the hosts of `appUrl` and of the other `apps`, and
+ * the hosts the project lists in `allowReads` (an app whose backend lives elsewhere, such as a staging API). An entry with a port
+ * matches that port only; one without matches the host on any port.
+ */
+let readHosts = { apps: [], allowed: [] };
+export const allowReads = ({ apps = [], hosts = [] } = {}) => {
+  const hostOf = (address) => {
+    try {
+      return new URL(address).hostname.toLowerCase();
+    } catch {
+      return null;
+    }
+  };
+  readHosts = { apps: apps.map(hostOf).filter(Boolean), allowed: hosts.map((one) => String(one).toLowerCase()) };
+};
+
+/** The request types that are the page's own parts and load as they always did: they draw the page, they carry no live data. */
+const PAGE_PARTS = new Set(["document", "script", "stylesheet", "image", "font", "media"]);
+
+/** This machine, by name: the app's dev server, the canvas server and another app on a port of their own all live here. */
+export const isLoopback = (hostname) =>
+  hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "[::1]" || hostname === "0.0.0.0" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
+
+/**
+ * Is this request data read from another host, which the canvas answers instead of sending: `{ refuse: false }` or
+ * `{ refuse: true, host, label }`, a pure decision so it is tested without a browser. Refused: a request whose type is not one of
+ * the page's own parts (`PAGE_PARTS`: a fetch, an XHR, an event stream, a socket, a beacon, anything else), on the web (http, https,
+ * ws, wss), to a host that is not this machine, not the host of an address in `origins` (the pages' own, from `openContext`) or
+ * of the settings' `appUrl` and `apps`, and not listed in `allowReads`. A live answer from another host (an exchange rate, a feed)
+ * would put that moment's data into a frame, and the press that asked would reach a third party.
+ */
+export function readVerdict(request, { origins = [] } = {}) {
+  if (PAGE_PARTS.has(request.resourceType?.())) return { refuse: false };
+  let url;
+  try {
+    url = new URL(request.url());
+  } catch {
+    return { refuse: false };
+  }
+  if (!/^(?:https?|wss?):$/.test(url.protocol)) return { refuse: false };
+  const hostname = url.hostname.toLowerCase();
+  if (isLoopback(hostname)) return { refuse: false };
+  const own = [...origins, ...readHosts.apps].some((one) => {
+    try {
+      return (String(one).includes("://") ? new URL(one).hostname : String(one)).toLowerCase() === hostname;
+    } catch {
+      return false;
+    }
+  });
+  if (own) return { refuse: false };
+  if (readHosts.allowed.some((entry) => (entry.includes(":") ? entry === url.host.toLowerCase() : entry === hostname))) return { refuse: false };
+  const method = String(request.method?.() ?? "GET").toUpperCase();
+  return { refuse: true, host: url.host, label: `${method} ${url.host}${url.pathname}` };
+}
+
+/* ------------------------------------------------------------------ a session refresh */
+
+/**
+ * The name of something that refreshes a session, with case, `-`, `_` and `.` taken out: refresh before a token or a session
+ * (RefreshToken, refresh_token, RefreshAccessToken, RefreshSession) or after it (TokenRefresh). A data refresh (RefreshProducts)
+ * and a token of something else (RefreshStoreToken, a push token) do not match.
+ */
+const REFRESH_NAME = /^(?:refresh(?:access|auth|id|jwt)?(?:token|tokens|session)|(?:token|session)refresh)$/;
+/** The parts an address's `refresh` sits under when it refreshes a session (`/auth/refresh`, `/session/refresh`). */
+const SESSION_PARTS = new Set(["auth", "oauth", "oauth2", "token", "tokens", "session", "sessions", "jwt"]);
+/** The parts an OAuth token endpoint sits under (`/oauth/token`, `/connect/token`, Supabase's `/auth/v1/token`). */
+const TOKEN_PARTS = new Set(["auth", "oauth", "oauth2", "connect"]);
+const squash = (word) => word.toLowerCase().replace(/[-_.]/g, "");
+
+/**
+ * Is a request the write guard blocked (by its label from `writeVerdict`) the app asking for a new session? A refresh blocked by
+ * the guard never succeeds, so the app can never be signed in again in that browser: `guardWrites` stops the run on it. Narrow on
+ * purpose, because a false stop costs a whole run:
+ *   - a GraphQL mutation (or an operation of unknown type) named as `REFRESH_NAME` says, alone or in a batch;
+ *   - an address whose last part is named so (`/api/auth/refresh-token`), whose last part is `refresh` under a session part
+ *     (`/auth/refresh`, `/token/refresh`), or whose last part is an OAuth `token` endpoint (`/oauth/token`, `/connect/token`,
+ *     `/auth/v1/token`, or `/token` alone, which is where Firebase and bare OAuth servers keep it). A version part (`v1`) is skipped.
+ * Not a session refresh: a sign-in (`Token`, `Login`), a sign-out, a data refresh (`/api/inventory/refresh`), a device or push
+ * token (`/api/push/token`), `/api/token`, a session check (`/api/auth/session`, `/api/auth/verify`), a read, an unreadable request.
+ */
+export function isSessionRefresh(label) {
+  const text = String(label ?? "");
+  const address = /^[A-Z]+ [^/\s]+(\/\S*)$/.exec(text);
+  if (address) {
+    const parts = address[1]
+      .split("/")
+      .map(squash)
+      .filter((part) => part && !/^v\d+$/.test(part));
+    const [last, before] = [parts.at(-1), parts.at(-2)];
+    if (!last) return false;
+    if (REFRESH_NAME.test(last)) return true;
+    if (last === "refresh") return SESSION_PARTS.has(before);
+    if (last === "token") return before === undefined || TOKEN_PARTS.has(before);
+    return false;
+  }
+  return text.split(", ").some((one) => {
+    const operation = /^(?:mutation|unknown) (\S+)$/.exec(one);
+    return Boolean(operation && REFRESH_NAME.test(squash(operation[1])));
+  });
+}
+
 /** What the server would have said, for an `answer` or a `fail`: a GraphQL payload, or for a rule on an address the body itself. */
 export function bodyOf(rule) {
   if (rule.url) return rule.kind === "fail" ? { error: rule.message ?? DEFAULT_FAIL_MESSAGE } : rule.data === undefined ? null : rule.data;
@@ -417,7 +647,15 @@ export function bodyOf(rule) {
 }
 
 /**
- * THE CORS HEADERS A FULFILLED ANSWER NEEDS when the app's API is on another origin than the page: the browser refuses an
+ * A GraphQL client that accepts only an event stream (GraphQL over SSE) reads nothing from a JSON body, so a GraphQL rule's answer
+ * goes back in the form the request asked for: one `next` event carrying the payload, then `complete`. A client that also accepts
+ * JSON (most send both) gets JSON.
+ */
+export const wantsEventStream = (accept) => /text\/event-stream/i.test(accept ?? "") && !/json/i.test(accept ?? "");
+export const eventStreamOf = (payload) => `event: next\ndata: ${JSON.stringify(payload)}\n\nevent: complete\ndata:\n\n`;
+
+/**
+ * The CORS headers a fulfilled answer needs when the app's API is on another origin than the page: the browser refuses an
  * answer the server did not mark as allowed, and a fulfilled one never met the server. A same-origin request has no `Origin`
  * header and gets none.
  */
@@ -429,19 +667,17 @@ function corsFor(request) {
 /* ------------------------------------------------------------------ the quiet wait */
 
 /**
- * A REQUEST OPEN THIS LONG IS NOT THE PAGE'S DATA ARRIVING, it is a channel the app keeps open: a GraphQL subscription over
- * HTTP, a stream, a long-poll. The quiet wait stops counting it after this long. Without it a page that always holds one such
- * request paid the whole cap twice per frame: measured on a real canvas, more than half of the time a frame took, and
- * every frame's note said the same thing. Six seconds, because a slow read is exactly what the quiet wait exists for: the fixture's
- * `SlowTotal` answers in 4.5 seconds with nothing else to wait on, and it must still be waited for. A read slower than six seconds
- * is still covered by the waits that look at the page (the placeholders, the claims, two identical pictures), and the run names
- * every request it stopped waiting for. Learned channels (below) cost nothing at all after the first frames. See "A frame
- * that waits ten seconds for a request that never ends" in references/traps.md.
+ * A request open this long is not the page's data arriving, it is a channel the app keeps open: a GraphQL subscription over
+ * HTTP, a stream, a long-poll. The quiet wait stops counting it after this long, so a page that always holds one does not pay
+ * the whole cap on every frame. Six seconds, because a slow read must still be waited for (the fixture's `SlowTotal` answers
+ * in 4.5 seconds). A read slower than that is still covered by the waits that look at the page (the placeholders, the claims,
+ * two identical pictures), and the run names every request it stopped waiting for. See "A frame that waits ten seconds for a
+ * request that never ends" in references/traps.md.
  */
 export const LONG_LIVED_MS = 6_000;
 
 /**
- * WHAT A REQUEST IS, across pages: the method, the address without its query string (a long-poll's cursor changes on every
+ * What a request is, across pages: the method, the address without its query string (a long-poll's cursor changes on every
  * call) and the GraphQL operation names it carries. Two frames' copies of the same subscription share it; two different reads
  * to one `/graphql` endpoint do not.
  */
@@ -464,12 +700,12 @@ export function requestSignature(request) {
 }
 
 /**
- * WHICH REQUESTS ARE IN FLIGHT on a page (`fetch` and `xhr` only: a document, an image or a font has its own wait). Held
+ * Which requests are in flight on a page (`fetch` and `xhr` only: a document, an image or a font has its own wait). Held
  * requests are released from the count by the route handler, because they never finish and the page is meant to be waiting.
  * `release` can arrive before the `request` event does, so a released request is remembered and never counted.
  *
- * LONG-LIVED REQUESTS ARE NOT WAITED FOR (see `LONG_LIVED_MS`): one open longer than that stops counting, and one whose
- * signature is in `longLived` never counts at all. `learn()` adds the signatures of requests that were STILL open when the
+ * Long-lived requests are not waited for (see `LONG_LIVED_MS`): one open longer than that stops counting, and one whose
+ * signature is in `longLived` never counts at all. `learn()` adds the signatures of requests that were still open when the
  * page was done with (it runs in the controller's `dispose`), so a run that shares one set pays the threshold once, on the
  * first frames, and not on every frame after. A read that was merely slow finished before its page closed and is never
  * learned, which is why the learning waits for the end of a frame rather than for the threshold.
@@ -542,7 +778,7 @@ export function trackRequests(page, { longLived = new Set(), longLivedMs = LONG_
 /* ------------------------------------------------------------------ doing it */
 
 /**
- * PUT THE RULES ON A PAGE, before it navigates. Returns a controller:
+ * Put the rules on a page, before it navigates. Returns a controller:
  *   `hits`      how many requests each rule matched, by operation or address
  *   `unmet()`   the screen's own rules that no request has matched yet (a claim that is not yet proved)
  *   `report()`  what happened, for the manifest: `[{ rule, scope, hits }]`
@@ -564,11 +800,9 @@ export async function applyNetwork(page, merged, { longLived } = {}) {
     holding: () => merged.rules.some((rule) => rule.kind === "hold" && (hits.get(rule.op) ?? 0) > 0),
     report: () => merged.rules.map((rule) => ({ rule: describeRule({ [rule.kind]: rule.op }), scope: rule.scope, hits: hits.get(rule.op) ?? 0 })),
     /**
-     * ABORT EVERY HELD REQUEST, BEFORE THE PAGE IS CLOSED. This is not tidiness. Closing a page with a request still paused makes
-     * the browser let it through: measured on five frames of one route, the held request reached the real server the instant its
-     * page closed in 6 runs of 8 (0 of 8 with this). For a read that is load on a dev server that was never meant to hear of it; for
-     * a held mutation it is a save. So whoever opened the page calls this in its `finally`, ahead of `page.close()`. Safe to call
-     * twice, and on a page that is already gone.
+     * Abort every held request before the page is closed: closing a page with a request still paused lets the browser send it,
+     * and for a held mutation that is a save. Whoever opened the page calls this in its `finally`, ahead of `page.close()`. Safe
+     * to call twice, and on a page that is already gone.
      */
     async dispose() {
       /* What is still open at the end of the frame, and has been for a while, is a channel: the run stops waiting for it. */
@@ -581,7 +815,7 @@ export async function applyNetwork(page, merged, { longLived } = {}) {
   await page.route((url) => isGraphqlUrl(url) || addresses.some((part) => url.href.includes(part)), async (route) => {
     const request = route.request();
     try {
-      /* FALLBACK, NEVER CONTINUE: what this page lets through still passes the context's write guard (`guardWrites`), which
+      /* Fallback, never continue: what this page lets through still passes the context's write guard (`guardWrites`), which
          a `route.continue()` here would skip. */
       if (String(request.method()).toUpperCase() === "OPTIONS") {
         await route.fallback();
@@ -599,7 +833,13 @@ export async function applyNetwork(page, merged, { longLived } = {}) {
         return;
       }
       const status = verdict.rule.url && verdict.action === "fail" ? 500 : 200;
-      await route.fulfill({ status, contentType: "application/json", headers: corsFor(request), body: JSON.stringify(bodyOf(verdict.rule)) });
+      const stream = !verdict.rule.url && wantsEventStream(request.headers?.().accept);
+      await route.fulfill({
+        status,
+        contentType: stream ? "text/event-stream" : "application/json",
+        headers: corsFor(request),
+        body: stream ? eventStreamOf(bodyOf(verdict.rule)) : JSON.stringify(bodyOf(verdict.rule)),
+      });
     } catch {
       /* The page went away under the handler (a request can arrive after its page was closed): there is nobody to answer. The
          request falls to the context's write guard, so an error here can never be the way a save gets out. */
@@ -615,6 +855,26 @@ export async function applyNetwork(page, merged, { longLived } = {}) {
 
 /** A rule nobody asked for, as the claim the manifest records: "the page asked for X and the capture held it". */
 export const unmetClaim = (rule) => `the page asked for ${rule.op} and the capture ${VERB[rule.kind]} it`;
+
+/**
+ * The rules that matched no request in a whole run, one line each, for the end of a capture. `rules` is `[{ kind, op, scope, frames }]`
+ * (`frames`: the frames a screen's own rule belongs to), `addresses` the requests the run's pages sent, as `METHOD /path`. A value
+ * with no "/" is an operation name, matched only against a GraphQL request naming it (`decide`), so a part of a REST address written
+ * without its "/" never matches: the line says so, and names the request it was probably meant for when the run sent one.
+ */
+export function unmatchedRuleLines(rules, { addresses = [] } = {}) {
+  return (rules ?? []).map(({ kind, op, scope, frames = [] }) => {
+    const shown = frames.length > 3 ? `${frames.slice(0, 3).join(", ")} and ${frames.length - 3} more` : frames.join(", ");
+    const head = scope === "canvas" ? `the canvas's rule { ${kind}: "${op}" } matched no request in this run` : `${shown}: the rule { ${kind}: "${op}" } matched no request in this run`;
+    if (isAddress(op)) return `${head}: no fetch or XHR address contained "${op}"`;
+    const sent = addresses.find((one) => one.toLowerCase().includes(op.toLowerCase()));
+    const segment = sent ? sent.split(" ").pop().split("/").find((part) => part.toLowerCase().includes(op.toLowerCase())) : null;
+    return (
+      `${head}: a value without "/" is read as a GraphQL operation name and matches only a GraphQL request that names it` +
+      (sent ? `. The pages sent ${sent}: to match that address, write the rule with a "/", as { ${kind}: "/${segment ?? op}" }` : `; to match part of an address instead, write it with a "/", as { ${kind}: "/${op}" }`)
+    );
+  });
+}
 
 /** The hits in one short line for the capture's result row: `hold DocumentList x1`. */
 export function describeHits(control) {

@@ -1,6 +1,6 @@
 /**
- * Tests for how the installer and `check-install.mjs` treat the scratch of a canvas SHARED through git (comments, the saved session,
- * share pages, rounds): git is ASKED whether it ignores each path, through any source, and the `.gitignore` text is not trusted.
+ * Tests for how the installer and `check-install.mjs` treat the scratch of a canvas shared through git (comments, the saved session,
+ * share pages, rounds): git is asked whether it ignores each path, through any source, and the `.gitignore` text is not trusted.
  *
  *   - A project that keeps canvas files local through its own exclude list (so canvas mechanics never travel to
  *     the team) has its `.gitignore` left byte for byte alone, and one line names what git does not ignore yet and the file to add it to.
@@ -8,17 +8,14 @@
  *   - `check-install.mjs` passes the ignore claim for paths git ignores through an exclude list or a global file, and names the one
  *     that is missing otherwise.
  *   - What a teammate needs to see the same canvas (the core, the declaration, the pictures and manifests, the Design System tab's
- *     pictures, the routes) fails the check when a `.gitignore` hides it, and is a note when the exclude list keeps it local; what
- *     is not committed yet is a note.
- *   - Outside a git checkout both do what they always did, by reading the file.
+ *     pictures, the routes) fails the check when a `.gitignore` hides it, and is a note when the exclude list keeps it local.
+ *   - Outside a git checkout both read the file.
  *
  *   node --test tool/tests/install-ignore.test.mjs
  *
  * Every test builds throwaway projects in its own temp folder, with the machine's global git config and global ignore file kept out
  * of it (see `envFor`), so nothing on the machine that runs the tests can hide a case. No project here has a declaration, so the
  * installer's declaration checks (which need esbuild) have nothing to read and no CANVAS_TEST_PROJECT is needed.
- *
- * NOT INSTALLED into a project: the installer copies only the files it lists.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -194,20 +191,22 @@ test("a project that already ignores some of it through .gitignore gets only the
   assert.equal(ignoreLine(result.stdout), null, "a project that ignores through .gitignore is not told anything: its file is simply completed");
 });
 
-test("outside a git checkout the installer reads the file, as it always did", () => {
+test("outside a git checkout the installer writes no ignore lines, which a later commit would carry, and says to run it after git init", () => {
   const s = scratch();
   const folder = project(s, "plain", { git: false });
   const first = install(s, folder);
   assert.equal(first.status, 0, first.stderr);
-  const text = gitignoreOf(folder);
-  for (const line of ALL_LINES) assert.ok(text.includes(`${line}\n`), `${line} appended`);
-  const second = install(s, folder);
-  assert.equal(gitignoreOf(folder), text, "and nothing twice");
+  assert.equal(gitignoreOf(folder), null, "no .gitignore is made");
+  assert.match(first.stdout, /^Canvas: this folder is not a git repository yet\. After git init, run this installer again and it keeps the canvas out of commits\.$/m);
+  writeFileSync(path.join(folder, ".gitignore"), "node_modules/\n");
+  install(s, folder);
+  assert.equal(gitignoreOf(folder), "node_modules/\n", "an existing one is left as it was");
 });
 
 /* ------------------------------------------------------------------ check-install */
 
-const ignoreFailures = (out) => out.split("\n").filter((line) => /does not ignore/.test(line));
+/* The ignore claim's lines: the hook entries' own line about .claude/settings.local.json is another claim. */
+const ignoreFailures = (out) => out.split("\n").filter((line) => /does not ignore/.test(line) && !/settings\.local\.json/.test(line));
 
 test("check-install passes the ignore claim for paths git ignores through the exclude list, and names the one that is missing otherwise", () => {
   const s = scratch();
@@ -297,31 +296,6 @@ test("check-install fails when the saved session is not ignored, because it hold
   assert.match(result.stdout + result.stderr, /git does not ignore design-canvas\/auth-state\.json \(the saved login session, which holds live tokens\)/);
 });
 
-test("check-install says which canvas files are not committed: changed, new, and skipped by git", () => {
-  const s = scratch();
-  const repo = project(s);
-  install(s, repo);
-  const pending = (out) => out.split("\n").find((line) => line.includes("canvas files not committed")) ?? null;
-  const first = checkInstall(s, repo);
-  assert.match(pending(first.stdout + first.stderr) ?? "", /canvas files not committed: \d+ new\. A teammate who pulls sees the canvas as last committed/);
-
-  git(repo, s, "add", "-A");
-  git(repo, s, "commit", "-q", "-m", "canvas");
-  const committed = checkInstall(s, repo);
-  assert.equal(pending(committed.stdout + committed.stderr), null, "nothing to say once it is all committed");
-
-  writeFileSync(path.join(repo, "design-canvas", "README.md"), `${readFileSync(path.join(repo, "design-canvas", "README.md"), "utf8")}\nedited\n`);
-  mkdirSync(path.join(repo, "design-canvas", "shots", "main"), { recursive: true });
-  writeFileSync(path.join(repo, "design-canvas", "shots", "main", "home.webp"), "x");
-  /* The comments are ignored, so they are never reported as uncommitted. */
-  mkdirSync(path.join(repo, "design-canvas", "comments"), { recursive: true });
-  writeFileSync(path.join(repo, "design-canvas", "comments", "main.json"), "{}");
-  git(repo, s, "update-index", "--skip-worktree", "design-canvas/project/flows.ts");
-  const dirty = pending(checkInstall(s, repo).stdout) ?? "";
-  assert.match(dirty, /canvas files not committed: 1 changed, 1 new, /, dirty);
-  assert.match(dirty, /\b1 that git is told to skip \(design-canvas\/project\/flows\.ts\)/);
-});
-
 /* ------------------------------------------------------------------ the decision, as a pure function */
 
 test("sharingProblems: a shared path ignored through .gitignore fails, through anything else is one note per source, and not ignored is silence", async () => {
@@ -369,50 +343,70 @@ test("no line the installer writes covers a path a teammate needs", async () => 
   for (const rule of IGNORE_RULES) assert.equal(ignoredByGit(s, repo, rule.probe), true, `${rule.probe} stays local`);
 });
 
-test("outside a git checkout check-install reads the file, as it always did", () => {
+test("outside a git checkout check-install asks for no ignore line: nothing can be committed yet, and one note says so", () => {
   const s = scratch();
   const folder = project(s, "plain", { git: false });
   install(s, folder);
-  assert.deepEqual(ignoreFailures((([r]) => `${r.stdout}${r.stderr}`)([checkInstall(s, folder)])), []);
   writeFileSync(path.join(folder, ".gitignore"), "node_modules/\n");
-  const failing = checkInstall(s, folder);
-  assert.match(failing.stdout + failing.stderr, /\.gitignore does not ignore design-canvas\/comments\//);
+  const out = checkInstall(s, folder);
+  assert.deepEqual(ignoreFailures(`${out.stdout}${out.stderr}`), []);
+  assert.match(out.stdout, /this folder is not a git repository yet\. After git init, run install-canvas\.mjs again/);
 });
 
-test("the route stubs land in src/app when the project keeps its App Router there, one folder deeper, and in app byte for byte otherwise", async () => {
+test("a shared canvas in a src/app project: nothing of the canvas in the app until a set exists, then the specimen page one folder deeper", () => {
   const s = scratch();
-  const { withCanvasCss } = await import(path.join(SKILL, "scripts", "seams.mjs"));
-  /* The two canvas pages import the prebuilt stylesheet in every project, Tailwind or not; the other stubs are copied as they are. */
-  const stub = (name) => {
-    const text = readFileSync(path.join(SKILL, "stubs", name), "utf8");
-    return /^app-design-canvas-(slug-)?page\.tsx$/.test(name) ? withCanvasCss(text) : text;
-  };
-  const tailwind = (repo) => writeFileSync(path.join(repo, "package.json"), `{ "devDependencies": { "tailwindcss": "^3.4.0" } }\n`);
-  const rooted = project(s, "rooted");
-  tailwind(rooted);
-  install(s, rooted);
-  assert.equal(readFileSync(path.join(rooted, "app/design-canvas/page.tsx"), "utf8"), stub("app-design-canvas-page.tsx"));
-  assert.equal(readFileSync(path.join(rooted, "app/api/design-canvas/shots/route.ts"), "utf8"), stub("app-api-canvas-shots-route.ts"));
-
   const nested = project(s, "nested");
-  tailwind(nested);
   mkdirSync(path.join(nested, "src", "app"), { recursive: true });
   writeFileSync(path.join(nested, "src", "app", "layout.tsx"), "export default function Layout({ children }) {\n  return children;\n}\n");
   const result = install(s, nested);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(existsSync(path.join(nested, "app")), false, "no root app folder, which would hide every page in src/app");
-  for (const [name, to] of [
-    ["app-design-canvas-page.tsx", "src/app/design-canvas/page.tsx"],
-    ["app-design-canvas-slug-page.tsx", "src/app/design-canvas/[canvas]/page.tsx"],
-    ["app-design-canvas-system-page.tsx", "src/app/design-canvas/system/[set]/page.tsx"],
-    ["app-api-canvas-comments-route.ts", "src/app/api/design-canvas/comments/route.ts"],
-    ["app-api-canvas-shots-route.ts", "src/app/api/design-canvas/shots/route.ts"],
-  ])
-    assert.equal(readFileSync(path.join(nested, to), "utf8"), stub(name).replace(/(from |import )"\.\.\//g, '$1"../../'), to);
-  assert.match(readFileSync(path.join(nested, "src/app/design-canvas/page.tsx"), "utf8"), /from "\.\.\/\.\.\/\.\.\/design-canvas\/canvas-page"/);
-  const checked = checkInstall(s, nested);
-  assert.doesNotMatch(checked.stdout, /page\.tsx is missing|route\.ts is missing/);
-  rmSync(path.join(nested, "src/app/api/design-canvas/shots/route.ts"));
-  assert.match(checkInstall(s, nested).stdout, /- src\/app\/api\/design-canvas\/shots\/route\.ts is missing/, "a missing stub is named where it belongs");
-  assert.match(checked.stdout, /git add design-canvas src\/app\/design-canvas src\/app\/api\/design-canvas/);
+  assert.equal(existsSync(path.join(nested, "src/app/design-canvas")) || existsSync(path.join(nested, "src/app/api")), false, "no canvas pages or routes");
+  writeFileSync(path.join(nested, "design-canvas/project/system.tsx"), 'export const SYSTEM = { sets: [{ id: "button", name: "Button", level: "atoms", group: "Actions", source: "x.tsx", blocks: [] }] };\n');
+  install(s, nested);
+  const stub = readFileSync(path.join(SKILL, "stubs", "app-design-canvas-system-page.tsx"), "utf8");
+  assert.equal(readFileSync(path.join(nested, "src/app/design-canvas/system/[set]/page.tsx"), "utf8"), stub.replace(/(from |import )"\.\.\//g, '$1"../../'));
+  assert.doesNotMatch(checkInstall(s, nested).stdout, /is missing/);
+});
+
+test("a line the installer adds goes inside its own block, so the option files' block after it never takes it away", async () => {
+  const { excludeCanvas } = await import("../../scripts/ignore-rules.mjs");
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "canvas-exclude-order-")));
+  try {
+    execFileSync("git", ["init", "-q", dir]);
+    const file = path.join(dir, ".git", "info", "exclude");
+    mkdirSync(path.dirname(file), { recursive: true });
+    const header = "# design-canvas: the canvas stays on this machine (its installer keeps these lines)";
+    const options = "# design-canvas: an exploration's option files stay on this machine (the canvas keeps these lines)";
+    writeFileSync(file, `${header}\n/design-canvas/\n${options}\n/x/explorations/a.tsx\n`);
+    excludeCanvas(dir, false);
+    const lines = readFileSync(file, "utf8").split("\n");
+    assert.ok(lines.indexOf("/app/**/design-canvas/") > lines.indexOf(header) && lines.indexOf("/app/**/design-canvas/") < lines.indexOf(options), lines.join("\n"));
+    assert.equal(lines[lines.indexOf(options) + 1], "/x/explorations/a.tsx", "the option files' block is left as it was");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("kept code is renamed so nothing compiles it, and a link inside the kept folder is never followed out of the project", async () => {
+  const { inertKept } = await import("../../scripts/in-project.mjs");
+  const { symlinkSync } = await import("node:fs");
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "canvas-kept-")));
+  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), "canvas-outside-")));
+  try {
+    const kept = path.join(root, "design-canvas", "rounds", "older-install", "design-canvas", "core");
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(path.join(kept, "specimen.ts"), "export {};\n");
+    writeFileSync(path.join(outside, "app.ts"), "export {};\n");
+    symlinkSync(outside, path.join(kept, "linked"));
+    symlinkSync(path.join(outside, "app.ts"), path.join(kept, "linked-file.ts"));
+    assert.equal(inertKept(root), 1);
+    assert.ok(existsSync(path.join(kept, "specimen.ts.kept")));
+    assert.ok(existsSync(path.join(outside, "app.ts")), "a file reached through a link stays as it is");
+    assert.ok(existsSync(path.join(kept, "linked-file.ts")), "and so does the link itself");
+    assert.equal(inertKept(root), 0, "a second install renames nothing");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
 });

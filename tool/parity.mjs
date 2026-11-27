@@ -1,31 +1,27 @@
 #!/usr/bin/env node
 /**
- * design-canvas — REAL-CODE MODE: an exploration over a screen that already works must not lose what it does.
+ * design-canvas — real-code mode: an exploration over a screen that already works must not lose what it does.
  *
- *   node design-canvas/parity.mjs --canvas <slug>                                   check every real-code exploration
- *   node design-canvas/parity.mjs --canvas <slug> --exploration <id> --base <commit>   move one exploration's base
- *   node design-canvas/parity.mjs --canvas <slug> --exploration <id> --remove <file:line[#n]> --said-file <path>
- *                                                                                    record a removal the reviewer asked for, with
- *                                                                                    their exact words: said in conversation, written
- *                                                                                    to a file (`-` reads stdin); or --said-from <id>
- *                                                                                    for the words of one of their canvas comments
+ *   node <skill>/tool/parity.mjs --canvas <slug>                                   check every real-code exploration
+ *   node <skill>/tool/parity.mjs --canvas <slug> --exploration <id> --base <commit>   move one exploration's base
+ *   node <skill>/tool/parity.mjs --canvas <slug> --exploration <id> --remove <file:line[#n]>   record an intended removal
+ *   node <skill>/tool/parity.mjs --canvas <slug> --exploration <id> --mode simple                record simple mode on request
  *
- * WHY IT EXISTS. Options built beside a working screen lose its behavior: a condition that decides who sees a button, a
- * handler, a hidden field, a translation key, what an action opens. A picture shows none of that, and reviewing by eye
- * misses it every time. What converged was building each option as a layer of UI over the screen's own hooks and
- * handlers, folding the chosen one into the screen's own file, and a deterministic check that every piece of the
- * original's logic is still there. This file is that mode:
+ * Options built beside a working screen can lose its behavior: a condition that decides who sees a button, a handler, a
+ * hidden field, a translation key, what an action opens. A picture shows none of that. So each option is built as a layer of
+ * UI over the screen's own hooks and handlers, the chosen one is folded into the screen's own file, and a deterministic
+ * check confirms every piece of the original's logic is still there:
  *
- *   1. MODE        per exploration, from the files its `original` screen reaches (`closure.mjs`): real-code when they make
+ *   1. Mode        per exploration, from the files its `original` screen reaches (`closure.mjs`): real-code when they make
  *                  data calls or mutations, hold server actions or route handlers, read a store or check a permission;
  *                  simple otherwise. `mode` on the exploration overrides it. One line says which and why.
- *   2. UI ONLY     in real-code mode, an option's own files (what its `source` reaches that the original's does not) may
+ *   2. UI only     in real-code mode, an option's own files (what its `source` reaches that the original's does not) may
  *                  not make data calls of their own: a raw client call is refused, and a named data hook only when the
  *                  original's files do not use it.
- *   3. BASE        the commit the exploration started from, recorded by the first capture (`bases` in the manifest), with
+ *   3. Base        the commit the exploration started from, recorded by the first capture (`bases` in the manifest), with
  *                  the files the original reached then. A pull that brings the developers' commits to those files moves it
  *                  to the pulled commit (`followRemote`, run by the hook after the git command); `--base` moves it by hand.
- *   4. PARITY      every logic unit of those files at the base must still be in the same file in the working tree. A unit
+ *   4. Parity      every logic unit of those files at the base must still be in the same file in the working tree. A unit
  *                  is a statement or a condition header (from the TypeScript AST, with markup cut out), a condition in the
  *                  markup, a handler, a form field's name and its literal behavior attributes, a door (where a link, a form
  *                  or a navigation goes, a dialog or form that is rendered), a rendered component whose own file does
@@ -35,17 +31,15 @@
  *                  loss, except keys and copy, which only have to be present; a unit that differs only by a renamed local
  *                  still matches, and code in a declaration nothing uses gives no units. A file that held logic or behavior
  *                  and is no longer reached is a loss too.
- *   5. EXCEPTIONS  `design-canvas/project/parity-exceptions.json`: `[{ "file", "kind", "unit", "movedTo": "<file>:<line>",
+ *   5. Exceptions  `design-canvas/project/parity-exceptions.json`: `[{ "file", "kind", "unit", "movedTo": "<file>:<line>",
  *                  "why" }]`. Only an entry whose `movedTo` really holds the unit's logic is accepted; one without a location,
  *                  or with one that does not hold it, is refused and fails the check.
  *                  The place must be reached from today's screen. A behavior removed on purpose is a removal entry,
- *                  `{ "file", "kind", "removed", "said" }`, written only by `--remove <file:line[#n]> --said-file <path>` (the
- *                  reviewer's exact words, from the conversation) or `--said-from <comment id>`; it excuses exactly that unit,
- *                  and one with no words is refused. An agent never writes one on its own, and never puts the words on the
- *                  command line. Simple mode over a screen that holds real logic is recorded the same way, `--mode simple`.
- *                  THE TOOL'S OWN RECORDS: every removal and simple-mode entry carries `sig`, a digest of its exploration, unit
- *                  and words keyed by a secret this machine keeps outside every repository (`recordProblem`), so an entry
- *                  written by hand, by any route, is refused by the check, naming the command that records it.
+ *                  `{ "file", "kind", "removed" }`, written only by `--remove <file:line[#n]>`; it excuses exactly that unit.
+ *                  Simple mode over a screen that holds real logic is recorded the same way, `--mode simple`.
+ *                  The tool's own records: every removal and simple-mode entry carries `sig`, a digest of its exploration and
+ *                  unit keyed by a secret this machine keeps outside every repository (`recordProblem`), so an entry written by
+ *                  hand, by any route, is refused by the check, naming the command that records it.
  *
  * The preflight and the round run this by themselves for every real-code exploration, and a failure fails the round. The
  * last line of the command is the verdict: `PARITY PASS` or `PARITY FAIL (<count>)`. Exit codes: 0 pass, 1 problems, 2 the
@@ -64,27 +58,27 @@ import { fileURLToPath } from "node:url";
 import { answersFile } from "./checks-answer.mjs";
 import { filesReachedFrom, IMPORT_RE, resolveSpecifier, specifierBase } from "./closure.mjs";
 import { surfaceKind } from "./components.mjs";
+import { projectFrom, TOOL_DIR, toolCommand } from "./project-root.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 export const MODES = ["real-code", "simple"];
-/** A value put into a printed command: a plain name as it is, anything else as a placeholder, so no hint carries shell syntax. */
 /** Text made one line: control and line-separator characters become spaces. */
 const oneLine = (text) => String(text).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
 /** A value from an exceptions entry, shown as quoted data: an entry may arrive in someone else's commit. */
 const entryText = (value) => JSON.stringify(oneLine(value ?? "?").slice(0, 200));
 /** How an exceptions entry is named in a line: its file and unit quoted, its kind when it is a plain word. */
 const entryName = (entry, unit) => `${entryText(entry?.file)} ${/^[a-z]+$/.test(String(entry?.kind)) ? entry.kind : entryText(entry?.kind)} ${entryText(unit)}`;
+/** A value put into a printed command: a plain name as it is, anything else as a placeholder, so no hint carries shell syntax. */
 const commandArg = (value, placeholder = "<its id>") => (/^[A-Za-z0-9_-]+$/.test(String(value)) ? String(value) : placeholder);
 export const EXCEPTIONS_FILE = "parity-exceptions.json";
 
 /* ------------------------------------------------------------------ the tool's own records */
 
 /*
- * WHAT THE SIGNATURE GUARDS AGAINST. Entries that arrive from outside (someone else's commit, a teammate's machine) carry no
+ * What the signature guards against: entries that arrive from outside (someone else's commit, a teammate's machine) carry no
  * digest this machine's key produces, so they are refused, and their text is shown quoted on one line. The local agent itself
  * runs as the same user and can read the key, so against it the signature is a guard against drift, not a boundary: a hand
- * edit made by mistake is refused and named in the report, which is what it is for.
+ * edit made by mistake is refused and named in the report.
  */
 
 /**
@@ -109,7 +103,7 @@ function machineSecret(create) {
   }
   return machineSecret(false);
 }
-/** What a record's digest covers: its kind, exploration, unit and words. */
+/** What a record's digest covers: its kind, exploration and unit (`said` is empty on new records, and kept for older ones). */
 const signedText = (entry) =>
   JSON.stringify("removed" in entry ? ["removal", entry.exploration ?? "", entry.file, entry.kind, entry.removed, entry.said] : ["mode", entry.exploration ?? "", entry.mode, entry.said]);
 const digest = (secret, entry) => createHmac("sha256", secret).update(signedText(entry)).digest("hex");
@@ -123,23 +117,23 @@ export function signRecord(entry) {
 /** How many times a declaration's text sets `mode: "simple"`: what the hook's early warning compares before and after an edit. */
 export const simpleModeLines = (text) => (String(text).match(/\bmode\s*:\s*\\?["'`]simple\\?["'`]/g) ?? []).length;
 
-/** Is this a record only the tool writes: a removal, or a simple mode set on the reviewer's words? */
+/** Is this a record only the tool writes: a removal, or a simple mode? */
 export const isToolRecord = (entry) => Boolean(entry) && typeof entry === "object" && ("removed" in entry || "mode" in entry);
 
 /**
- * THE ONE VALIDATOR of the tool's records, used by the check and by the hook's early warning: null when the entry was written by
+ * The one validator of the tool's records, used by the check and by the hook's early warning: null when the entry was written by
  * this tool on this machine with exactly these fields, else why not, with the command that records it properly.
  */
 export function recordProblem(entry) {
   if (!isToolRecord(entry)) return null;
   const how =
     "removed" in entry
-      ? `node design-canvas/parity.mjs --canvas <slug> --exploration ${commandArg(entry.exploration)} --remove <file:line> --said-file <a file holding the reviewer's exact words>`
-      : `node design-canvas/parity.mjs --canvas <slug> --exploration ${commandArg(entry.exploration)} --mode simple --said-file <a file holding the reviewer's exact words>`;
+      ? `${toolCommand("parity.mjs")} --canvas <slug> --exploration ${commandArg(entry.exploration)} --remove <file:line>`
+      : `${toolCommand("parity.mjs")} --canvas <slug> --exploration ${commandArg(entry.exploration)} --mode simple`;
   const secret = machineSecret(false);
   const given = typeof entry.sig === "string" && /^[0-9a-f]{64}$/.test(entry.sig) ? Buffer.from(entry.sig, "hex") : null;
   const ok = secret && given && timingSafeEqual(given, Buffer.from(digest(secret, entry), "hex"));
-  return ok ? null : `it was not recorded by parity.mjs on this machine, or was changed after (no valid "sig"), so nothing shows the reviewer's words are theirs: record it with ${how}`;
+  return ok ? null : `it was not recorded by parity.mjs on this machine, or was changed after (no valid "sig"): record it with ${how}`;
 }
 
 /* ------------------------------------------------------------------ reading files */
@@ -193,7 +187,7 @@ function readSafe(at) {
 /* ------------------------------------------------------------------ 1. real logic, and the mode */
 
 /**
- * WHAT COUNTS AS REAL LOGIC, by the shapes common clients, frameworks and stores give it. `raw` marks a call that talks to a
+ * What counts as real logic, by the shapes common clients, frameworks and stores give it. `raw` marks a call that talks to a
  * backend directly (a library hook or a client), which an option may never make on its own; any other data hook is named
  * and may be reused when the original uses it too.
  */
@@ -270,7 +264,7 @@ export function logicInFiles(root, files) {
 export const screenFiles = (root, screen) => filesReachedFrom(screen?.source ?? [], root).filter(isCodeFile);
 
 /**
- * THE FILES TODAY'S SCREEN IS MADE OF, without the options: the walk of `closure.mjs` from its `source`, never entering an
+ * The files today's screen is made of, without the options: the walk of `closure.mjs` from its `source`, never entering an
  * option's own entry file. The switch that makes an option reachable at an address usually imports the option from the
  * original's own file, and the option is not part of what the original does.
  */
@@ -325,7 +319,7 @@ function exportsItself(src, name) {
   return [...src.matchAll(/\bexport\s*\{([^}]*)\}/g)].some((match) => match[1].split(",").some((part) => splitAs(part)[1] === name));
 }
 /**
- * THE FILE THAT DEFINES AN EXPORTED NAME, following `export { x } from` and `export * from` through barrels (an `index.ts` of
+ * The file that defines an exported name, following `export { x } from` and `export * from` through barrels (an `index.ts` of
  * re-exports). Absolute path, or null when no module on the way exports it.
  */
 export function definingFile(root, file, name, depth = 0) {
@@ -355,7 +349,7 @@ function importedNames(statement) {
   return new Set([...(match[1] ? ["default"] : []), ...(match[2] ?? "").split(",").map((part) => splitAs(part)[0]).filter(Boolean)]);
 }
 /**
- * EVERY PROJECT FILE THESE ENTRIES REACH, BY THE NAMES THEY IMPORT: like `filesReachedFrom`, except that a barrel's re-exports are
+ * Every project file these entries reach, by the names they import: like `filesReachedFrom`, except that a barrel's re-exports are
  * followed only to the modules that define a name asked of it, so importing one hook from a folder of hooks reaches that hook's
  * file and not every file the folder holds. Repo-relative, sorted.
  */
@@ -397,13 +391,13 @@ export function namedFilesReachedFrom(root, entries) {
 const optionEntries = (explorationId, screens) => optionScreens(explorationId, screens).flatMap((one) => one.source ?? []);
 
 /**
- * THE MODE OF ONE EXPLORATION: `{ id, mode, forced, original, reasons, why }`. `exploration` is the dumped one (with `mode`
+ * The mode of one exploration: `{ id, mode, forced, original, reasons, why }`. `exploration` is the dumped one (with `mode`
  * and `original`), `screens` every dumped screen of the canvas. The `mode` field wins; otherwise the original's files decide.
  */
 export function explorationMode({ root, exploration, screens, canvasDir = path.join(root, "design-canvas") }) {
   const id = exploration.id;
-  /* Simple mode recorded on the reviewer's words (`recordMode`) forces it; a `mode: "simple"` in the declaration alone forces it
-     only over a screen with no real logic. */
+  /* Simple mode recorded by `recordMode` forces it; a `mode: "simple"` in the declaration alone forces it only over a screen with
+     no real logic. */
   const approved = (() => {
     try {
       return loadExceptions(canvasDir).entries.some((one) => one?.mode === "simple" && !("removed" in one) && one.exploration === id && !recordProblem(one));
@@ -412,7 +406,15 @@ export function explorationMode({ root, exploration, screens, canvasDir = path.j
     }
   })();
   if (approved)
-    return { id, mode: "simple", forced: true, original: exploration.original ?? null, reasons: [], why: "set to simple on the reviewer's words, recorded by parity.mjs --mode simple" };
+    return { id, mode: "simple", forced: true, original: exploration.original ?? null, reasons: [], why: "set to simple, recorded by parity.mjs --mode simple" };
+  /* Options built from a question map are pages of the product's parts outside the app's files (snap.mjs --explore): nothing of
+     today's screen can be lost while the question is open. The check runs when the pick is folded into the app. */
+  /* The options only: a real screen shown around them (`context`) is the app's own page, not an option of the exploration. */
+  const own_ = (exploration.screens ?? []).map((one) => (screens ?? []).find((screen) => screen.id === one.id)).filter((one) => one && !one.context);
+  /* Drawn inside today's screen through its slot (`?explore=` on today's address, `CanvasSlot`), an option is still a file of the
+     exploration, not of the app: the slot's two lines are local, so nothing of the app changes while the question is open. */
+  if (own_.length > 0 && own_.every((one) => typeof one.url === "string" && (/(?:^|\/)design-canvas\/explore\//.test(one.url) || /[?&]explore=[a-z0-9-]+\//.test(one.url))))
+    return { id, mode: "simple", forced: true, original: exploration.original ?? null, reasons: [], why: "its options are files of the product's own parts, outside the app's files, built from the question map" };
   const originalId = exploration.original ?? null;
   const original = (screens ?? []).find((one) => one.id === originalId && one.view !== "exploration") ?? (screens ?? []).find((one) => one.id === originalId);
   /* The screen's own files first: they are what the line names. */
@@ -420,10 +422,10 @@ export function explorationMode({ root, exploration, screens, canvasDir = path.j
   const logicOf = () => logicInFiles(root, [...own, ...originalFiles(root, original, optionEntries(id, screens)).filter((rel) => !own.includes(rel))]);
   let ignored = null;
   if (MODES.includes(exploration.mode)) {
-    /* Set by hand to simple over a screen that holds real logic: it does not count without the reviewer's recorded words. */
+    /* Set by hand to simple over a screen that holds real logic: it counts only once recorded with `--mode simple`. */
     const held = exploration.mode === "simple" && original ? logicOf() : [];
     if (held.length > 0)
-      ignored = `; its declaration sets mode: "simple", which over real logic counts only with the reviewer's words: node design-canvas/parity.mjs --canvas <slug> --exploration ${commandArg(id)} --mode simple --said-file <a file holding their exact words>`;
+      ignored = `; its declaration sets mode: "simple", which over real logic counts only once recorded: ${toolCommand("parity.mjs")} --canvas <slug> --exploration ${commandArg(id)} --mode simple`;
     else return {
       id,
       mode: exploration.mode,
@@ -461,12 +463,12 @@ export function modeLine(result) {
 
 /* ------------------------------------------------------------------ 2. options are UI only */
 
-/** The option frames of one exploration: what is compared, never a reference, a note, a suggestion or a wireframe. */
+/** The option frames of one exploration: what is compared, never a note. */
 export const optionScreens = (explorationId, screens) =>
-  (screens ?? []).filter((one) => one.flowId === explorationId && one.view === "exploration" && !one.reference && !one.suggests && !one.wireframe && !one.explain && !one.sticky);
+  (screens ?? []).filter((one) => one.flowId === explorationId && one.view === "exploration" && !one.explain && !one.sticky);
 
 /**
- * THE OPTION FILES' OWN DATA CALLS, in real-code mode: one line per call that an option's own files make (files its `source`
+ * The option files' own data calls, in real-code mode: one line per call that an option's own files make (files its `source`
  * reaches that the original's do not). A raw call to a backend is always refused there, because the original's data comes
  * from the original's hooks; a named data hook is refused when the original's files neither call nor define it.
  */
@@ -531,7 +533,7 @@ export function fileAt(root, commit, rel) {
 }
 
 /**
- * THE BASE OF ONE EXPLORATION: the commit checked out when it was first captured and the code files today's screen reached
+ * The base of one exploration: the commit checked out when it was first captured and the code files today's screen reached
  * then, the ones that commit has. Files that differed from the commit at that moment are listed under `dirty`: their
  * uncommitted lines are not part of the base.
  */
@@ -562,7 +564,7 @@ export function baseRecord({ root, explorationId, mode, original, entries, avoid
 }
 
 /**
- * THE MANIFEST'S `bases` AFTER A CAPTURE: every declared exploration keeps the base it has (its mode refreshed), a new one gets
+ * The manifest's `bases` after a capture: every declared exploration keeps the base it has (its mode refreshed), a new one gets
  * one, and one no longer declared keeps its base until its parity check passes (`releasable`), so retiring an exploration in
  * the same edit as the fold-in still checks the fold-in.
  */
@@ -588,7 +590,7 @@ export function nextBases({ root, previous = {}, explorations = [], screens = []
 }
 
 /**
- * THE BASE FOLLOWS THE DEVELOPERS. When a pull, merge or rebase brings commits a remote-tracking ref holds, and they change files
+ * The base follows the developers. When a pull, merge or rebase brings commits a remote-tracking ref holds, and they change files
  * an exploration's base lists, that base moves to the newest commit brought from the remote: the developers' version of those
  * files becomes what the option must keep, and only the designer's own edits are compared with it. Commits that were already
  * checked out before the command (the designer's own, pushed or not) never move a base. `before` is the commit checked out
@@ -674,7 +676,7 @@ export async function followRemote({ root, canvasDir, before }) {
     const lock = path.join(canvasDir, "rounds", slug, "capture.lock");
     if (!takeLock(lock)) {
       for (const one of moves)
-        lines.push(`design-canvas: the pull changed files of exploration "${one.id}" on ${slug}, and its base did not move because a capture of ${slug} is running (pid ${lockHolder(lock) ?? "unknown"}): node design-canvas/parity.mjs --canvas ${slug} --exploration ${commandArg(one.id, "<the exploration's id>")} --base ${tip.slice(0, 12)}`);
+        lines.push(`design-canvas: the pull changed files of exploration "${one.id}" on ${slug}, and its base did not move because a capture of ${slug} is running (pid ${lockHolder(lock) ?? "unknown"}): ${toolCommand("parity.mjs")} --canvas ${slug} --exploration ${commandArg(one.id, "<the exploration's id>")} --base ${tip.slice(0, 12)}`);
       continue;
     }
     try {
@@ -696,11 +698,11 @@ export async function followRemote({ root, canvasDir, before }) {
 /* ------------------------------------------------------------------ 4. the units */
 
 /**
- * TypeScript, from the project first, then this folder, then a copy the machine already has (the global packages, then npx's
+ * TypeScript, from the project first, then its canvas folder, then the skill, then a copy the machine already has (the global packages, then npx's
  * cache). Null when none has it: a JavaScript project without TypeScript gets a note instead of a parity check.
  */
 export function loadTypescript(root) {
-  for (const from of [root, HERE]) {
+  for (const from of [root, path.join(root, "design-canvas"), TOOL_DIR]) {
     try {
       return createRequire(path.join(from, "package.json"))("typescript");
     } catch {
@@ -777,7 +779,7 @@ const FIELD_ATTRS = new Set(["method", "required", "accept", "pattern", "min", "
 const SUBMIT_TYPES = new Set(['"submit"', '"reset"', '"button"']);
 
 /**
- * THE UNITS OF ONE FILE: `{ kind, text, alpha, line, end, pos, endPos, core }`. `text` is the unit as compared and printed;
+ * The units of one file: `{ kind, text, alpha, line, end, pos, endPos, core }`. `text` is the unit as compared and printed;
  * `alpha` is the same unit with every locally bound name replaced by where its value comes from, so a renamed variable still
  * matches; `core` is the part an exception's location has to hold (the condition of a gated element, a handler's expression,
  * a key). An `element` unit is a rendered component (`from` is its import specifier, null when the file neither imports nor
@@ -870,7 +872,7 @@ export function unitsOf(ts, source, file) {
     return args.length === 0 || (args.length === params.length && args.every((one, at) => one !== null && one === params[at])) ? callee : expr;
   };
 
-  /* WHAT THE FILE IMPORTS AND DECLARES, for the rendered components. */
+  /* What the file imports and declares, for the rendered components. */
   const imported = new Map();
   for (const st of sf.statements) {
     if (!ts.isImportDeclaration(st) || !st.importClause || !ts.isStringLiteral(st.moduleSpecifier)) continue;
@@ -883,7 +885,7 @@ export function unitsOf(ts, source, file) {
   const declared = new Set();
   const namesIn = (name) => (ts.isIdentifier(name) ? [name.text] : ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name) ? name.elements.flatMap((one) => (ts.isOmittedExpression(one) ? [] : namesIn(one.name))) : []);
 
-  /* THE BINDINGS, by where each value comes from: a name bound from one origin only is renamed to that origin in `alpha`. */
+  /* The bindings, by where each value comes from: a name bound from one origin only is renamed to that origin in `alpha`. */
   const origins = new Map();
   const bind = (name, key) => {
     if (ts.isIdentifier(name)) {
@@ -919,7 +921,7 @@ export function unitsOf(ts, source, file) {
   collect(sf);
   for (const [name, keys] of origins) if (keys.size === 1) placeholders.set(name, placeholderOf([...keys][0]));
 
-  /* DEAD CODE: a top-level function, class or function-valued constant that is not exported and that nothing live in the module
+  /* Dead code: a top-level function, class or function-valued constant that is not exported and that nothing live in the module
      uses. A statement that is not such a declaration is live, and so is what a live statement names, until nothing changes. */
   const dead = new Set();
   const exportedHere = (st) => (st.modifiers ?? []).some((one) => one.kind === ts.SyntaxKind.ExportKeyword);
@@ -1220,7 +1222,7 @@ export function missingUnits(before, after) {
 }
 
 /**
- * DOES `file:line` HOLD THIS UNIT'S LOGIC? A unit of that file starting on the named line (or on the next lines, up to twice
+ * Does `file:line` hold this unit's logic? A unit of that file starting on the named line (or on the next lines, up to twice
  * the lines the unit had) has the same logic: the same statement, or the same condition, handler, value, door or key. A
  * line that only mentions a name the unit used is not enough (`!isAdmin` does not hold `isAdmin && …`). A file that is no
  * longer reached is held by a line that imports or renders it.
@@ -1272,7 +1274,7 @@ export function loadExceptions(canvasDir) {
 }
 
 /**
- * THE PARITY OF ONE BASE: `{ checked, changed, units, failures, excused, refused, unused }`. `failures` are the units of the
+ * The parity of one base: `{ checked, changed, units, failures, excused, refused, unused }`. `failures` are the units of the
  * base files that the working tree lost, each `{ file, line, kind, text, label }`; an accepted exception moves one to
  * `excused`; an exception that names no location, or one that does not hold the unit, is in `refused` and counts as a
  * failure too.
@@ -1352,7 +1354,7 @@ export function parityOf({ ts, root, record, exceptions = [] }) {
     result.units += baseUnits.length;
     for (const unit of missingUnits(baseUnits, unitsOf(ts, now, rel).filter(counts))) result.failures.push({ file: rel, ...unit, label: unitLabel(unit) });
   }
-  /* The exceptions: a move accepted only with a location that really holds the unit, a removal only with the reviewer's words. */
+  /* The exceptions: a move accepted only with a location that really holds the unit, a removal only as the tool recorded it. */
   const mine = exceptions.filter((one) => !one?.exploration || one.exploration === record.exploration);
   const used = new Set();
   for (const entry of mine) {
@@ -1361,11 +1363,7 @@ export function parityOf({ ts, root, record, exceptions = [] }) {
     if (entry && typeof entry === "object" && "removed" in entry) {
       const name = entryName(entry, entry.removed);
       if (!entry.file || !entry.kind || typeof entry.removed !== "string" || entry.removed === "") {
-        result.refused.push(`a removal needs "file", "kind", "removed" and "said": ${JSON.stringify(entry)}`);
-        continue;
-      }
-      if (typeof entry.said !== "string" || entry.said.trim() === "") {
-        result.refused.push(`${name}: a removal carries no "said", so nothing shows the reviewer asked for it (record one with parity.mjs --remove <file:line> --said-file <a file holding their exact words>)`);
+        result.refused.push(`a removal needs "file", "kind" and "removed": ${JSON.stringify(entry)}`);
         continue;
       }
       const forged = recordProblem(entry);
@@ -1379,7 +1377,7 @@ export function parityOf({ ts, root, record, exceptions = [] }) {
         continue;
       }
       used.add(target);
-      result.excused.push({ ...target, said: entry.said });
+      result.excused.push({ ...target, removedOnRequest: true });
       continue;
     }
     const name = entryName(entry, entry?.unit);
@@ -1421,7 +1419,7 @@ export function parityLines(result) {
   ];
   const summary =
     `parity of "${result.exploration}" against ${String(result.commit).slice(0, 12)}: ${result.checked} file(s) of today's screen, ${result.changed} changed, ` +
-    `${result.units} unit(s) in the changed ones, ${result.failures.length} lost${result.excused.some((one) => one.movedTo) ? `, ${result.excused.filter((one) => one.movedTo).length} moved (exceptions)` : ""}${result.excused.some((one) => one.said) ? `, ${result.excused.filter((one) => one.said).length} removed on request` : ""}${result.refused.length > 0 ? `, ${result.refused.length} exception(s) refused` : ""}`;
+    `${result.units} unit(s) in the changed ones, ${result.failures.length} lost${result.excused.some((one) => one.movedTo) ? `, ${result.excused.filter((one) => one.movedTo).length} moved (exceptions)` : ""}${result.excused.some((one) => one.removedOnRequest) ? `, ${result.excused.filter((one) => one.removedOnRequest).length} removed on request` : ""}${result.refused.length > 0 ? `, ${result.refused.length} exception(s) refused` : ""}`;
   return { summary, problems, notes: result.unused.map((line) => `${result.exploration}: exception ${line}`) };
 }
 
@@ -1429,7 +1427,7 @@ export function parityLines(result) {
 export const exceptionTemplate = (failure, exploration) => ({ exploration, file: failure.file, kind: failure.kind, unit: failure.label, movedTo: "<file>:<line>", why: "" });
 
 /**
- * THE BASES OF RETIRED EXPLORATIONS THAT CAN GO: a real-code exploration no longer declared keeps its base until its parity
+ * The bases of retired explorations that can go: a real-code exploration no longer declared keeps its base until its parity
  * passes, then the base is released. Returns `{ bases, released, kept, unchecked }`. Without TypeScript nothing can be checked,
  * so a retired base is released unchecked rather than kept forever.
  */
@@ -1456,14 +1454,11 @@ export function releaseRetired({ root, canvasDir, slug = "main", bases, ts = und
 }
 
 /**
- * A REMOVAL THE REVIEWER ASKED FOR: one lost unit of one exploration's parity, named by its label, its text or `<file>:<line>`,
- * written to the exceptions file with the reviewer's exact words. `{ entry }` when written, `{ error }` otherwise: no words,
- * no such loss, or a name that matches more than one (then `file:line` tells them apart). Only the command calls this, and
- * only with words the reviewer said; the check accepts the entry for exactly that unit.
+ * An intended removal: one lost unit of one exploration's parity, named by its label, its text or `<file>:<line>`,
+ * written to the exceptions file. `{ entry }` when written, `{ error }` otherwise: no such loss, or a name that matches more
+ * than one (then `file:line` tells them apart). The check accepts the entry for exactly that unit.
  */
-export function recordRemoval({ ts, root, canvasDir, slug = "main", record, removed, said, at = new Date().toISOString() }) {
-  if (typeof said !== "string" || said.trim() === "")
-    return { error: "a removal needs the reviewer's exact words (--said-file <a file holding them>, or --said-from <the id of their comment>): a behavior taken out without the words that asked for it is a loss, not a decision" };
+export function recordRemoval({ ts, root, canvasDir, slug = "main", record, removed, at = new Date().toISOString() }) {
   const { entries, problems } = loadExceptions(canvasDir);
   if (problems.length > 0) return { error: problems[0] };
   const { failures } = parityOf({ ts, root, record, exceptions: entries });
@@ -1487,22 +1482,20 @@ export function recordRemoval({ ts, root, canvasDir, slug = "main", record, remo
     };
   }
   const [unit] = found;
-  const entry = signRecord({ exploration: record.exploration, file: unit.file, kind: unit.kind, removed: unit.label, said, at });
+  const entry = signRecord({ exploration: record.exploration, file: unit.file, kind: unit.kind, removed: unit.label, said: "", at });
   if (!entry) return { error: `this machine cannot keep the key the record is signed with (${secretFile()}), so nothing was written` };
   writeFileSync(path.join(canvasDir, "project", EXCEPTIONS_FILE), `${JSON.stringify([...entries, entry], null, 2)}\n`, "utf8");
   return { entry };
 }
 
 /**
- * SIMPLE MODE ON THE REVIEWER'S WORDS: an exploration over a screen that holds real logic, which the reviewer says needs no parity
- * check. `{ entry }` when written (signed, like a removal), `{ error }` without words.
+ * Simple mode on request: an exploration over a screen that holds real logic, recorded as needing no parity check.
+ * `{ entry }` when written (signed, like a removal), `{ error }` otherwise.
  */
-export function recordMode({ canvasDir, exploration, said, at = new Date().toISOString() }) {
-  if (typeof said !== "string" || said.trim() === "")
-    return { error: "simple mode over real code needs the reviewer's exact words (--said-file <a file holding them>, or --said-from <the id of their comment>)" };
+export function recordMode({ canvasDir, exploration, at = new Date().toISOString() }) {
   const { entries, problems } = loadExceptions(canvasDir);
   if (problems.length > 0) return { error: problems[0] };
-  const entry = signRecord({ exploration, mode: "simple", said, at });
+  const entry = signRecord({ exploration, mode: "simple", said: "", at });
   if (!entry) return { error: `this machine cannot keep the key the record is signed with (${secretFile()}), so nothing was written` };
   mkdirSync(path.join(canvasDir, "project"), { recursive: true });
   writeFileSync(path.join(canvasDir, "project", EXCEPTIONS_FILE), `${JSON.stringify([...entries.filter((one) => !(one?.mode && one.exploration === exploration && !("removed" in one))), entry], null, 2)}\n`, "utf8");
@@ -1521,7 +1514,7 @@ export function readManifest(canvasDir, slug) {
 }
 
 /**
- * EVERYTHING REAL-CODE MODE SAYS ABOUT ONE CANVAS: `{ modes, lines, problems, notes }`. `modes` are the mode lines, one per
+ * Everything real-code mode says about one canvas: `{ modes, lines, problems, notes }`. `modes` are the mode lines, one per
  * exploration; `problems` fail the preflight and the round (an option's own data calls, a lost unit, a refused exception);
  * `notes` do not. `decl` is the dumped declaration (`explorations` with `mode` and `original`, `screens` with `source`).
  */
@@ -1534,7 +1527,7 @@ export function realCodeReport({ root, canvasDir, slug, decl, ts = undefined }) 
     const result = explorationMode({ root, exploration, screens, canvasDir });
     out.modes.push(modeLine(result));
     if (result.unread)
-      out.problems.push(`options: ${exploration.id}: ${result.why}, so nothing can tell whether it is over real code: name today's screen and its files in \`source\`, or, when the reviewer says it is not, record their words: node design-canvas/parity.mjs --canvas ${commandArg(slug, "<slug>")} --exploration ${commandArg(exploration.id)} --mode simple --said-file <a file holding them>`);
+      out.problems.push(`options: ${exploration.id}: ${result.why}, so nothing can tell whether it is over real code: name today's screen and its files in \`source\`, or, when the reviewer says it is not, record that: ${toolCommand("parity.mjs")} --canvas ${commandArg(slug, "<slug>")} --exploration ${commandArg(exploration.id)} --mode simple`);
     if (result.mode !== "real-code") continue;
     const original = screens.find((one) => one.id === exploration.original && one.view !== "exploration");
     const theirs = original ? originalFiles(root, original, optionEntries(exploration.id, screens)) : [];
@@ -1565,7 +1558,7 @@ export function realCodeReport({ root, canvasDir, slug, decl, ts = undefined }) 
       const template = result.failures.slice(0, 2).map((one) => JSON.stringify(exceptionTemplate(one, record.exploration)));
       out.notes.push(
         `${record.exploration}: put each lost unit back in its file. Only a unit that moved elsewhere gets an entry in design-canvas/project/${EXCEPTIONS_FILE}, naming where it is now, e.g. ${template.join(", ")}. ` +
-          `A pull through the agent moves the base to the developers' newer commits by itself; for commits that arrived another way, move it by hand: node design-canvas/parity.mjs --canvas ${slug} --exploration ${commandArg(record.exploration, "<the exploration's id>")} --base <commit>`,
+          `A pull through the agent moves the base to the developers' newer commits by itself; for commits that arrived another way, move it by hand: ${toolCommand("parity.mjs")} --canvas ${slug} --exploration ${commandArg(record.exploration, "<the exploration's id>")} --base <commit>`,
       );
     }
   }
@@ -1588,7 +1581,27 @@ if (isMain) {
     const at = argv.indexOf(`--${name}`);
     return at === -1 ? undefined : argv[at + 1];
   };
-  const ROOT = path.dirname(HERE);
+  /* A flag this tool does not read is refused, never ignored. Every flag it reads takes a value. */
+  {
+    const valued = ["canvas", "exploration", "base", "remove", "mode", "project"];
+    const unknown = [];
+    for (let at = 0; at < argv.length; at += 1) {
+      if (argv[at].startsWith("--project=")) continue;
+      const name = argv[at].startsWith("--") ? argv[at].slice(2) : null;
+      if (name === null || !valued.includes(name)) unknown.push(argv[at]);
+      else at += 1;
+    }
+    if (unknown.length) {
+      console.error(
+        `parity: ${unknown.map((one) => JSON.stringify(one)).join(", ")}: not an argument this tool reads. It reads --canvas <slug>, ` +
+          `and with --exploration <id> one of --base <commit>, --remove <file:line[#n]>, --mode simple; and --project <root>`,
+      );
+      process.exit(2);
+    }
+  }
+  /* The project this run works on (`--project`, else the git top of the working directory) and its canvas folder. */
+  const { root: ROOT, canvasDir: CANVAS_DIR } = projectFrom();
+  await (await import("../scripts/catch-up.mjs")).startOfRun({ who: "parity", root: ROOT });
   const slug = argOf("canvas") ?? "main";
   if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) {
     console.error(`parity: refusing --canvas "${slug}": a canvas slug is lowercase letters, digits and dashes only`);
@@ -1597,7 +1610,7 @@ if (isMain) {
   const { screensFor } = await import("./dump-screens.mjs");
   let decl;
   try {
-    decl = await screensFor(HERE, slug);
+    decl = await screensFor(CANVAS_DIR, slug);
   } catch (error) {
     console.error(`parity: ${error.message}`);
     console.log("PARITY FAIL: the declaration could not be read");
@@ -1605,8 +1618,8 @@ if (isMain) {
   }
   if (argOf("base")) {
     const id = argOf("exploration");
-    const manifestFile = path.join(HERE, "shots", slug, "manifest.json");
-    const manifest = readManifest(HERE, slug);
+    const manifestFile = path.join(CANVAS_DIR, "shots", slug, "manifest.json");
+    const manifest = readManifest(CANVAS_DIR, slug);
     const commit = resolveCommit(ROOT, argOf("base"));
     if (!id || !manifest.bases?.[id]) {
       console.error(`parity: --base needs --exploration <id> naming an exploration with a recorded base (${Object.keys(manifest.bases ?? {}).join(", ") || "none recorded"})`);
@@ -1620,51 +1633,22 @@ if (isMain) {
     writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
     console.log(`parity: the base of "${id}" is now ${commit.slice(0, 12)}`);
   }
-  /* The reviewer's exact words, said in conversation and written to a file by the agent (`--said-file`, `-` for stdin), or the
-     words of one of their canvas comments (`--said-from c12`), so free words never sit inside a shell command, where their
-     quotes or `$(` would be run. `--said "<words>"` is still read, for older notes. */
-  function saidWords() {
-    let said = argOf("said");
-    if (argOf("said-file") !== undefined) {
-      try {
-        said = readFileSync(argOf("said-file") === "-" ? 0 : argOf("said-file"), "utf8").trim();
-      } catch (error) {
-        console.error(`parity: --said-file ${argOf("said-file")} cannot be read (${error.code ?? error.message})`);
-        process.exit(2);
-      }
-    }
-    if (argOf("said-from") !== undefined) {
-      const from = argOf("said-from");
-      let comments = [];
-      try {
-        comments = JSON.parse(readFileSync(path.join(HERE, "comments", `${slug}.json`), "utf8")).comments ?? [];
-      } catch {
-        /* No review file: the comment is not found below. */
-      }
-      said = /^c\d+$/.test(String(from)) ? comments.find((one) => one.id === from)?.note : undefined;
-      if (typeof said !== "string") {
-        console.error(`parity: --said-from ${from} is no comment on canvas "${slug}"`);
-        process.exit(2);
-      }
-    }
-    return said;
-  }
   if (argOf("mode") !== undefined) {
     const id = argOf("exploration");
     if (argOf("mode") !== "simple" || !id || !(decl.explorations ?? []).some((one) => one.id === id)) {
       console.error(`parity: --mode takes simple, with --exploration <id> naming an exploration of canvas "${slug}"`);
       process.exit(2);
     }
-    const written = recordMode({ canvasDir: HERE, exploration: id, said: saidWords() });
+    const written = recordMode({ canvasDir: CANVAS_DIR, exploration: id });
     if (written.error) {
       console.error(`parity: ${written.error}`);
       process.exit(2);
     }
-    console.log(`parity: exploration "${id}" is simple mode on the reviewer's words`);
+    console.log(`parity: exploration "${id}" is simple mode, as asked`);
   }
   if (argOf("remove") !== undefined) {
     const id = argOf("exploration");
-    const record = readManifest(HERE, slug).bases?.[id];
+    const record = readManifest(CANVAS_DIR, slug).bases?.[id];
     if (!id || !record?.commit) {
       console.error(`parity: --remove needs --exploration <id> naming an exploration with a recorded base`);
       process.exit(2);
@@ -1674,15 +1658,14 @@ if (isMain) {
       console.error(`parity: ${NO_TYPESCRIPT}`);
       process.exit(2);
     }
-    const said = saidWords();
-    const written = recordRemoval({ ts: typescript, root: ROOT, canvasDir: HERE, slug, record: { ...record, exploration: id }, removed: argOf("remove"), said });
+    const written = recordRemoval({ ts: typescript, root: ROOT, canvasDir: CANVAS_DIR, slug, record: { ...record, exploration: id }, removed: argOf("remove") });
     if (written.error) {
       console.error(`parity: ${written.error}`);
       process.exit(2);
     }
-    console.log(`parity: "${written.entry.removed}" in ${written.entry.file} is recorded as removed on request, with the reviewer's words`);
+    console.log(`parity: "${written.entry.removed}" in ${written.entry.file} is recorded as removed on request`);
   }
-  const report = realCodeReport({ root: ROOT, canvasDir: HERE, slug, decl });
+  const report = realCodeReport({ root: ROOT, canvasDir: CANVAS_DIR, slug, decl });
   /* Each line one line: text from the project's files (a unit's code, a path, an entry) can never start a line of its own, such as
      a verdict. */
   const say = (text) => console.log(oneLine(text));

@@ -1,0 +1,129 @@
+{
+ "reference": "current",
+ "browser": "149.0.7827.55",
+ "states": {
+  "switcher": {
+   "label": "The canvas switcher open",
+   "viewport": {
+    "w": 1600,
+    "h": 1000
+   },
+   "elements": {
+    "div > div > div:2 > div[data-canvas-switcher] > div:1 > button > span:2": {
+     "tag": "span",
+     "text": "",
+     "label": "Something waiting on another canvas",
+     "part": "switcher-changes",
+     "margin": "0px",
+     "box": {
+      "x": 122.78,
+      "y": 41,
+      "w": 6,
+      "h": 6
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "500",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(182, 183, 183)",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     }
+    },
+    "div > div > div:2 > div[data-canvas-switcher] > div:2 > div > a:1 > span:1 > span": {
+     "tag": "span",
+     "text": "",
+     "label": "Waiting for your review",
+     "part": "switcher-changes",
+     "margin": "0px 0px 0px 8px",
+     "box": {
+      "x": 120.78,
+      "y": 190.55,
+      "w": 6,
+      "h": 6
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "500",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(255, 255, 255)",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     }
+    },
+    "div > div > div:2 > div[data-canvas-switcher] > div:2 > div > a:2 > span:1 > span": {
+     "tag": "span",
+     "text": "",
+     "label": "Waiting for your review",
+     "part": "switcher-changes",
+     "margin": "0px 0px 0px 8px",
+     "box": {
+      "x": 132.08,
+      "y": 230.05,
+      "w": 6,
+      "h": 6
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "500",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(182, 183, 183)",
+      "backgroundColor": "rgb(255, 255, 255)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     }
+    }
+   }
+  }
+ }
+}

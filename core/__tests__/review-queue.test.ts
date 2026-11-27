@@ -4,8 +4,18 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { reopenedAfterWork, reviewable, reviewQueueOn, waitingOn } from "../comments-client";
+import { reviewable, reviewQueueOn, waitingOn } from "../comments-client";
 import type { CanvasComment } from "../types";
+
+/** Requests come from the canvas page, which a browser marks same-origin; a test that means another sender says so. */
+const Request = class extends globalThis.Request {
+  constructor(input: RequestInfo | URL, init: RequestInit = {}) {
+    const headers = new Headers(init.headers);
+    if (!headers.has("sec-fetch-site")) headers.set("sec-fetch-site", "same-origin");
+    super(input, { ...init, headers });
+  }
+};
+
 
 const base: CanvasComment = {
   id: "c1",
@@ -20,59 +30,6 @@ const base: CanvasComment = {
   createdAt: "2026-01-01T10:00:00.000Z",
 };
 const note = (over: Partial<CanvasComment>): CanvasComment => ({ ...base, ...over });
-
-describe("reopenedAfterWork", () => {
-  it("is false for a note nobody has worked yet", () => {
-    expect(reopenedAfterWork(note({}))).toBe(false);
-  });
-  it("is false for a worked note waiting for review", () => {
-    expect(reopenedAfterWork(note({ consumedAt: "2026-01-02T10:00:00.000Z", stale: true }))).toBe(false);
-  });
-  it("is false for a note edited before any agent worked it", () => {
-    expect(reopenedAfterWork(note({ editedAt: "2026-01-01T11:00:00.000Z" }))).toBe(false);
-    expect(
-      reopenedAfterWork(note({ editedAt: "2026-01-01T11:00:00.000Z", consumedAt: "2026-01-02T10:00:00.000Z" })),
-    ).toBe(false);
-  });
-  it("is true for a worked note dismissed with new feedback", () => {
-    const reopened = note({
-      consumedAt: null,
-      history: [{ note: "Tighten the spacing", at: "2026-01-03T10:00:00.000Z" }],
-      note: "Still too loose",
-    });
-    expect(reopenedAfterWork(reopened)).toBe(true);
-  });
-  it("is false for a worked note whose words were only edited after the work", () => {
-    expect(
-      reopenedAfterWork(note({ consumedAt: "2026-01-02T10:00:00.000Z", editedAt: "2026-01-03T10:00:00.000Z" })),
-    ).toBe(false);
-  });
-  it("stays true when a reopened note is also edited before any agent works it", () => {
-    const reopened = note({
-      consumedAt: null,
-      editedAt: "2026-01-03T11:00:00.000Z",
-      history: [{ note: "Tighten the spacing", at: "2026-01-03T10:00:00.000Z" }],
-    });
-    expect(reopenedAfterWork(reopened)).toBe(true);
-  });
-  it("is false again once an agent works the reopened note", () => {
-    const reworked = note({
-      consumedAt: "2026-01-04T10:00:00.000Z",
-      history: [{ note: "Tighten the spacing", at: "2026-01-03T10:00:00.000Z" }],
-    });
-    expect(reopenedAfterWork(reworked)).toBe(false);
-  });
-  it("reads the latest round of a long thread", () => {
-    const second = note({
-      consumedAt: null,
-      history: [
-        { note: "one", at: "2026-01-03T10:00:00.000Z" },
-        { note: "two", at: "2026-01-05T10:00:00.000Z" },
-      ],
-    });
-    expect(reopenedAfterWork(second)).toBe(true);
-  });
-});
 
 describe("reviewQueueOn", () => {
   const kinds = [
@@ -104,7 +61,7 @@ describe("reviewQueueOn", () => {
 });
 
 /** The state is derived from what the route writes, so it is checked against the real write path too. */
-describe("reopenedAfterWork, on records the route wrote", () => {
+describe("a note on records the route wrote", () => {
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), "canvas-review-test-"));
@@ -126,29 +83,6 @@ describe("reopenedAfterWork, on records the route wrote", () => {
     return ((await response.json()) as { comments: CanvasComment[] }).comments[0];
   };
   const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
-
-  it("follows a note through work, dismissal, rework and an edit", async () => {
-    const route = await import("../comments-route");
-    const made = await call(route.POST, "POST", {
-      note: "one",
-      screenId: "s1",
-      region: { xPct: 1, yPct: 1, wPct: 10, hPct: 10 },
-      image: PNG,
-    });
-    expect(reopenedAfterWork(made)).toBe(false);
-    await tick();
-    const worked = await call(route.PATCH, "PATCH", { id: made.id, consumed: true });
-    expect(reopenedAfterWork(worked)).toBe(false);
-    await tick();
-    const dismissed = await call(route.PATCH, "PATCH", { id: made.id, note: "still wrong", image: PNG, reopen: true });
-    expect(reopenedAfterWork(dismissed)).toBe(true);
-    await tick();
-    const reworked = await call(route.PATCH, "PATCH", { id: made.id, consumed: true });
-    expect(reopenedAfterWork(reworked)).toBe(false);
-    await tick();
-    const rewritten = await call(route.PATCH, "PATCH", { id: made.id, note: "still wrong, and the color too" });
-    expect(reopenedAfterWork(rewritten)).toBe(false);
-  });
 
   it("records the hash of the shot a note was reopened on, so a later capture compares against that picture", async () => {
     const route = await import("../comments-route");
@@ -186,6 +120,23 @@ describe("reopenedAfterWork, on records the route wrote", () => {
     expect(response.status).toBe(200);
     expect(await read()).toEqual({ s3: "changed" });
   });
+
+  it("approving a screen's last comment settles the changed mark it carried; one with another comment left keeps it", async () => {
+    const { writeFileSync, mkdirSync } = await import("node:fs");
+    mkdirSync(path.join(dir, "design-canvas", "comments"), { recursive: true });
+    writeFileSync(path.join(dir, "design-canvas", "comments", "t.json"), JSON.stringify({ comments: [], waiting: { s1: "changed", s2: "changed" } }));
+    const route = await import("../comments-route");
+    const box = { xPct: 1, yPct: 1, wPct: 10, hPct: 10 };
+    const only = await call(route.POST, "POST", { note: "one", screenId: "s1", region: box, image: PNG });
+    await call(route.POST, "POST", { note: "two", screenId: "s2", region: box, image: PNG });
+    await call(route.POST, "POST", { note: "three", screenId: "s2", region: box, image: PNG });
+    const read = async () =>
+      ((await (await route.GET(new Request(URL))).json()) as { waiting?: Record<string, string> }).waiting;
+    const first = ((await (await route.GET(new Request(URL))).json()) as { comments: CanvasComment[] }).comments.find((one) => one.screenId === "s2");
+    await route.DELETE(new Request(`${URL}&id=${only.id}`, { method: "DELETE" }));
+    await route.DELETE(new Request(`${URL}&id=${first?.id}`, { method: "DELETE" }));
+    expect(await read()).toEqual({ s2: "changed" });
+  });
 });
 
 describe("waitingOn, the counts one canvas shows in the switcher", () => {
@@ -204,8 +155,11 @@ describe("waitingOn, the counts one canvas shows in the switcher", () => {
   ];
 
   it("splits what waits into new, changed and comments", () => {
-    const counts = waitingOn({ frames, shots, waiting: { c: "new", b: "changed" }, comments });
+    const counts = waitingOn({ frames, shots, waiting: { c: "new", b: "changed" }, comments: comments.filter((one) => one.screenId !== "b") });
     expect(counts).toEqual({ fresh: ["c"], changed: ["b"], comments: 1 });
+  });
+  it("never queues a screen with comments of its own as changed: its comments carry the review", () => {
+    expect(waitingOn({ frames, shots, waiting: { b: "changed" }, comments }).changed).toEqual([]);
   });
   it("needs a picture: a declared frame never captured is neither new nor changed", () => {
     const counts = waitingOn({ frames, shots, waiting: { d: "new", e: "changed" }, comments: [] });

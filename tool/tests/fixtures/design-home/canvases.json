@@ -1,0 +1,8504 @@
+{
+ "order": [
+  "orders",
+  "inventory",
+  "customers",
+  "checkout",
+  "sign-in",
+  "reports",
+  "settings",
+  "order-details",
+  "orders-export",
+  "order-returns",
+  "orders-drafts",
+  "inventory-item",
+  "inventory-stock-count",
+  "inventory-transfers",
+  "customer-profile",
+  "customers-import",
+  "customer-notes",
+  "checkout-payment",
+  "checkout-receipt",
+  "reports-sales",
+  "reports-taxes",
+  "settings-billing",
+  "settings-team",
+  "settings-security",
+  "products",
+  "products-editor",
+  "products-bulk-edit",
+  "shipping",
+  "shipping-labels",
+  "help-center",
+  "onboarding",
+  "notifications",
+  "email-templates",
+  "settings-billing-invoices",
+  "settings-billing-plans",
+  "settings-team-invites",
+  "settings-team-roles",
+  "settings-security-sessions",
+  "settings-notifications",
+  "settings-notifications-email",
+  "settings-profile",
+  "settings-integrations",
+  "orders-refunds",
+  "orders-fulfillment",
+  "orders-tracking",
+  "orders-invoices",
+  "order-notes",
+  "orders-search",
+  "orders-bulk-actions",
+  "inventory-locations",
+  "inventory-suppliers",
+  "inventory-purchase-orders",
+  "inventory-low-stock",
+  "inventory-history",
+  "inventory-labels",
+  "customer-groups",
+  "customer-wishlists",
+  "customer-messages",
+  "customer-addresses",
+  "customer-merge",
+  "customers-export",
+  "reports-inventory",
+  "reports-customers",
+  "reports-staff",
+  "reports-daily-close",
+  "reports-trends",
+  "reports-export",
+  "products-categories",
+  "products-collections",
+  "products-pricing",
+  "products-photos",
+  "products-variants",
+  "checkout-gift-card",
+  "checkout-discounts",
+  "checkout-split-payment",
+  "shipping-rates",
+  "shipping-pickups",
+  "shipping-zones",
+  "marketing",
+  "marketing-campaigns",
+  "marketing-coupons",
+  "marketing-email",
+  "marketing-audiences",
+  "marketing-calendar",
+  "staff",
+  "staff-schedule",
+  "staff-time-clock",
+  "staff-permissions",
+  "staff-payroll",
+  "appointments",
+  "appointments-calendar",
+  "appointments-booking",
+  "appointments-reminders",
+  "dashboard",
+  "account",
+  "store-front",
+  "point-of-sale",
+  "repairs",
+  "import-wizard",
+  "print-layouts"
+ ],
+ "registry": {
+  "orders": {
+   "title": "Orders",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Orders",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-13",
+       "label": "Screen 13",
+       "route": "/orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-14",
+       "label": "Screen 14",
+       "route": "/orders",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "inventory": {
+   "title": "Inventory",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Inventory",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-13",
+       "label": "Screen 13",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-14",
+       "label": "Screen 14",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-15",
+       "label": "Screen 15",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-16",
+       "label": "Screen 16",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-17",
+       "label": "Screen 17",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-18",
+       "label": "Screen 18",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-19",
+       "label": "Screen 19",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-20",
+       "label": "Screen 20",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-21",
+       "label": "Screen 21",
+       "route": "/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-22",
+       "label": "Screen 22",
+       "route": "/inventory",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "customers": {
+   "title": "Customers",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Customers",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/customers",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "checkout": {
+   "title": "Checkout",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Checkout",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/checkout",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/checkout",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/checkout",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/checkout",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/checkout",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/checkout",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "sign-in": {
+   "title": "Sign in",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Sign in",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/sign-in",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/sign-in",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/sign-in",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/sign-in",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "reports": {
+   "title": "Reports",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Reports",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-13",
+       "label": "Screen 13",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-14",
+       "label": "Screen 14",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-15",
+       "label": "Screen 15",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-16",
+       "label": "Screen 16",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-17",
+       "label": "Screen 17",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-18",
+       "label": "Screen 18",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-19",
+       "label": "Screen 19",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-20",
+       "label": "Screen 20",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-21",
+       "label": "Screen 21",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-22",
+       "label": "Screen 22",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-23",
+       "label": "Screen 23",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-24",
+       "label": "Screen 24",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-25",
+       "label": "Screen 25",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-26",
+       "label": "Screen 26",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-27",
+       "label": "Screen 27",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-28",
+       "label": "Screen 28",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-29",
+       "label": "Screen 29",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-30",
+       "label": "Screen 30",
+       "route": "/reports",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-31",
+       "label": "Screen 31",
+       "route": "/reports",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings": {
+   "title": "Settings",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/settings",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/settings",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/settings",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/settings",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/settings",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/settings",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/settings",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/settings",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/settings",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "order-details": {
+   "title": "Order details",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Order details",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders/1042",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "orders-export": {
+   "title": "Orders export",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Orders export",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders/export",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/orders/export",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/orders/export",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "order-returns": {
+   "title": "Order returns",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Order returns",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders/returns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/orders/returns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/orders/returns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/orders/returns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/orders/returns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/orders/returns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/orders/returns",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "orders-drafts": {
+   "title": "Orders drafts",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Orders drafts",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders/drafts",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/orders/drafts",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/orders/drafts",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/orders/drafts",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/orders/drafts",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "inventory-item": {
+   "title": "Inventory item",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Inventory item",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/inventory/item",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/inventory/item",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/inventory/item",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/inventory/item",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/inventory/item",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/inventory/item",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/inventory/item",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/inventory/item",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/inventory/item",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/inventory/item",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/inventory/item",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "inventory-stock-count": {
+   "title": "Inventory stock count",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Inventory stock count",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/inventory/count",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/inventory/count",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/inventory/count",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/inventory/count",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/inventory/count",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/inventory/count",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/inventory/count",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/inventory/count",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "inventory-transfers": {
+   "title": "Inventory transfers",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Inventory transfers",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/inventory/transfers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/inventory/transfers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/inventory/transfers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/inventory/transfers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/inventory/transfers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/inventory/transfers",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "customer-profile": {
+   "title": "Customer profile",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Customer profile",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/customers/882",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-13",
+       "label": "Screen 13",
+       "route": "/customers/882",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "customers-import": {
+   "title": "Customers import",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Customers import",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/customers/import",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/customers/import",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/customers/import",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/customers/import",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "customer-notes": {
+   "title": "Customer notes",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Customer notes",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/customers/notes",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/customers/notes",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "checkout-payment": {
+   "title": "Checkout payment",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Checkout payment",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/checkout/payment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/checkout/payment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/checkout/payment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/checkout/payment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/checkout/payment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/checkout/payment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/checkout/payment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/checkout/payment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/checkout/payment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/checkout/payment",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "checkout-receipt": {
+   "title": "Checkout receipt",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Checkout receipt",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/checkout/receipt",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/checkout/receipt",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/checkout/receipt",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "reports-sales": {
+   "title": "Reports sales",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Reports sales",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-13",
+       "label": "Screen 13",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-14",
+       "label": "Screen 14",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-15",
+       "label": "Screen 15",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-16",
+       "label": "Screen 16",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-17",
+       "label": "Screen 17",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-18",
+       "label": "Screen 18",
+       "route": "/reports/sales",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "reports-taxes": {
+   "title": "Reports taxes",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Reports taxes",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/reports/taxes",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/reports/taxes",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/reports/taxes",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/reports/taxes",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/reports/taxes",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-billing": {
+   "title": "Settings billing",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings billing",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/billing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/billing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings/billing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/settings/billing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/settings/billing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/settings/billing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/settings/billing",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-team": {
+   "title": "Settings team",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings team",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/team",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/team",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings/team",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/settings/team",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/settings/team",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/settings/team",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-security": {
+   "title": "Settings security",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings security",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/security",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/security",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings/security",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/settings/security",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "products": {
+   "title": "Products",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Products",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-13",
+       "label": "Screen 13",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-14",
+       "label": "Screen 14",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-15",
+       "label": "Screen 15",
+       "route": "/products",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-16",
+       "label": "Screen 16",
+       "route": "/products",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "products-editor": {
+   "title": "Products editor",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Products editor",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-13",
+       "label": "Screen 13",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-14",
+       "label": "Screen 14",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-15",
+       "label": "Screen 15",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-16",
+       "label": "Screen 16",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-17",
+       "label": "Screen 17",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-18",
+       "label": "Screen 18",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-19",
+       "label": "Screen 19",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-20",
+       "label": "Screen 20",
+       "route": "/products/edit",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-21",
+       "label": "Screen 21",
+       "route": "/products/edit",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "products-bulk-edit": {
+   "title": "Products bulk edit",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Products bulk edit",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/products/bulk",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/products/bulk",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/products/bulk",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/products/bulk",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/products/bulk",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "shipping": {
+   "title": "Shipping",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Shipping",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/shipping",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/shipping",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/shipping",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/shipping",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/shipping",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/shipping",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/shipping",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/shipping",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "shipping-labels": {
+   "title": "Shipping labels",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Shipping labels",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/shipping/labels",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/shipping/labels",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/shipping/labels",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "help-center": {
+   "title": "Help center",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Help center",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/help",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/help",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/help",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/help",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/help",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/help",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "onboarding": {
+   "title": "Onboarding",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Onboarding",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/onboarding",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/onboarding",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/onboarding",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/onboarding",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/onboarding",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/onboarding",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/onboarding",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/onboarding",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/onboarding",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/onboarding",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/onboarding",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/onboarding",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "notifications": {
+   "title": "Notifications",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Notifications",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/notifications",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/notifications",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/notifications",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/notifications",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "email-templates": {
+   "title": "Email templates",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Email templates",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-billing-invoices": {
+   "title": "Settings billing invoices",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings billing invoices",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/billing/invoices",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/billing/invoices",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings/billing/invoices",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/settings/billing/invoices",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/settings/billing/invoices",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-billing-plans": {
+   "title": "Settings billing plans",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings billing plans",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/billing/plans",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/billing/plans",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings/billing/plans",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/settings/billing/plans",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-team-invites": {
+   "title": "Settings team invites",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings team invites",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/team/invites",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/team/invites",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings/team/invites",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-team-roles": {
+   "title": "Settings team roles",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings team roles",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/team/roles",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/team/roles",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings/team/roles",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/settings/team/roles",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/settings/team/roles",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/settings/team/roles",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-security-sessions": {
+   "title": "Settings security sessions",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings security sessions",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/security/sessions",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/security/sessions",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-notifications": {
+   "title": "Settings notifications",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings notifications",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/notifications",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/notifications",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings/notifications",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/settings/notifications",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/settings/notifications",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-notifications-email": {
+   "title": "Settings notifications email",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings notifications email",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/notifications/email",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/notifications/email",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings/notifications/email",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-profile": {
+   "title": "Settings profile",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings profile",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/profile",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/profile",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings/profile",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/settings/profile",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "settings-integrations": {
+   "title": "Settings integrations",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Settings integrations",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/settings/integrations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/settings/integrations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/settings/integrations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/settings/integrations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/settings/integrations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/settings/integrations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/settings/integrations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/settings/integrations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/settings/integrations",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "orders-refunds": {
+   "title": "Orders refunds",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Orders refunds",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders/refunds",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/orders/refunds",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/orders/refunds",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/orders/refunds",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/orders/refunds",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/orders/refunds",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "orders-fulfillment": {
+   "title": "Orders fulfillment",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Orders fulfillment",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders/fulfillment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/orders/fulfillment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/orders/fulfillment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/orders/fulfillment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/orders/fulfillment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/orders/fulfillment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/orders/fulfillment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/orders/fulfillment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/orders/fulfillment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/orders/fulfillment",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/orders/fulfillment",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "orders-tracking": {
+   "title": "Orders tracking",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Orders tracking",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders/tracking",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/orders/tracking",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/orders/tracking",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/orders/tracking",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "orders-invoices": {
+   "title": "Orders invoices",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Orders invoices",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders/invoices",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/orders/invoices",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/orders/invoices",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/orders/invoices",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/orders/invoices",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "order-notes": {
+   "title": "Order notes",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Order notes",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders/1042/notes",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/orders/1042/notes",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "orders-search": {
+   "title": "Orders search",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Orders search",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders/search",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/orders/search",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/orders/search",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/orders/search",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/orders/search",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/orders/search",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/orders/search",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "orders-bulk-actions": {
+   "title": "Orders bulk actions",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Orders bulk actions",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/orders/bulk",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/orders/bulk",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/orders/bulk",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "inventory-locations": {
+   "title": "Inventory locations",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Inventory locations",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/inventory/locations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/inventory/locations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/inventory/locations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/inventory/locations",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/inventory/locations",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "inventory-suppliers": {
+   "title": "Inventory suppliers",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Inventory suppliers",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/inventory/suppliers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/inventory/suppliers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/inventory/suppliers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/inventory/suppliers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/inventory/suppliers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/inventory/suppliers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/inventory/suppliers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/inventory/suppliers",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "inventory-purchase-orders": {
+   "title": "Inventory purchase orders",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Inventory purchase orders",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/inventory/purchase-orders",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "inventory-low-stock": {
+   "title": "Inventory low stock",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Inventory low stock",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/inventory/low-stock",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/inventory/low-stock",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/inventory/low-stock",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "inventory-history": {
+   "title": "Inventory history",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Inventory history",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/inventory/history",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/inventory/history",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/inventory/history",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/inventory/history",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "inventory-labels": {
+   "title": "Inventory labels",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Inventory labels",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/inventory/labels",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/inventory/labels",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "customer-groups": {
+   "title": "Customer groups",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Customer groups",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/customers/groups",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/customers/groups",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/customers/groups",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/customers/groups",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/customers/groups",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "customer-wishlists": {
+   "title": "Customer wishlists",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Customer wishlists",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/customers/wishlists",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/customers/wishlists",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/customers/wishlists",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "customer-messages": {
+   "title": "Customer messages",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Customer messages",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/customers/messages",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/customers/messages",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/customers/messages",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/customers/messages",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/customers/messages",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/customers/messages",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/customers/messages",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/customers/messages",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/customers/messages",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/customers/messages",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "customer-addresses": {
+   "title": "Customer addresses",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Customer addresses",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/customers/addresses",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/customers/addresses",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/customers/addresses",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/customers/addresses",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "customer-merge": {
+   "title": "Customer merge",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Customer merge",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/customers/merge",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/customers/merge",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/customers/merge",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "customers-export": {
+   "title": "Customers export",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Customers export",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/customers/export",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/customers/export",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "reports-inventory": {
+   "title": "Reports inventory",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Reports inventory",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/reports/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/reports/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/reports/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/reports/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/reports/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/reports/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/reports/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/reports/inventory",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/reports/inventory",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "reports-customers": {
+   "title": "Reports customers",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Reports customers",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/reports/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/reports/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/reports/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/reports/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/reports/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/reports/customers",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/reports/customers",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "reports-staff": {
+   "title": "Reports staff",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Reports staff",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/reports/staff",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/reports/staff",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/reports/staff",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/reports/staff",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/reports/staff",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "reports-daily-close": {
+   "title": "Reports daily close",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Reports daily close",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/reports/daily-close",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/reports/daily-close",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/reports/daily-close",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/reports/daily-close",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/reports/daily-close",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/reports/daily-close",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "reports-trends": {
+   "title": "Reports trends",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Reports trends",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/reports/trends",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/reports/trends",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/reports/trends",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/reports/trends",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/reports/trends",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/reports/trends",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/reports/trends",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/reports/trends",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "reports-export": {
+   "title": "Reports export",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Reports export",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/reports/export",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/reports/export",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "products-categories": {
+   "title": "Products categories",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Products categories",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/products/categories",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/products/categories",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/products/categories",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/products/categories",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/products/categories",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/products/categories",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "products-collections": {
+   "title": "Products collections",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Products collections",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/products/collections",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/products/collections",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/products/collections",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/products/collections",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/products/collections",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "products-pricing": {
+   "title": "Products pricing",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Products pricing",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/products/pricing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/products/pricing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/products/pricing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/products/pricing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/products/pricing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/products/pricing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/products/pricing",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "products-photos": {
+   "title": "Products photos",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Products photos",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/products/photos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/products/photos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/products/photos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/products/photos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/products/photos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/products/photos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/products/photos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/products/photos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/products/photos",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "products-variants": {
+   "title": "Products variants",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Products variants",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/products/variants",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/products/variants",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/products/variants",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/products/variants",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "checkout-gift-card": {
+   "title": "Checkout gift card",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Checkout gift card",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/checkout/gift-card",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/checkout/gift-card",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/checkout/gift-card",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "checkout-discounts": {
+   "title": "Checkout discounts",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Checkout discounts",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/checkout/discounts",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/checkout/discounts",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/checkout/discounts",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/checkout/discounts",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/checkout/discounts",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "checkout-split-payment": {
+   "title": "Checkout split payment",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Checkout split payment",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/checkout/split",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/checkout/split",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/checkout/split",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/checkout/split",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "shipping-rates": {
+   "title": "Shipping rates",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Shipping rates",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/shipping/rates",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/shipping/rates",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/shipping/rates",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/shipping/rates",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/shipping/rates",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/shipping/rates",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "shipping-pickups": {
+   "title": "Shipping pickups",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Shipping pickups",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/shipping/pickups",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/shipping/pickups",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/shipping/pickups",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "shipping-zones": {
+   "title": "Shipping zones",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Shipping zones",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/shipping/zones",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/shipping/zones",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/shipping/zones",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/shipping/zones",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "marketing": {
+   "title": "Marketing",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Marketing",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/marketing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/marketing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/marketing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/marketing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/marketing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/marketing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/marketing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/marketing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/marketing",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/marketing",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "marketing-campaigns": {
+   "title": "Marketing campaigns",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Marketing campaigns",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/marketing/campaigns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/marketing/campaigns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/marketing/campaigns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/marketing/campaigns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/marketing/campaigns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/marketing/campaigns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/marketing/campaigns",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/marketing/campaigns",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "marketing-coupons": {
+   "title": "Marketing coupons",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Marketing coupons",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/marketing/coupons",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/marketing/coupons",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/marketing/coupons",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/marketing/coupons",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/marketing/coupons",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "marketing-email": {
+   "title": "Marketing email",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Marketing email",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/marketing/email",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/marketing/email",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/marketing/email",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/marketing/email",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/marketing/email",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/marketing/email",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/marketing/email",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "marketing-audiences": {
+   "title": "Marketing audiences",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Marketing audiences",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/marketing/audiences",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/marketing/audiences",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/marketing/audiences",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/marketing/audiences",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "marketing-calendar": {
+   "title": "Marketing calendar",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Marketing calendar",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/marketing/calendar",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/marketing/calendar",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/marketing/calendar",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "staff": {
+   "title": "Staff",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Staff",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/staff",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/staff",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/staff",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/staff",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/staff",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/staff",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "staff-schedule": {
+   "title": "Staff schedule",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Staff schedule",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/staff/schedule",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/staff/schedule",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/staff/schedule",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/staff/schedule",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/staff/schedule",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/staff/schedule",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/staff/schedule",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/staff/schedule",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/staff/schedule",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "staff-time-clock": {
+   "title": "Staff time clock",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Staff time clock",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/staff/time-clock",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/staff/time-clock",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/staff/time-clock",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/staff/time-clock",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "staff-permissions": {
+   "title": "Staff permissions",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Staff permissions",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/staff/permissions",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/staff/permissions",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/staff/permissions",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/staff/permissions",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/staff/permissions",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "staff-payroll": {
+   "title": "Staff payroll",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Staff payroll",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/staff/payroll",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/staff/payroll",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/staff/payroll",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "appointments": {
+   "title": "Appointments",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Appointments",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/appointments",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/appointments",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/appointments",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/appointments",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/appointments",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/appointments",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/appointments",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "appointments-calendar": {
+   "title": "Appointments calendar",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Appointments calendar",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/appointments/calendar",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/appointments/calendar",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/appointments/calendar",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/appointments/calendar",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/appointments/calendar",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/appointments/calendar",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "appointments-booking": {
+   "title": "Appointments booking",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Appointments booking",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/appointments/booking",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/appointments/booking",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/appointments/booking",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/appointments/booking",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/appointments/booking",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/appointments/booking",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/appointments/booking",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/appointments/booking",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "appointments-reminders": {
+   "title": "Appointments reminders",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Appointments reminders",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/appointments/reminders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/appointments/reminders",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/appointments/reminders",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "dashboard": {
+   "title": "Dashboard",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Dashboard",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-13",
+       "label": "Screen 13",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-14",
+       "label": "Screen 14",
+       "route": "/dashboard",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-15",
+       "label": "Screen 15",
+       "route": "/dashboard",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "account": {
+   "title": "Account",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Account",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/account",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/account",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/account",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/account",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/account",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "store-front": {
+   "title": "Store front",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Store front",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/store",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/store",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/store",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/store",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/store",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/store",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/store",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/store",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/store",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/store",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/store",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "point-of-sale": {
+   "title": "Point of sale",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Point of sale",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-8",
+       "label": "Screen 8",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-9",
+       "label": "Screen 9",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-10",
+       "label": "Screen 10",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-11",
+       "label": "Screen 11",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-12",
+       "label": "Screen 12",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-13",
+       "label": "Screen 13",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-14",
+       "label": "Screen 14",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-15",
+       "label": "Screen 15",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-16",
+       "label": "Screen 16",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-17",
+       "label": "Screen 17",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-18",
+       "label": "Screen 18",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-19",
+       "label": "Screen 19",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-20",
+       "label": "Screen 20",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-21",
+       "label": "Screen 21",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-22",
+       "label": "Screen 22",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-23",
+       "label": "Screen 23",
+       "route": "/pos",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-24",
+       "label": "Screen 24",
+       "route": "/pos",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "repairs": {
+   "title": "Repairs",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Repairs",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "route": "/repairs",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "route": "/repairs",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "route": "/repairs",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "route": "/repairs",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "route": "/repairs",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "route": "/repairs",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-7",
+       "label": "Screen 7",
+       "route": "/repairs",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "import-wizard": {
+   "title": "Import wizard",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Import wizard",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-5",
+       "label": "Screen 5",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-6",
+       "label": "Screen 6",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  },
+  "print-layouts": {
+   "title": "Print layouts",
+   "viewport": {
+    "w": 1440,
+    "h": 900
+   },
+   "frameScale": 0.8,
+   "kinds": [
+    {
+     "id": "Pages",
+     "whatBelongs": "Whole pages a person lands on"
+    }
+   ],
+   "flows": [
+    {
+     "id": "pages",
+     "title": "Print layouts",
+     "screens": [
+      {
+       "id": "screen-1",
+       "label": "Screen 1",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-2",
+       "label": "Screen 2",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-3",
+       "label": "Screen 3",
+       "kind": "Pages"
+      },
+      {
+       "id": "screen-4",
+       "label": "Screen 4",
+       "kind": "Pages"
+      }
+     ],
+     "edges": []
+    }
+   ]
+  }
+ },
+ "home": {
+  "orders": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "9658403816409e66"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "inventory": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "ec99b813fa064f7f"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "customers": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "70ef1c723d608f26"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {
+    "screen-1": "new"
+   }
+  },
+  "checkout": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "d5491e7e7124a22d"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "sign-in": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "5f4c780661fa6f49"
+    }
+   ],
+   "cover": {},
+   "comments": [],
+   "waiting": {}
+  },
+  "reports": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "0b7ec688eeb9119f"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "settings": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "3cc1d5a427a45820"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "order-details": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "b726a4de7ab20c3b"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "orders-export": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "a1901ab5c1df59bd"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "order-returns": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "121e4cf2d23746ba"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "orders-drafts": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "781579f90df0bc78"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "inventory-item": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "c06640cc9502b3d1"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "inventory-stock-count": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "d129c52edfea5172"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "inventory-transfers": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "fb50785b2b3d2f63"
+    }
+   ],
+   "cover": {},
+   "comments": [],
+   "waiting": {
+    "screen-1": "new"
+   }
+  },
+  "customer-profile": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "70d2e54d04b2141e"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "customers-import": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "9995572fc8ffba5f"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "customer-notes": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "44ee573fe5c661ab"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "checkout-payment": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "ad609853264ee63c"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "checkout-receipt": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "9a52f05cf8f89a9f"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "reports-sales": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "d92b584fbc112c0c"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "reports-taxes": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "0c152e9da3236ec6"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "settings-billing": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "62bca6c1e4ba82ec"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "settings-team": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "00d01974dc292a04"
+    }
+   ],
+   "cover": {},
+   "comments": [],
+   "waiting": {}
+  },
+  "settings-security": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "182b72439f87f26e"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "products": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "fbdc4f23f93125bb"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {
+    "screen-1": "new"
+   }
+  },
+  "products-editor": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "475ef7435aba4e73"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "products-bulk-edit": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "f8f1a7455183062d"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "shipping": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "20ba31821b079e7d"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "shipping-labels": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "7f6b4b32478448a5"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "help-center": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "5dc126bd48764d2d"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "onboarding": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "1f21316c7cfcc6c5"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "notifications": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "1b60d2ed7158736c"
+    }
+   ],
+   "cover": {},
+   "comments": [],
+   "waiting": {}
+  },
+  "email-templates": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "0c739a8f5364bd67"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "settings-billing-invoices": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "aaea073dae9c7a30"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "settings-billing-plans": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "35fdc790f516c4dd"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "settings-team-invites": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "d762f92b04788368"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {
+    "screen-1": "new"
+   }
+  },
+  "settings-team-roles": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "5abcf5c671131fa7"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "settings-security-sessions": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "a509d46ac494b2a6"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "settings-notifications": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "fbe96f4fe350ce93"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "settings-notifications-email": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "5f21d2e6aa7dbe30"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "settings-profile": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "e7c524d9b2e9c713"
+    }
+   ],
+   "cover": {},
+   "comments": [],
+   "waiting": {}
+  },
+  "settings-integrations": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "9038db693aa51395"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "orders-refunds": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "fb07640310130237"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "orders-fulfillment": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "59c824fe9baf368d"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "orders-tracking": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "8fa521ddffec4723"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "orders-invoices": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "f1c8cbb7e2104ba5"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "order-notes": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "46abcb27cf9b7c9d"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {
+    "screen-1": "new"
+   }
+  },
+  "orders-search": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "2597a6ab7fb6aff7"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "orders-bulk-actions": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "86c9005c3a7ac822"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "inventory-locations": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "e815009483e39a56"
+    }
+   ],
+   "cover": {},
+   "comments": [],
+   "waiting": {}
+  },
+  "inventory-suppliers": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "53bff02220d539b4"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "inventory-purchase-orders": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "2617690bb69fbde8"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "inventory-low-stock": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "560af42ced714629"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "inventory-history": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "6afe9d7e0fc68232"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "inventory-labels": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "0d5f5cd78f633a9e"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "customer-groups": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "447f4caaa4d467d8"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "customer-wishlists": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "d43c7559d251460e"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "customer-messages": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "ba0f7ea2b4737b50"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {
+    "screen-1": "new"
+   }
+  },
+  "customer-addresses": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "c99afbcef6c74c86"
+    }
+   ],
+   "cover": {},
+   "comments": [],
+   "waiting": {}
+  },
+  "customer-merge": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "ec0a3ab16b65fd4c"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "customers-export": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "8b39e4640e3cee5c"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "reports-inventory": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "cee5f0b375539d89"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "reports-customers": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "eda7f88eb24dd86d"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "reports-staff": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "f5fd52d3e350a9da"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "reports-daily-close": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "7d483fa5ce490397"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "reports-trends": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "792c4d3f802b3041"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "reports-export": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "f2f16577fc104297"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "products-categories": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "05abd9f4ba1b3de8"
+    }
+   ],
+   "cover": {},
+   "comments": [],
+   "waiting": {}
+  },
+  "products-collections": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "a3a4f3168c367bd6"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {
+    "screen-1": "new"
+   }
+  },
+  "products-pricing": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "c16571f3d5334854"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "products-photos": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "4ca9403c5e821123"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "products-variants": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "f98fb5b96d42fc28"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "checkout-gift-card": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "6e8dd9f4a0f5ed96"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "checkout-discounts": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "341a816f28d097a5"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "checkout-split-payment": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "4d432b8f3ed96a0b"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "shipping-rates": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "d0f75096f6532d05"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "shipping-pickups": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "1033f727ad039cae"
+    }
+   ],
+   "cover": {},
+   "comments": [],
+   "waiting": {}
+  },
+  "shipping-zones": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "4e99dae8070f356c"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "marketing": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "a286075043d42dcd"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "marketing-campaigns": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "9a9417af31791863"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {
+    "screen-1": "new"
+   }
+  },
+  "marketing-coupons": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "c86c901ce1a36169"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "marketing-email": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "67040cbbdb2ca884"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "marketing-audiences": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "31ee00ca3adeda1d"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "marketing-calendar": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "f9ca93468571f1d4"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "staff": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "6ccb4b7c39a6e77f"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "staff-schedule": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "b6c62a14dab07e2f"
+    }
+   ],
+   "cover": {},
+   "comments": [],
+   "waiting": {}
+  },
+  "staff-time-clock": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "1caa1fbaf6bb5f18"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "staff-permissions": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "37f289df3df60dda"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "staff-payroll": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "66f424c0dccbd895"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "appointments": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "88e546d80c6780f8"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "appointments-calendar": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "5d473a3b2885ad91"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {
+    "screen-1": "new"
+   }
+  },
+  "appointments-booking": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "d8c1f7860b65062c"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "appointments-reminders": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "20a71da61079e7b2"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "dashboard": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "f90453ec712ce450"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "account": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "ca20728d35f00c3a"
+    }
+   ],
+   "cover": {},
+   "comments": [],
+   "waiting": {}
+  },
+  "store-front": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "2e305421d9eb65ef"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "point-of-sale": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "3111aa67c540b0a9"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "repairs": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "1057042f29476b65"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "import-wizard": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "abc181c70aa573d3"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  },
+  "print-layouts": {
+   "shots": [
+    {
+     "screenId": "screen-1",
+     "w": 720,
+     "h": 450,
+     "hash": "31ebd8394a922011"
+    }
+   ],
+   "cover": {
+    "dark": 1764158400000,
+    "light": 1764158400000
+   },
+   "comments": [],
+   "waiting": {}
+  }
+ },
+ "pictures": {
+  "orders": {
+   "cover": 0,
+   "screen": 0
+  },
+  "inventory": {
+   "cover": 1,
+   "screen": 1
+  },
+  "customers": {
+   "cover": 2,
+   "screen": 2
+  },
+  "checkout": {
+   "cover": 3,
+   "screen": 0
+  },
+  "sign-in": {
+   "cover": null,
+   "screen": 1
+  },
+  "reports": {
+   "cover": 5,
+   "screen": 2
+  },
+  "settings": {
+   "cover": 0,
+   "screen": 0
+  },
+  "order-details": {
+   "cover": 1,
+   "screen": 1
+  },
+  "orders-export": {
+   "cover": 2,
+   "screen": 2
+  },
+  "order-returns": {
+   "cover": 3,
+   "screen": 0
+  },
+  "orders-drafts": {
+   "cover": 4,
+   "screen": 1
+  },
+  "inventory-item": {
+   "cover": 5,
+   "screen": 2
+  },
+  "inventory-stock-count": {
+   "cover": 0,
+   "screen": 0
+  },
+  "inventory-transfers": {
+   "cover": null,
+   "screen": 1
+  },
+  "customer-profile": {
+   "cover": 2,
+   "screen": 2
+  },
+  "customers-import": {
+   "cover": 3,
+   "screen": 0
+  },
+  "customer-notes": {
+   "cover": 4,
+   "screen": 1
+  },
+  "checkout-payment": {
+   "cover": 5,
+   "screen": 2
+  },
+  "checkout-receipt": {
+   "cover": 0,
+   "screen": 0
+  },
+  "reports-sales": {
+   "cover": 1,
+   "screen": 1
+  },
+  "reports-taxes": {
+   "cover": 2,
+   "screen": 2
+  },
+  "settings-billing": {
+   "cover": 3,
+   "screen": 0
+  },
+  "settings-team": {
+   "cover": null,
+   "screen": 1
+  },
+  "settings-security": {
+   "cover": 5,
+   "screen": 2
+  },
+  "products": {
+   "cover": 0,
+   "screen": 0
+  },
+  "products-editor": {
+   "cover": 1,
+   "screen": 1
+  },
+  "products-bulk-edit": {
+   "cover": 2,
+   "screen": 2
+  },
+  "shipping": {
+   "cover": 3,
+   "screen": 0
+  },
+  "shipping-labels": {
+   "cover": 4,
+   "screen": 1
+  },
+  "help-center": {
+   "cover": 5,
+   "screen": 2
+  },
+  "onboarding": {
+   "cover": 0,
+   "screen": 0
+  },
+  "notifications": {
+   "cover": null,
+   "screen": 1
+  },
+  "email-templates": {
+   "cover": 2,
+   "screen": 2
+  },
+  "settings-billing-invoices": {
+   "cover": 3,
+   "screen": 0
+  },
+  "settings-billing-plans": {
+   "cover": 4,
+   "screen": 1
+  },
+  "settings-team-invites": {
+   "cover": 5,
+   "screen": 2
+  },
+  "settings-team-roles": {
+   "cover": 0,
+   "screen": 0
+  },
+  "settings-security-sessions": {
+   "cover": 1,
+   "screen": 1
+  },
+  "settings-notifications": {
+   "cover": 2,
+   "screen": 2
+  },
+  "settings-notifications-email": {
+   "cover": 3,
+   "screen": 0
+  },
+  "settings-profile": {
+   "cover": null,
+   "screen": 1
+  },
+  "settings-integrations": {
+   "cover": 5,
+   "screen": 2
+  },
+  "orders-refunds": {
+   "cover": 0,
+   "screen": 0
+  },
+  "orders-fulfillment": {
+   "cover": 1,
+   "screen": 1
+  },
+  "orders-tracking": {
+   "cover": 2,
+   "screen": 2
+  },
+  "orders-invoices": {
+   "cover": 3,
+   "screen": 0
+  },
+  "order-notes": {
+   "cover": 4,
+   "screen": 1
+  },
+  "orders-search": {
+   "cover": 5,
+   "screen": 2
+  },
+  "orders-bulk-actions": {
+   "cover": 0,
+   "screen": 0
+  },
+  "inventory-locations": {
+   "cover": null,
+   "screen": 1
+  },
+  "inventory-suppliers": {
+   "cover": 2,
+   "screen": 2
+  },
+  "inventory-purchase-orders": {
+   "cover": 3,
+   "screen": 0
+  },
+  "inventory-low-stock": {
+   "cover": 4,
+   "screen": 1
+  },
+  "inventory-history": {
+   "cover": 5,
+   "screen": 2
+  },
+  "inventory-labels": {
+   "cover": 0,
+   "screen": 0
+  },
+  "customer-groups": {
+   "cover": 1,
+   "screen": 1
+  },
+  "customer-wishlists": {
+   "cover": 2,
+   "screen": 2
+  },
+  "customer-messages": {
+   "cover": 3,
+   "screen": 0
+  },
+  "customer-addresses": {
+   "cover": null,
+   "screen": 1
+  },
+  "customer-merge": {
+   "cover": 5,
+   "screen": 2
+  },
+  "customers-export": {
+   "cover": 0,
+   "screen": 0
+  },
+  "reports-inventory": {
+   "cover": 1,
+   "screen": 1
+  },
+  "reports-customers": {
+   "cover": 2,
+   "screen": 2
+  },
+  "reports-staff": {
+   "cover": 3,
+   "screen": 0
+  },
+  "reports-daily-close": {
+   "cover": 4,
+   "screen": 1
+  },
+  "reports-trends": {
+   "cover": 5,
+   "screen": 2
+  },
+  "reports-export": {
+   "cover": 0,
+   "screen": 0
+  },
+  "products-categories": {
+   "cover": null,
+   "screen": 1
+  },
+  "products-collections": {
+   "cover": 2,
+   "screen": 2
+  },
+  "products-pricing": {
+   "cover": 3,
+   "screen": 0
+  },
+  "products-photos": {
+   "cover": 4,
+   "screen": 1
+  },
+  "products-variants": {
+   "cover": 5,
+   "screen": 2
+  },
+  "checkout-gift-card": {
+   "cover": 0,
+   "screen": 0
+  },
+  "checkout-discounts": {
+   "cover": 1,
+   "screen": 1
+  },
+  "checkout-split-payment": {
+   "cover": 2,
+   "screen": 2
+  },
+  "shipping-rates": {
+   "cover": 3,
+   "screen": 0
+  },
+  "shipping-pickups": {
+   "cover": null,
+   "screen": 1
+  },
+  "shipping-zones": {
+   "cover": 5,
+   "screen": 2
+  },
+  "marketing": {
+   "cover": 0,
+   "screen": 0
+  },
+  "marketing-campaigns": {
+   "cover": 1,
+   "screen": 1
+  },
+  "marketing-coupons": {
+   "cover": 2,
+   "screen": 2
+  },
+  "marketing-email": {
+   "cover": 3,
+   "screen": 0
+  },
+  "marketing-audiences": {
+   "cover": 4,
+   "screen": 1
+  },
+  "marketing-calendar": {
+   "cover": 5,
+   "screen": 2
+  },
+  "staff": {
+   "cover": 0,
+   "screen": 0
+  },
+  "staff-schedule": {
+   "cover": null,
+   "screen": 1
+  },
+  "staff-time-clock": {
+   "cover": 2,
+   "screen": 2
+  },
+  "staff-permissions": {
+   "cover": 3,
+   "screen": 0
+  },
+  "staff-payroll": {
+   "cover": 4,
+   "screen": 1
+  },
+  "appointments": {
+   "cover": 5,
+   "screen": 2
+  },
+  "appointments-calendar": {
+   "cover": 0,
+   "screen": 0
+  },
+  "appointments-booking": {
+   "cover": 1,
+   "screen": 1
+  },
+  "appointments-reminders": {
+   "cover": 2,
+   "screen": 2
+  },
+  "dashboard": {
+   "cover": 3,
+   "screen": 0
+  },
+  "account": {
+   "cover": null,
+   "screen": 1
+  },
+  "store-front": {
+   "cover": 5,
+   "screen": 2
+  },
+  "point-of-sale": {
+   "cover": 0,
+   "screen": 0
+  },
+  "repairs": {
+   "cover": 1,
+   "screen": 1
+  },
+  "import-wizard": {
+   "cover": 2,
+   "screen": 2
+  },
+  "print-layouts": {
+   "cover": 3,
+   "screen": 0
+  }
+ }
+}

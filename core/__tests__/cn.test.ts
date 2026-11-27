@@ -1,11 +1,7 @@
 /**
- * `cn` joins classes and does NOT merge Tailwind conflicts — that is a deliberate choice documented in
- * `core/cn.ts`, and it only holds while nothing overrides a core utility from the call site. When something
- * does, the winner is Tailwind's emission order rather than the later argument, which once produced broken
- * geometry that a comment was then asked to prevent.
- *
- * These tests pin both halves of the contract: the joining never changes, and the conflict is announced in
- * development so a caller finds out from the console instead of from a screenshot.
+ * `cn` joins classes and does not merge Tailwind conflicts (see `core/cn.ts`). When a call site overrides a core
+ * utility, Tailwind's emission order wins rather than the later argument. These tests pin both halves: the joining
+ * never changes, and a conflict is reported in development.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 

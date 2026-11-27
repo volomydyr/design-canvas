@@ -1,15 +1,11 @@
 /**
- * design-canvas — A BROWSER THIS TOOL OPENS IS A BROWSER THIS TOOL CLOSES, however the run ends.
+ * design-canvas — a browser this tool opens is a browser this tool closes, however the run ends.
  *
- * WHY THIS EXISTS. Leftover browsers from killed runs pile up and keep the dev server's memory high while their pages
- * stay open. Measured here, in the same Playwright the tools use: a run killed with SIGKILL leaves the
- * bundled Chromium to exit on its own (its pipe to the tool closes), but leaves REAL CHROME (`browserChannel: "chrome"`, which an
- * app with video needs) running for good, orphaned, with its renderers. Playwright's own signal handlers do not help: a tool
- * blocked in `spawnSync` never runs them (the round and the capture run were exactly that), and SIGKILL runs nothing at all.
- *
- * The rule for the whole tool is that it serves the reviewer and the reviewer never has to remember a mechanic. Looking for
- * leftover browsers and killing them by hand is a mechanic, so the tools do it, in four layers, each one catching what the layer
- * above it cannot:
+ * Leftover browsers from killed runs pile up and keep the dev server's memory high. A run killed with SIGKILL leaves the
+ * bundled Chromium to exit on its own (its pipe to the tool closes), but leaves real Chrome (`browserChannel: "chrome"`, which
+ * an app with video needs) running, orphaned, with its renderers. Playwright's own signal handlers do not help: a tool blocked
+ * in `spawnSync` never runs them, and SIGKILL runs nothing at all. So the tools clean up in four layers, each one catching what
+ * the layer above it cannot:
  *
  *   1. A `finally` (the tools' own) closes the browser the ordinary way, with a cap, and then kills whatever is left of its
  *      process group. `closeBrowser` and `withBrowser` are that step.
@@ -17,18 +13,24 @@
  *      `process.exit` inside a guard, and on an uncaught error.
  *   3. SIGINT, SIGTERM and SIGHUP handlers (Playwright's are switched off so there is exactly one owner) do the same, forward the
  *      signal to the child tools a round started, wait for them, and exit with the conventional 128 + n.
- *   4. A WATCHDOG, a detached `sh` that outlives the tool, for the one thing no handler can see: the tool being SIGKILLed. It
+ *   4. A watchdog, a detached `sh` that outlives the tool, for the one thing no handler can see: the tool being SIGKILLed. It
  *      polls once a second and kills the browser's process group the moment the tool (or the round that started the tool) is gone.
  *      It checks the group leader still looks like the browser before it kills anything, so a recycled pid is never hit.
  *
- * A browser is found by what Playwright does, not by a guess about Chrome: it launches the browser as a DIRECT CHILD in its own
+ * A browser is found by what Playwright does, not by a guess about Chrome: it launches the browser as a direct child in its own
  * process group, with `--remote-debugging-pipe`. The children of this process before and after the launch are compared, and the
  * new group leader with that flag is the browser. Windows has no `ps`, so there the tools keep Playwright's own behavior and layer 1.
+ *
+ * A fifth layer for what all four can miss (a watchdog that was itself killed, a run of a version without them): every browser
+ * carries a mark on its command line, `--design-canvas-run=<pid of the tool>:<project key>`, which Chromium ignores. A run's start
+ * (`leftoverBrowsers`) ends the browsers marked with its own project whose tool is gone, since nothing can drive them any more, and
+ * only names the rest: a browser with no parent left and no mark of this project cannot be shown to be a canvas run's.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { readdirSync, rmSync, rmdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, realpathSync, rmSync, rmdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -38,7 +40,7 @@ export const BROWSER_MARK = "--remote-debugging-pipe";
 const PROFILE = /[/\\]playwright_chromiumdev_profile-[A-Za-z0-9]+$/;
 
 /**
- * THE WATCHDOG, as the `sh` that runs it. Arguments: the browser's process group, its profile folder (or ""), then every pid
+ * The watchdog, as the `sh` that runs it. Arguments: the browser's process group, its profile folder (or ""), then every pid
  * whose death means the browser must go (the tool itself, and the round that started it). A zombie counts as dead: `kill -0`
  * succeeds on one, which is exactly the state a SIGKILLed tool is in until somebody reaps it. The third argument is the colon-joined
  * list of Playwright's artifacts folders for this browser, removed when empty (`rmdir` never removes anything that holds a file).
@@ -213,7 +215,7 @@ function hook() {
 }
 
 /**
- * A SIGNAL ENDS THE RUN, and ends it clean: the browsers go first, the child tools are told the same thing and waited for (they
+ * A signal ends the run, and ends it clean: the browsers go first, the child tools are told the same thing and waited for (they
  * close their own), and the exit code is the conventional 128 + the signal, which is what a shell reports for a killed job.
  */
 function onSignal(signal) {
@@ -254,6 +256,119 @@ function artifactFolders() {
   }
 }
 
+/* ------------------------------------------------------------------ the mark, and the browsers earlier runs left */
+
+/** The switch every tracked browser is launched with: the tool's pid, and the project's key once `markProject` named it. */
+export const RUN_MARK = "--design-canvas-run=";
+let projectKey = null;
+
+/** A project's key: a short hash of its real path, the same for every tool run against it. */
+export function keyOfProject(root) {
+  let real = root;
+  try {
+    real = realpathSync(root);
+  } catch {
+    /* A path that cannot be resolved is keyed as given. */
+  }
+  return createHash("sha256").update(String(real)).digest("hex").slice(0, 12);
+}
+
+/** Name the project this tool runs against, so its browsers carry the project's key in their mark. */
+export function markProject(root) {
+  projectKey = root ? keyOfProject(root) : null;
+}
+
+/** The mark for a browser this process launches now. */
+export const runMark = (self = process.pid) => `${RUN_MARK}${self}${projectKey ? `:${projectKey}` : ""}`;
+
+/** `{ tool, project }` out of a command line that carries the mark, else null. */
+export function readMark(command) {
+  const found = /--design-canvas-run=(\d+)(?::([0-9a-f]+))?(?:\s|$)/.exec(command ?? "");
+  return found ? { tool: Number(found[1]), project: found[2] ?? null } : null;
+}
+
+/** A process's command line now, or "" when it is gone. */
+function commandOf(pid) {
+  try {
+    return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return "";
+  }
+}
+
+/** Is the pid a live process? A zombie is dead: it is waiting to be reaped and drives nothing. */
+function pidAlive(pid) {
+  try {
+    const state = execFileSync("ps", ["-o", "state=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return state !== "" && !state.startsWith("Z");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What a run's start finds of the browsers other runs left: `{ ended, unknown, running, lines }`.
+ *
+ *   - `ended`: browsers marked with this project whose tool is gone. With `reap`, each one's whole process group is killed, after
+ *     its leader is read again and still carries the same mark, so a recycled pid is never hit.
+ *   - `unknown`: browsers whose parent is gone (adopted by pid 1) and that carry no mark of this project, so nothing shows they are
+ *     a canvas run's: named with their pids, never ended.
+ *   - `running`: browsers of this project's other runs that are still at work (a capture alongside this run): named, since two
+ *     runs at once share the app's server.
+ *
+ * `table`, `alive`, `kill` and `commandNow` are for tests; `project` defaults to the key `markProject` set.
+ */
+export function leftoverBrowsers({ reap = false, project = projectKey, table = snapshot(), alive = pidAlive, kill = (pid) => process.kill(-pid, "SIGKILL"), commandNow = commandOf, self = process.pid } = {}) {
+  const found = { ended: [], unknown: [], running: [], lines: [] };
+  if (!table) return found;
+  const membersOf = (leader) => table.filter((one) => one.pgid === leader.pid).length;
+  /* A watchdog leads its own group and its script names the pipe flag: it is never a browser. */
+  for (const leader of table.filter((one) => one.pid === one.pgid && one.command.includes(BROWSER_MARK) && !one.command.includes("canvas-watchdog"))) {
+    const mark = readMark(leader.command);
+    const ours = Boolean(mark && project && mark.project === project);
+    if (ours && mark.tool !== self && alive(mark.tool)) {
+      found.running.push({ pid: leader.pid, tool: mark.tool });
+      continue;
+    }
+    if (ours && !alive(mark.tool)) {
+      const one = { pid: leader.pid, tool: mark.tool, processes: membersOf(leader) };
+      if (reap) {
+        const again = readMark(commandNow(leader.pid));
+        if (again?.tool !== mark.tool || again?.project !== mark.project) continue;
+        try {
+          kill(leader.pid);
+        } catch {
+          continue;
+        }
+        const dir = profileOf(leader.command);
+        if (dir) {
+          try {
+            rmSync(dir, { recursive: true, force: true });
+          } catch {
+            /* The temp folder's to clear. */
+          }
+        }
+      }
+      found.ended.push(one);
+      continue;
+    }
+    if (leader.ppid === 1) found.unknown.push({ pid: leader.pid, processes: membersOf(leader) });
+  }
+  const pids = (list) => list.map((one) => one.pid).join(", ");
+  const processes = (list) => list.reduce((sum, one) => sum + one.processes, 0);
+  if (found.ended.length > 0)
+    found.lines.push(
+      `${reap ? "ended" : "found"} ${found.ended.length} browser(s) an earlier canvas run of this project left behind (pid ${pids(found.ended)}, ${processes(found.ended)} process(es) in all): the run that opened each is gone`,
+    );
+  if (found.running.length > 0)
+    found.lines.push(`note: another canvas run of this project is at work (tool pid ${[...new Set(found.running.map((one) => one.tool))].join(", ")}): two runs at once share the app's server and slow each other`);
+  if (found.unknown.length > 0)
+    found.lines.push(
+      `note: ${found.unknown.length} headless browser(s) (${processes(found.unknown)} process(es)) are running with nothing left to drive them, and nothing marks them as this project's canvas run, so they are left alone: pid ${pids(found.unknown)}. \`ps -o pid,command -p <pid>\` shows what one is; \`kill -9 -<pid>\` ends one with all its processes`,
+    );
+  return found;
+}
+
 /* ------------------------------------------------------------------ launching and closing */
 
 /**
@@ -264,7 +379,13 @@ export async function launchTracked(chromium, options = {}, { who = "design-canv
   hook();
   const before = new Set((snapshot() ?? []).filter((one) => one.ppid === process.pid).map((one) => one.pid));
   const artifactsBefore = artifactFolders();
-  const browser = await chromium.launch({ ...options, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+  /* Chromium carries the run's mark among its switches; Safari's engine takes no switches, so it is followed by its process alone. */
+  const marked = process.platform === "win32" || chromium?.name?.() === "webkit" ? options : { ...options, args: [...(options.args ?? []), runMark()] };
+  const handlesBefore = new Set(process._getActiveHandles?.() ?? []);
+  const browser = await chromium.launch({ ...marked, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+  /* The browser's own child process, taken from this process's handles: a close that leaves it running keeps the tool alive. */
+  const child = (process._getActiveHandles?.() ?? []).find((one) => !handlesBefore.has(one) && one?.constructor?.name === "ChildProcess" && typeof one.pid === "number");
+  if (child) childOf.set(browser, child);
   const now = snapshot();
   if (now) {
     const found = pickBrowsers(now, { parent: process.pid, before })[0];
@@ -282,6 +403,8 @@ export async function launchTracked(chromium, options = {}, { who = "design-canv
  */
 export async function closeBrowser(browser, { capMs = 8000 } = {}) {
   if (!browser) return;
+  /* Safari's engine's pictures are encoded by a Chromium page of their own (webkit-shot.mjs): it ends with the browser it served. */
+  if (browser.browserType?.()?.name?.() === "webkit") await (await import("./webkit-shot.mjs")).closeEncoder().catch(() => undefined);
   const entry = byBrowser.get(browser);
   let timer;
   try {
@@ -292,6 +415,36 @@ export async function closeBrowser(browser, { capMs = 8000 } = {}) {
     clearTimeout(timer);
   }
   if (entry) killEntry(entry);
+  await endChild(childOf.get(browser));
+}
+
+/** The child process of each launched browser. */
+const childOf = new WeakMap();
+
+/**
+ * Make sure a closed browser's process is gone. A browser sometimes stays up after an ordinary close, and its handle then keeps
+ * the tool from ever returning: it gets a moment to leave by itself, then its process group is killed.
+ */
+async function endChild(child, graceMs = 1000) {
+  const running = () => child && child.exitCode === null && child.signalCode === null;
+  if (!running()) return;
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, graceMs);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  if (!running()) return;
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      /* Gone between the check and the kill. */
+    }
+  }
 }
 
 /**
@@ -321,39 +474,61 @@ export async function withBrowser(chromium, options, run, { who, timeoutMs, capM
 /* ------------------------------------------------------------------ child tools */
 
 /**
- * Start a child tool WITHOUT blocking this process, which is what `spawnSync` did and why a signal could not reach anything while
- * it ran: the handlers above only run between turns of the event loop. The child is told who started it (so a SIGKILL of this
+ * Start a child tool without blocking this process, unlike `spawnSync`: the signal handlers above only run between turns of the
+ * event loop. The child is told who started it (so a SIGKILL of this
  * process still takes the child's browser with it), a signal is passed on, and what comes back is the exit code a shell would show.
  */
-function start(command, args, options, collect) {
+function start(command, args, { tee = true, ...options }, collect) {
   hook();
   return new Promise((resolve) => {
     const child = spawn(command, args, { stdio: collect ? ["inherit", "pipe", "pipe"] : "inherit", ...options, env: childEnv(options.env ?? process.env) });
     children.add(child);
     let output = "";
     if (collect) {
-      /* Teed as it arrives, so a long run shows its progress, and kept so the caller can read what it said. */
+      /* Teed as it arrives, so a long run shows its progress, and kept so the caller can read what it said. `tee: false` only
+         keeps it, for a caller that runs several children at once and says each one's output whole. */
       child.stdout.on("data", (chunk) => {
         output += chunk;
-        process.stdout.write(chunk);
+        if (tee) process.stdout.write(chunk);
       });
       child.stderr.on("data", (chunk) => {
         output += chunk;
-        process.stderr.write(chunk);
+        if (tee) process.stderr.write(chunk);
       });
     }
+    let done = false;
+    let grace;
     const finish = (status) => {
+      if (done) return;
+      done = true;
+      clearTimeout(grace);
       children.delete(child);
       if (shuttingDown && children.size === 0) process.exit(exitCode ?? status);
       resolve(collect ? { status, output } : status);
     };
+    const codeOf = (status, signal) => status ?? (signal ? 128 + (os.constants.signals[signal] ?? 15) : 1);
     child.on("error", () => finish(1));
-    child.on("close", (status, signal) => finish(status ?? (signal ? 128 + (os.constants.signals[signal] ?? 15) : 1)));
+    child.on("close", (status, signal) => finish(codeOf(status, signal)));
+    /* "close" waits until every process holding the child's output pipes lets go, and a process the child started (a bundler
+       service, a browser helper) can hold them long after the child itself is gone. Once the child has exited, what it wrote
+       gets a moment to arrive, then the step is over and the pipes are let go. */
+    child.on("exit", (status, signal) => {
+      grace = setTimeout(() => {
+        if (collect) {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        }
+        finish(codeOf(status, signal));
+      }, EXIT_GRACE_MS);
+    });
   });
 }
+
+/** How long a child that has exited gets for the rest of its output to arrive before its step is over (milliseconds). */
+export const EXIT_GRACE_MS = 2000;
 
 /** A child tool with its output on this one's, resolving to its exit code. */
 export const spawnTracked = (command, args, options = {}) => start(command, args, options, false);
 
-/** A child tool whose output is teed to this one's and also returned: `{ status, output }`. */
+/** A child tool whose output is teed to this one's (unless `tee: false`) and also returned: `{ status, output }`. */
 export const spawnCollected = (command, args, options = {}) => start(command, args, options, true);

@@ -5,13 +5,12 @@ import type { CanvasDeclaration, CanvasScreen } from "../types";
 import { CANVAS_VARIANT_PARAM, expandVariants, MAX_VARIANTS, variantNames, variantRoute } from "../variants";
 
 /**
- * VARIANTS OF ONE COMPONENT ARE DECLARED ONCE AND EXPAND INTO ONE REAL SCREEN EACH.
+ * Variants of one component are declared once and expand into one real screen each.
  *
- * An agent comparing variants of one component hand-built the `?variant=` URL switch and every frame of it three times in a
- * single session (4, 5 and 6 variants). These hold the expansion's promises: the frames are ordinary screens (id, route, label,
- * claims), they sit where the declaration sat, everything else is inherited, and what cannot expand says so in one sentence.
- * The route test holds the other half: the capture and the oracle read the SERVED screens, so the served list is the expanded
- * one, with each frame's parent and name served too (the projection trap this route's own comments count).
+ * These hold the expansion's promises: the frames are ordinary screens (id, route, label, claims), they sit where the
+ * declaration sat, everything else is inherited, and what cannot expand says so in one sentence. The route test holds the
+ * other half: the capture and the oracle read the served screens, so the served list is the expanded one, with each frame's
+ * parent and name served too.
  */
 
 const screen = (extra: Partial<CanvasScreen> = {}): CanvasScreen => ({
@@ -133,7 +132,7 @@ describe("expandVariants", () => {
       expandVariants(
         declared([
           screen({ id: "one", variants: ["solo"] }),
-          screen({ id: "wire", route: undefined, wireframe: "/w.html", variants: 2 }),
+          screen({ id: "wire", route: undefined, variants: 2 }),
           screen({ id: "busy", route: "/lab/filter?variant=x", variants: 2 }),
           screen({ id: "paired", twin: "phone-filter", variants: 2 }),
         ]),
@@ -152,7 +151,8 @@ describe("the served declaration", () => {
     const { body } = await serve(declared([screen({ variants: ["chips", "tabs"], expect: "Shape {variant}" })], "exploration"));
     const screens = body.screens as Array<{ id: string; url: string; view: string; variantOf: string | null; variant: string | null; expect: string[] }>;
     expect(screens.map((one) => [one.id, one.view, one.url, one.variantOf, one.variant])).toEqual([
-      ["today", "flow", "/lab/today", null, null],
+      /* A flow of one frame and no edges is no journey (`isJourney`), so its frame is served for Grouped Screens only. */
+      ["today", "kinds", "/lab/today", null, null],
       ["filter-chips", "exploration", "/lab/filter?variant=chips", "filter", "chips"],
       ["filter-tabs", "exploration", "/lab/filter?variant=tabs", "filter", "tabs"],
     ]);

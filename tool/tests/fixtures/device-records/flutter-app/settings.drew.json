@@ -1,0 +1,13 @@
+{
+  "scale": 3,
+  "items": [
+    { "name": "SettingsScreen", "at": "lib/app.dart:28", "defined": "lib/screens/settings_screen.dart", "rect": [0, 0, 402, 874], "props": {}, "root": null, "in": null },
+    { "name": "AppTextField", "at": "lib/screens/settings_screen.dart:47", "defined": "lib/widgets/app_text_field.dart", "rect": [16, 252, 386, 308], "props": { "label": "Home city", "enabled": true }, "root": "textbox", "in": null, "by": "SettingsScreen" },
+    { "name": "AppButton", "at": "lib/screens/settings_screen.dart:49", "defined": "lib/widgets/app_button.dart", "rect": [16, 320, 386, 368], "props": { "label": "Notification settings", "variant": "secondary", "size": "medium", "expand": true }, "root": "button", "in": null, "by": "SettingsScreen" }
+  ],
+  "raw": [
+    { "type": "TextField", "at": "lib/widgets/app_text_field.dart:15", "rect": [16, 252, 386, 308], "by": "AppTextField" },
+    { "type": "OutlinedButton", "at": "lib/widgets/app_button.dart:42", "rect": [16, 320, 386, 368], "by": "AppButton" },
+    { "type": "ElevatedButton", "at": "lib/screens/settings_screen.dart:57", "rect": [16, 432, 386, 480], "by": "SettingsScreen" }
+  ]
+}

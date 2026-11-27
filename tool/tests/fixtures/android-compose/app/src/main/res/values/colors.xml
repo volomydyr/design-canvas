@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="trips_primary">#1F6F8B</color>
+    <color name="trips_on_primary">#FFFFFF</color>
+    <color name="trips_surface">#FFFFFF</color>
+</resources>

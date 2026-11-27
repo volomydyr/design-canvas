@@ -1,0 +1,1 @@
+{ "name": "angular-app", "private": true, "dependencies": { "@angular/core": "20.0.0", "@angular/common": "20.0.0", "@angular/router": "20.0.0", "@angular/platform-browser": "20.0.0" }, "devDependencies": { "@angular/cli": "20.0.0", "@angular/build": "20.0.0" } }

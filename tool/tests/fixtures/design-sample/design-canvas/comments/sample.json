@@ -1,0 +1,162 @@
+{
+  "contract": "Design comments on the sample canvas. Each one names a screen and a rectangle in percentages of it; image is that screen with the rectangle drawn on it.",
+  "updatedAt": "2026-09-23T12:00:00.000Z",
+  "canvas": "sample",
+  "file": "design-canvas/comments/sample.json",
+  "seen": [
+    "welcome",
+    "sign-in",
+    "home",
+    "item-list",
+    "item-list-empty",
+    "item-detail",
+    "item-edit",
+    "item-list-phone",
+    "list-cards",
+    "list-compact"
+  ],
+  "waiting": {
+    "sign-in-error": "new"
+  },
+  "viewedAt": "2026-09-23T12:00:00.000Z",
+  "maxId": 7,
+  "comments": [
+    {
+      "id": "c1",
+      "flowId": "sign-in",
+      "screenId": "sign-in",
+      "label": "Sign in",
+      "route": "http://localhost:4100/sign-in",
+      "state": null,
+      "region": {
+        "xPct": 35,
+        "yPct": 35,
+        "wPct": 30,
+        "hPct": 12
+      },
+      "image": "design-canvas/comments/sample/c1.png",
+      "note": "Should the error show under the password field?",
+      "createdAt": "2026-09-22T09:00:00.000Z",
+      "consumedAt": "2026-09-22T10:00:00.000Z",
+      "answer": {
+        "text": "Yes. The error now sits right under the field it is about, and the field turns red",
+        "at": "2026-09-22T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "c2",
+      "flowId": "items",
+      "screenId": "item-list",
+      "label": "Items",
+      "route": "http://localhost:4100/items",
+      "state": null,
+      "region": {
+        "xPct": 19,
+        "yPct": 22,
+        "wPct": 60,
+        "hPct": 20
+      },
+      "image": "design-canvas/comments/sample/c2.png",
+      "note": "The rows feel cramped, give them more room",
+      "createdAt": "2026-09-22T09:05:00.000Z",
+      "consumedAt": "2026-09-22T10:05:00.000Z",
+      "stale": true
+    },
+    {
+      "id": "c3",
+      "flowId": "items",
+      "screenId": "item-detail",
+      "label": "Item",
+      "route": "http://localhost:4100/items/1",
+      "state": null,
+      "region": {
+        "xPct": 88,
+        "yPct": 7,
+        "wPct": 9,
+        "hPct": 5
+      },
+      "image": "design-canvas/comments/sample/c3.png",
+      "note": "Move Edit next to the title",
+      "createdAt": "2026-09-22T09:10:00.000Z",
+      "consumedAt": "2026-09-22T10:10:00.000Z"
+    },
+    {
+      "id": "c4",
+      "flowId": "sign-in",
+      "screenId": "home",
+      "label": "Home",
+      "route": "http://localhost:4100/home",
+      "state": null,
+      "region": {
+        "xPct": 19,
+        "yPct": 21,
+        "wPct": 75,
+        "hPct": 15
+      },
+      "image": "design-canvas/comments/sample/c4.png",
+      "note": "These three numbers compete with the list below, make them quieter",
+      "createdAt": "2026-09-23T08:00:00.000Z"
+    },
+    {
+      "id": "c5",
+      "flowId": "items",
+      "screenId": "item-edit",
+      "label": "Edit item",
+      "route": "http://localhost:4100/items/1/edit",
+      "state": null,
+      "region": {
+        "xPct": 21,
+        "yPct": 70,
+        "wPct": 26,
+        "hPct": 8
+      },
+      "image": "design-canvas/comments/sample/c5.png",
+      "note": "Still too close to the field above",
+      "createdAt": "2026-09-23T08:10:00.000Z",
+      "editedAt": "2026-09-23T08:10:00.000Z",
+      "history": [
+        {
+          "note": "Give the buttons some space from the form",
+          "at": "2026-09-22T09:15:00.000Z",
+          "answer": "Added a gap above the buttons"
+        }
+      ]
+    },
+    {
+      "id": "c6",
+      "kind": "like",
+      "flowId": "list-layout",
+      "screenId": "list-cards",
+      "label": "Cards",
+      "route": "http://localhost:4100/items?canvas=cards",
+      "state": "cards",
+      "region": {
+        "xPct": 0,
+        "yPct": 0,
+        "wPct": 100,
+        "hPct": 100
+      },
+      "image": "design-canvas/shots/sample/list-cards.webp",
+      "note": "Liked.",
+      "createdAt": "2026-09-23T08:20:00.000Z"
+    },
+    {
+      "id": "c7",
+      "kind": "dislike",
+      "flowId": "list-layout",
+      "screenId": "list-compact",
+      "label": "Compact rows",
+      "route": "http://localhost:4100/items?canvas=compact",
+      "state": "compact",
+      "region": {
+        "xPct": 0,
+        "yPct": 0,
+        "wPct": 100,
+        "hPct": 100
+      },
+      "image": "design-canvas/shots/sample/list-compact.webp",
+      "note": "Disliked.",
+      "createdAt": "2026-09-23T08:21:00.000Z"
+    }
+  ]
+}

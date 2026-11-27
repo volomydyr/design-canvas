@@ -1,0 +1,2 @@
+# The current tools write their declaration record here when they read the fixture; it is a cache, never part of it.
+design-canvas/rounds/

@@ -1,0 +1,1 @@
+{ "name": "electron-app", "private": true, "main": "out/main/index.js", "dependencies": { "react": "19.2.0", "react-dom": "19.2.0" }, "devDependencies": { "electron": "38.0.0", "electron-vite": "4.0.0", "vite": "7.3.1" } }

@@ -1,21 +1,12 @@
 /**
- * design-canvas CORE — class names, joined.
+ * design-canvas core: class names, joined.
  *
- * Every project has one of these and every one of them is called `cn`, which is exactly why the core
- * carries its own: reaching for the host project's utility is how a folder that is supposed to know
- * nothing about the project it sits in acquires its first import from it, and the second one is always
- * a component. Four lines is cheaper than that boundary.
+ * The core carries its own `cn` so it never imports from the project it is installed in.
  *
- * No `tailwind-merge` here on purpose. The core never composes a class list from outside itself, so
- * there are no conflicting utilities to resolve, and a dependency the canvas would have to bring into
- * every repo it is installed in is not worth a merge that never happens.
- *
- * THAT PREMISE IS NOT FREE, AND IT HAS ALREADY COST ONE BUG. "The core never composes a class list from
- * outside itself" holds only while no caller passes an overriding utility. A caller passing `px-0` over a
- * core `px-3.5` keeps BOTH, and the winner is whatever order Tailwind emitted them in rather than the later
- * argument. That once broke the bar geometry, and a comment asking callers not to do it was the only guard. A comment is not a mechanism. Rather than take the dependency, the conflict is made LOUD in
- * development: the same utility family twice in one list is a caller mistake, and it now says so instead of
- * rendering something arbitrary. Production is untouched, so nothing ships a console warning to a reviewer.
+ * No `tailwind-merge`, on purpose: the core composes its own class lists, so a dependency to resolve conflicts is not
+ * worth bringing into every project. A caller passing `px-0` over a core `px-3.5` would keep both, and Tailwind's
+ * emission order, not the argument order, would decide. So in development the same utility family twice in one list
+ * logs a warning; production is untouched.
  */
 const FAMILY = /^-?(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|w|h|gap|rounded|z)(?:-|$)/;
 

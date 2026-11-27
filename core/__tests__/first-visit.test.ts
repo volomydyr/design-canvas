@@ -8,9 +8,19 @@ import { loadComments, markViewed } from "../comments-client";
 import { firstVisit } from "../comments-route";
 import type { CanvasCommentFile } from "../types";
 
+/** Requests come from the canvas page, which a browser marks same-origin; a test that means another sender says so. */
+const Request = class extends globalThis.Request {
+  constructor(input: RequestInfo | URL, init: RequestInit = {}) {
+    const headers = new Headers(init.headers);
+    if (!headers.has("sec-fetch-site")) headers.set("sec-fetch-site", "same-origin");
+    super(input, { ...init, headers });
+  }
+};
+
+
 /**
- * THE REVIEWER'S FIRST VISIT records `viewedAt` and empties the waiting queue in one write, once. The capture queues nothing
- * before it (tool/tests/new-frames.test.mjs), so the marks a canvas collects while it is built never reach the reviewer.
+ * The first visit records `viewedAt` and empties the waiting queue in one write, once. The capture queues nothing
+ * before it (tool/tests/new-frames.test.mjs), so the marks a canvas collects while it is built are never shown.
  */
 describe("firstVisit", () => {
   const file: CanvasCommentFile = { contract: "", updatedAt: "t", comments: [], waiting: { a: "new", b: "changed" } };
@@ -84,16 +94,6 @@ describe("the comments route's first-visit write", () => {
     expect(onDisk("t").viewedAt).toBe(viewedAt);
   });
 
-  it("on the oracle's probe key writes only the probe's file, never the reviewer's", async () => {
-    seed("t", { comments: [], waiting: { a: "new" } });
-    seed("oracle-probe-t", { comments: [] });
-    const before = readFileSync(review("t"), "utf8");
-    await visit("oracle-probe-t");
-    expect(onDisk("oracle-probe-t").viewedAt).toBeTruthy();
-    expect(readFileSync(review("t"), "utf8")).toBe(before);
-    expect(onDisk("t").viewedAt).toBeUndefined();
-  });
-
   it("creates the review file for a canvas opened before anything wrote one", async () => {
     await visit("fresh");
     expect(existsSync(review("fresh"))).toBe(true);
@@ -138,10 +138,10 @@ describe("the client's first-visit calls", () => {
     vi.unstubAllGlobals();
   });
 
-  it("fails quietly where writes are refused (a published canvas) or the request fails", async () => {
+  it("fails quietly where writes are refused or the request fails", async () => {
     const refused = answer(405);
     vi.stubGlobal("fetch", refused);
-    await expect(markViewed("published")).resolves.toBeNull();
+    await expect(markViewed("refused")).resolves.toBeNull();
     expect(refused).toHaveBeenCalledTimes(1);
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error("offline"))));
     await expect(markViewed("offline")).resolves.toBeNull();

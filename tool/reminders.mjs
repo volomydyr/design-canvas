@@ -1,34 +1,38 @@
 /**
- * design-canvas — THE FEW RULES AGENTS DRIFT FROM, SAID AT THE MOMENT OF THE ACTION.
+ * design-canvas — the words shared by the canvas's commands and its hook.
  *
- * Instructions read at the start of a session fade after many tool calls, and the steps that get dropped are the ones that come
- * after a command succeeds: open the pictures, mark the worked comments consumed, run the oracle once, and load the skill
- * at all. Two channels reach an agent at the moment it acts, and this module is the one source of their words:
- *
- *   - `afterCapture` / `afterRound`: lines the canvas's own commands print LAST on success, prefixed `next:`. Every agent reads
- *     a command's output, whatever tool runs it, and most read only its tail, which is why these lines are the last ones.
- *   - `beforeAction`: the context `hook.mjs` adds when a Claude Code agent is about to run a canvas command, with the
- *     rules for THAT command, plus one line when the skill has not been loaded in the session.
- *   - `afterTurn`: the line the end of a turn shows when canvases nobody has open hold out-of-date frames.
+ *   - `canvasCommandsIn` and `skillLoadedIn`: what `hook.mjs` reads to refuse a canvas command in a session that has not loaded the
+ *     skill since its last compaction (`SKILL_LINE`, `SKILL_COMPACTED_LINE` and `otherCopyLine` are the refusal's words).
+ *   - `undrainedIn` and `undrainedByCause`: the notes a capture leaves waiting on the agent, one list for every tool.
+ *   - `isRouteFile`: whether a file is a route, whose component is a page (by the stack's extensions when given).
+ *   - `actionsInCommand`, `actionsForEdit` and `ACTION_CHECKLISTS`: which important canvas actions a command or an edit is, and
+ *     the checklist file of each, which `hook.mjs` hands the agent before the action.
  *
  * Nothing here judges or blocks anything. Pure functions, so the tests can call them directly.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import path from "node:path";
 
-const SCRIPT = /\bnode\s+(?:"[^"]*|'[^']*|\S*)design-canvas\/(capture|capture-run|round|check-canvas)\.mjs/g;
+import { SKILL_DIR, TOOL_DIR } from "./project-root.mjs";
+
+/* A canvas command run from the skill (its real folder, or `.../design-canvas/tool/capture.mjs`), or as an older text names it
+   (`design-canvas/capture.mjs`). */
+const SCRIPT = new RegExp(
+  `\\bnode\\s+(?:"[^"]*|'[^']*|\\S*)(?:${TOOL_DIR.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/|design-canvas/(?:tool/)?)(capture|capture-run|round|check-canvas|snap|explore-round|explore-map|option-lint)\\.mjs`,
+  "g",
+);
 const COMMENT_PATCH = /\bcurl\b[^\n]*\/api\/design-canvas\/comments/;
 const IS_PATCH = /(?:-X|--request)\s*['"]?PATCH\b/;
-/* Evidence that the skill itself was read in a session: the line Claude Code puts at the top of a loaded skill (by the Skill tool or
-   the slash command; a call that fails has no such line), or the skill's file read directly. The reminders below never contain
-   either, so they cannot count as a load themselves. */
-const SKILL_LOADED = /Base directory for this skill: [^"\\\n]*\/design-canvas(?![\w-])|design-canvas\/SKILL\.md/;
-
-/** The canvas a command names with `--canvas <slug>`, `--canvas=<slug>` or a route's `?canvas=<slug>`, or a placeholder. */
-export function slugIn(command) {
-  const match = /(?:--canvas[ =]['"]?|[?&]canvas=)([a-z0-9][a-z0-9-]*)/.exec(command);
-  return match ? match[1] : "<slug>";
-}
+/* Evidence that the skill itself was loaded in a session: the line Claude Code puts at the top of a loaded skill (by the Skill tool or
+   the slash command, by its name with or without the plugin's prefix; a call that fails has no such line). It brings the skill's
+   whole text. A load counts only for the folder it names, symlinks resolved, so the folder's own name decides nothing: a copy cloned
+   under any name loads, and a load of another installed copy is not a load of this one. Reading SKILL.md with the Read tool counts
+   too, once the lines the Reads returned reach the file's last line (`skillReadOf`, `linesOf`, read by hook.mjs); that takes the
+   Reads' results, so it is judged across a transcript rather than in one text. The words in this file never contain the line, so
+   they cannot count as a load themselves. */
+const BASE_LINE = /Base directory for this skill: ([^"\\\n]+)/g;
 
 /** Which canvas commands a shell command runs, in order, each once. */
 export function canvasCommandsIn(command) {
@@ -38,73 +42,182 @@ export function canvasCommandsIn(command) {
   return found;
 }
 
-/** Does this transcript text show the skill being loaded? */
-export const skillLoadedIn = (text) => SKILL_LOADED.test(text);
-
-const RULES = {
-  capture: (slug) =>
-    `Canvas capture: name the frames whose picture should change (--only <ids>); with no list it recaptures what changed, --all ` +
-    `recaptures everything and is only for proving a whole canvas. Before you report: open every changed picture and hold it ` +
-    `against its label, mark the comments you worked consumed (node design-canvas/drain.mjs --canvas ${slug} --ids <ids>), then run ` +
-    `check-canvas.mjs once. round.mjs --canvas ${slug} --only <ids> --drain <comment ids> does all of it in one command.`,
-  round: () =>
-    `Canvas round: --drain names the comments you worked, and a comment that asks something gets its answer in the record ` +
-    `(drain.mjs --answer-file <a file holding it>). After the round, open the contact sheet it prints, read every flagged frame, then report per comment id.`,
-  "check-canvas": () =>
-    `Canvas oracle: run it once per round, after the capture and the drain, not after each fix. Its last line is the verdict: ` +
-    `read that line, not the green lines above it.`,
-  "comment-patch": (slug) =>
-    `Canvas comments: mark worked comments with node design-canvas/drain.mjs --canvas ${slug} --ids c1,c2, which names any id it ` +
-    `cannot find; a comment that asks something gets its answer in the record with --answer-file <a file holding it>.`,
+const resolved = (at) => {
+  try {
+    return realpathSync(at);
+  } catch {
+    return path.resolve(at);
+  }
 };
-RULES["capture-run"] = RULES.capture;
+/** The skill folder this file belongs to, symlinks resolved: the one copy whose loads count for its hook. */
+export const OWN_SKILL = resolved(SKILL_DIR);
 
-const SKILL_LINE =
-  "The design-canvas skill has not been loaded in this session. Load it before more canvas work: its review round (step 8 of " +
-  "the skill) and its traps decide how this command is used.";
+/** The skill folders a transcript text shows loaded, in order, each resolved, from the base directory line. Nothing is said about whose they are. */
+export function skillLoadsIn(text) {
+  return [...String(text).matchAll(BASE_LINE)].map((match) => resolved(match[1].trim()));
+}
+
+/** The skill folder a Read's input reads the SKILL.md of, resolved, or null. */
+export function skillReadOf(input) {
+  const file = input?.file_path;
+  return typeof file === "string" && path.basename(file) === "SKILL.md" ? resolved(path.dirname(file)) : null;
+}
+
+/** The first and last line numbers a Read's result shows (`  12\tline` or `  12→line`), or null when it shows none. */
+export function linesOf(result) {
+  const numbers = [...String(result ?? "").matchAll(/(?:^|\n)\s*(\d+)(?:\t|→)/g)].map((match) => Number(match[1]));
+  return numbers.length > 0 ? [Math.min(...numbers), Math.max(...numbers)] : null;
+}
+
+/** How many lines a skill folder's SKILL.md has, or null when it cannot be read. */
+export function skillLines(folder) {
+  try {
+    return readFileSync(path.join(folder, "SKILL.md"), "utf8").replace(/\n$/, "").split("\n").length;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `ranges` ([from, to] pairs of line numbers) cover lines 1 to `last`. */
+export function covers(ranges, last) {
+  let reached = 0;
+  for (const [from, to] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    if (from > reached + 1) return false;
+    reached = Math.max(reached, to);
+  }
+  return reached >= last;
+}
+
+/** Parts of 400 lines to read a file of `last` lines in: "lines 1 to 400, 401 to 800, 801 to 1042". */
+export function readParts(last, size = 400) {
+  const parts = [];
+  for (let from = 1; from <= last; from += size) parts.push(`${from === 1 ? "lines " : ""}${from} to ${Math.min(last, from + size - 1)}`);
+  return parts.join(", ");
+}
+
+/** What counts as reading a copy's SKILL.md, in words: to its last line, in parts when the reading tool cuts it. */
+const readWords = (root) => {
+  const file = path.join(resolved(root), "SKILL.md");
+  const last = skillLines(resolved(root));
+  return last
+    ? `load it with the Skill tool, or read ${file} to its last line (line ${last}), in parts if the reading tool cuts it: ${readParts(last)}`
+    : `load it with the Skill tool, or read ${file} to its last line, in parts if the reading tool cuts it`;
+};
+
+/** Does this transcript text show the skill at `root` (this copy by default) being loaded? */
+export const skillLoadedIn = (text, root = OWN_SKILL) => {
+  const own = resolved(root);
+  return skillLoadsIn(text).includes(own);
+};
+
+/* A folder holding a copy of this skill, told by the skill's own files rather than by its name: another skill's load is no copy. */
+export const isCanvasSkill = (folder) => existsSync(path.join(folder, "tool", "hook.mjs")) && existsSync(path.join(folder, "scripts", "install-canvas.mjs"));
+
+/** A load of another installed copy of this skill in this text: its folder, or null. Another skill's load is not one. */
+export const otherSkillIn = (text, root = OWN_SKILL) => {
+  const own = resolved(root);
+  return skillLoadsIn(text).findLast((folder) => folder !== own && isCanvasSkill(folder)) ?? null;
+};
+
+export const SKILL_LINE =
+  "The design-canvas skill has not been loaded in this session, and its review round (step 8 of the skill) and its traps decide " +
+  `how this command is used. Before more canvas work, ${readWords(OWN_SKILL)}.`;
+
+export const SKILL_COMPACTED_LINE =
+  "This session was compacted since the design-canvas skill was loaded, and a compaction keeps only the start of the skill. Load " +
+  "it again before more canvas work: its review round (step 8 of the skill) and its traps decide how this command is used.";
+
+/** The refusal when the session loaded another installed copy of the skill, not the one this project's canvas runs from. */
+export const otherCopyLine = (other, root = OWN_SKILL) =>
+  `This session loaded the design-canvas skill from another folder (${other}), and this project's canvas runs from ${resolved(root)}. ` +
+  `Its review round (step 8 of the skill) and its traps decide how this command is used. Before more canvas work, ${readWords(root)}.`;
+
+/* ------------------------------------------------------------------ the action checklists */
 
 /**
- * The context for a Claude Code PreToolUse input, or null when the action is not a canvas command.
- * `skillLoaded` is whether the session's transcript shows the skill being loaded.
+ * The important canvas actions, each with its checklist in the skill's `references/actions/` folder. Before one runs, the hook
+ * hands its checklist to the agent as context (never a refusal), once per kind in a session and once more after each
+ * compaction, so the skill's rules for that action arrive with it.
  */
-export function beforeAction(input, { skillLoaded = true } = {}) {
-  if (input?.tool_name !== "Bash") return null;
-  const command = input.tool_input?.command;
-  if (typeof command !== "string") return null;
-  const commands = canvasCommandsIn(command);
-  if (commands.length === 0) return null;
-  const slug = slugIn(command);
-  /* capture and capture-run share one text: said once. */
-  const texts = [...new Set(commands.map((one) => RULES[one](slug)))];
-  return [...(skillLoaded ? [] : [SKILL_LINE]), ...texts].join("\n");
+export const ACTION_CHECKLISTS = {
+  round: "round.md",
+  snap: "snap.md",
+  "explore-round": "explore-round.md",
+  drain: "drain.md",
+  "explore-map": "explore-map.md",
+  "explore-done": "explore-done.md",
+  "review-build": "review-build.md",
+  declaration: "declaration.md",
+  "question-map": "question-map.md",
+  option: "option.md",
+};
+
+/* One of the action scripts, by any path that names the skill's tool folder (this one, a `design-canvas/` or
+   `design-canvas/tool/` folder, or the skill folder's variable). */
+const ACTION_SCRIPT = new RegExp(
+  `\\bnode\\s+(?:"[^"]*|'[^']*|\\S*)(?:${TOOL_DIR.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/|design-canvas/(?:tool/)?|\\$\\{?CLAUDE_SKILL_DIR\\}?/tool/)(round|capture|snap|explore-round|drain|explore-map|review-build)\\.mjs\\b`,
+  "g",
+);
+const READ_ONLY = /(?:^|\s)--(?:list|print|check|plan|dry-run)(?=[\s=]|$)/;
+const flag = (args, name) => new RegExp(`(?:^|\\s)--${name}(?=[\\s=]|$)`).test(args);
+
+/** The actions one script run takes, judged by its own arguments. */
+function actionsOf(script, args) {
+  if (READ_ONLY.test(args)) return [];
+  if (script === "round" || script === "capture") return ["round"];
+  if (script === "snap") return [flag(args, "explore") ? "explore-round" : "snap"];
+  if (script === "explore-round") return ["explore-round"];
+  if (script === "drain") return flag(args, "ids") || flag(args, "all") ? ["drain"] : [];
+  if (script === "review-build") return ["review-build"];
+  const found = [];
+  if (["next-round", "remove", "remove-frame"].some((name) => flag(args, name))) found.push("explore-map");
+  if (flag(args, "done") || flag(args, "retire")) found.push("explore-done");
+  return found;
 }
 
-/** Up to `max` items, then how many more. */
-const some = (items, max) => (items.length > max ? `${items.slice(0, max).join(", ")} and ${items.length - max} more` : items.join(", "));
+/** The important actions a shell command runs, in order, each once. */
+export function actionsInCommand(command) {
+  const text = String(command ?? "");
+  const found = [];
+  for (const match of text.matchAll(ACTION_SCRIPT)) {
+    /* The script's own arguments: up to the next command of the line. */
+    const rest = text.slice(match.index + match[0].length);
+    const end = rest.search(/[;&|\n]/);
+    for (const action of actionsOf(match[1], end === -1 ? rest : rest.slice(0, end))) if (!found.includes(action)) found.push(action);
+  }
+  return found;
+}
 
 /**
- * The `next:` lines a successful capture prints last.
- *   files      the pictures this run wrote, relative to the project (design-canvas/shots/<slug>/<file>)
- *   undrained  ids of comments whose frame picture changed (stale) and that are not marked consumed
- *   oracle     false when the caller runs the oracle itself
+ * The important actions an edit of this file is, by its path relative to the project. `optionExt` is the extension of the
+ * project's option files (`stackFacts(root).optionExt` in closure.mjs): `.tsx`, today's, unless a stack names another.
  */
-export function afterCapture({ slug, files = [], undrained = [], oracle = true }) {
-  if (files.length === 0) return [];
-  const lines = [`next: open the ${files.length} picture(s) this capture wrote and hold each against its label before you report: ${some(files, 4)}`];
-  const one = undrained.length === 1;
-  if (undrained.length > 0)
-    lines.push(
-      `next: ${some(undrained, 8)} ${one ? "sits" : "sit"} on a frame whose picture changed and ${one ? "is" : "are"} not consumed; if you ` +
-        `worked ${one ? "it" : "them"}: node design-canvas/drain.mjs --canvas ${slug} --ids ${undrained.filter((id) => /^c\d+$/.test(id)).join(",") || "<their ids>"} (add --answer-file <a file holding the answer> for a question)`,
-    );
-  if (oracle) lines.push(`next: run the oracle once, after the drain: node design-canvas/check-canvas.mjs --canvas ${slug}`);
-  return lines;
+export function actionsForEdit(rel, { optionExt = ".tsx" } = {}) {
+  const file = String(rel ?? "");
+  if (/^design-canvas\/project\/(?:flows|canvases\/[^/]+)\.ts$/.test(file)) return ["declaration"];
+  if (/^design-canvas\/project\/explore\/[^/]+\/(?:map|directions)\.json$/.test(file)) return ["question-map"];
+  const option = optionExt === ".tsx" ? /^design-canvas\/project\/explore\/[^/]+\/[^/]+\/[^/]+\.tsx$/ : new RegExp(`^design-canvas/project/explore/[^/]+/[^/]+/[^/]+${String(optionExt).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+  if (option.test(file)) return ["option"];
+  return [];
 }
 
-/** The `next:` line a round prints just above its verdict, when it built a contact sheet. */
-export function afterRound({ sheet }) {
-  return sheet ? [`next: open ${sheet} and read every flagged frame before you report, per comment id`] : [];
-}
+const ROUTE_FILE =/(?:^|\/)(?:page|layout|template|loading|error|global-error|not-found|default|route)\.(?:tsx|jsx)$/;
+/* Route files of the other web stacks, by the extension that names the stack: SvelteKit's `+page`, `+layout` and `+error`; a Vue
+   app's pages, views and layouts folders (Nuxt and the Vue Router habit); every page of a plain app. */
+const STACK_ROUTES = {
+  ".svelte": /(?:^|\/)\+(?:page|layout|error)(?:@[^/]*)?\.svelte$/,
+  ".vue": /(?:^|\/)(?:pages|views|layouts)\/(?:[^/]+\/)*[^/]+\.vue$/,
+  ".html": /\.html$/,
+};
+/**
+ * Is this a route file? Its component is a page, not a part to reuse. `exts` are the project's extra source extensions
+ * (`stackFacts(root).sourceExts`); with none, Next's file names only, as today. A native app's routes come from its adapter.
+ */
+export const isRouteFile = (rel, exts = []) => {
+  const file = String(rel);
+  if (ROUTE_FILE.test(file)) return true;
+  return exts.some((ext) => STACK_ROUTES[ext]?.test(file) && !(ext === ".html" && /\.component\.html$/.test(file)));
+};
 
 /** The notes a capture leaves waiting on the agent: stale (the picture under them changed) and not consumed. Verdicts never count. */
 export const undrainedIn = (comments) =>
@@ -125,15 +238,4 @@ export function undrainedByCause(comments, shots) {
     (Number.isFinite(taken) && Number.isFinite(written) && taken > written ? out.recaptured : out.inherited).push(one.id);
   }
   return out;
-}
-
-/**
- * The one line the end of a turn shows when canvases that are not open hold out-of-date frames, or null. Those frames refresh
- * when their canvas is opened, so there is nothing to ask anyone. `elsewhere` is [{ slug, count }].
- */
-export function afterTurn({ elsewhere = [] }) {
-  const total = elsewhere.reduce((sum, one) => sum + one.count, 0);
-  if (total === 0) return null;
-  const list = elsewhere.map((one) => `${one.slug} ${one.count}`).join(", ");
-  return `design-canvas: ${total} frame(s) on canvases not open now are out of date (${list}); each canvas refreshes when it is opened`;
 }

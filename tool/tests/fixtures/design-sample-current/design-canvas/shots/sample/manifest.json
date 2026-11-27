@@ -1,0 +1,301 @@
+{
+  "contract": "design-canvas/shots@1",
+  "capturedAt": "2026-09-23T12:00:00.000Z",
+  "viewport": {
+    "w": 1440,
+    "h": 900
+  },
+  "shots": [
+    {
+      "screenId": "welcome",
+      "url": "http://localhost:4100/welcome",
+      "file": "design-canvas/shots/sample/welcome.webp",
+      "w": 1440,
+      "h": 900,
+      "bytes": 8628,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "083602407b97a8ae",
+      "origins": [
+        {
+          "to": "sign-in",
+          "origin": "Sign in",
+          "x": 820,
+          "y": 440,
+          "w": 160,
+          "h": 44
+        }
+      ],
+      "small": {
+        "w": 360,
+        "h": 225
+      }
+    },
+    {
+      "screenId": "sign-in",
+      "url": "http://localhost:4100/sign-in",
+      "file": "design-canvas/shots/sample/sign-in.webp",
+      "w": 1440,
+      "h": 900,
+      "bytes": 6232,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "22a40f6d6c450403",
+      "small": {
+        "w": 360,
+        "h": 225
+      }
+    },
+    {
+      "screenId": "sign-in-error",
+      "url": "http://localhost:4100/sign-in?canvas=error",
+      "file": "design-canvas/shots/sample/sign-in-error.webp",
+      "w": 1440,
+      "h": 900,
+      "bytes": 7252,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "10e139b8a2e41248",
+      "small": {
+        "w": 360,
+        "h": 225
+      }
+    },
+    {
+      "screenId": "home",
+      "url": "http://localhost:4100/home",
+      "file": "design-canvas/shots/sample/home.webp",
+      "w": 1440,
+      "h": 900,
+      "bytes": 9340,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "619a8d027cc8786a",
+      "small": {
+        "w": 360,
+        "h": 225
+      },
+      "parts": {
+        "button": [
+          {
+            "x": 40,
+            "y": 120,
+            "w": 120,
+            "h": 40
+          }
+        ],
+        "icon-button": [
+          {
+            "x": 180,
+            "y": 120,
+            "w": 40,
+            "h": 40
+          }
+        ]
+      }
+    },
+    {
+      "screenId": "item-list",
+      "url": "http://localhost:4100/items",
+      "file": "design-canvas/shots/sample/item-list.webp",
+      "w": 1440,
+      "h": 900,
+      "bytes": 7430,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "d93aff91d8d3a2de",
+      "small": {
+        "w": 360,
+        "h": 225
+      },
+      "parts": {
+        "button": [
+          {
+            "x": 40,
+            "y": 120,
+            "w": 120,
+            "h": 40
+          }
+        ],
+        "icon-button": [
+          {
+            "x": 180,
+            "y": 120,
+            "w": 40,
+            "h": 40
+          }
+        ]
+      }
+    },
+    {
+      "screenId": "item-list-empty",
+      "url": "http://localhost:4100/items?canvas=empty",
+      "file": "design-canvas/shots/sample/item-list-empty.webp",
+      "w": 1440,
+      "h": 900,
+      "bytes": 6774,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "No items yet",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "5a2c461d05486c24",
+      "small": {
+        "w": 360,
+        "h": 225
+      }
+    },
+    {
+      "screenId": "item-detail",
+      "url": "http://localhost:4100/items/1",
+      "file": "design-canvas/shots/sample/item-detail.webp",
+      "w": 1440,
+      "h": 1200,
+      "bytes": 9074,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "642b1576f9a39853",
+      "wholePage": true,
+      "small": {
+        "w": 360,
+        "h": 300
+      }
+    },
+    {
+      "screenId": "item-edit",
+      "url": "http://localhost:4100/items/1/edit",
+      "file": "design-canvas/shots/sample/item-edit.webp",
+      "w": 1440,
+      "h": 900,
+      "bytes": 6114,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "9529b85c791339f8",
+      "small": {
+        "w": 360,
+        "h": 225
+      }
+    },
+    {
+      "screenId": "item-list-phone",
+      "url": "http://localhost:4100/items",
+      "file": "design-canvas/shots/sample/item-list-phone.webp",
+      "w": 390,
+      "h": 844,
+      "bytes": 4142,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "92e807f7c56d879a",
+      "small": {
+        "w": 98,
+        "h": 211
+      }
+    },
+    {
+      "screenId": "list-cards",
+      "url": "http://localhost:4100/items?canvas=cards",
+      "file": "design-canvas/shots/sample/list-cards.webp",
+      "w": 1440,
+      "h": 900,
+      "bytes": 7194,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "bcee61ce9c99667e",
+      "small": {
+        "w": 360,
+        "h": 225
+      },
+      "today": "item-list"
+    },
+    {
+      "screenId": "list-compact",
+      "url": "http://localhost:4100/items?canvas=compact",
+      "file": "design-canvas/shots/sample/list-compact.webp",
+      "w": 1440,
+      "h": 900,
+      "bytes": 8428,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "a758673cbf4008d8",
+      "small": {
+        "w": 360,
+        "h": 225
+      },
+      "today": "item-list"
+    }
+  ]
+}

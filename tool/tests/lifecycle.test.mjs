@@ -1,12 +1,12 @@
 /**
  * Tests for the one promise `browser-lifecycle.mjs` makes: a browser a tool opens does not outlive the tool, however the tool
- * ends. "However" is the point, so most of these END a real process in a real way (SIGKILL, SIGTERM, SIGINT, a normal exit)
+ * ends. "However" is the point, so most of these end a real process in a real way (SIGKILL, SIGTERM, SIGINT, a normal exit)
  * and then look at the process table.
  *
  *   node --test tool/tests/lifecycle.test.mjs
  *
- * WITHOUT A BROWSER. The browser is a stand-in: a detached node process leading its own process group and carrying the flag
- * Playwright launches Chromium with (`--remote-debugging-pipe`), which is what the lifecycle recognises a browser by. That runs
+ * Without a browser: the browser is a stand-in, a detached node process leading its own process group and carrying the flag
+ * Playwright launches Chromium with (`--remote-debugging-pipe`), which is what the lifecycle recognizes a browser by. That runs
  * anywhere, with no Playwright. The test under "in a browser" launches the real thing through `launchTracked`, on the bundled
  * Chromium and on installed Chrome, and needs Playwright, which a project carries and the skill does not:
  *
@@ -14,8 +14,6 @@
  *
  * The real-Chrome case is the one that matters most: measured with bare Playwright, a tool killed with SIGKILL leaves the bundled
  * Chromium to exit on its own and leaves installed Chrome running for good.
- *
- * NOT INSTALLED into a project: the installer copies only the files it lists.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -127,7 +125,7 @@ function start(file) {
   });
 }
 
-/* ------------------------------------------------------------------ recognising a browser */
+/* ------------------------------------------------------------------ recognizing a browser */
 
 test("parsePs reads pid, parent, group and the whole command, spaces included", () => {
   const rows = parsePs("  12   1  12 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --remote-debugging-pipe\n 13 12 12 helper --type=renderer\nnot a row\n");
@@ -199,7 +197,7 @@ test("a round that is sent SIGTERM passes it to its child tool, waits for it, an
 
 test("a round that is SIGKILLed still takes its child tool's browser with it", async () => {
   const one = await start(writeHost(scratch(), "parent"));
-  /* The host that printed FAKE is the CHILD (the parent runs it and prints nothing): its parent is the round. */
+  /* The host that printed FAKE is the child (the parent runs it and prints nothing): its parent is the round. */
   const round = Number(execFileSync("ps", ["-o", "ppid=", "-p", String(one.hostPid)], { encoding: "utf8" }).trim());
   assert.ok(round > 1 && alive(round));
   process.kill(round, "SIGKILL");
@@ -262,7 +260,9 @@ setInterval(() => {}, 1000);`,
   assert.ok(alive(one.fake));
   assert.ok(await until(() => one.output().includes("OPTIONS ")));
   const options = JSON.parse(/OPTIONS (.*)/.exec(one.output())[1]);
-  assert.deepEqual(options, { channel: "chrome", handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }, "the caller's options are kept and Playwright's handlers are off");
+  const { args = [], ...rest } = options;
+  assert.deepEqual(rest, { channel: "chrome", handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }, "the caller's options are kept and Playwright's handlers are off");
+  assert.deepEqual(args, [`--design-canvas-run=${one.hostPid}`], "and the browser carries the run's mark (`leftoverBrowsers`)");
   process.kill(one.hostPid, "SIGTERM");
   await one.ended();
   assert.ok(await until(() => !alive(one.fake)));

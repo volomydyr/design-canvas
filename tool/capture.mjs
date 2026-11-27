@@ -2,74 +2,88 @@
 /**
  * design-canvas — the capture pipeline. This is where the canvas gets its pictures.
  *
- *   node design-canvas/capture.mjs --canvas <slug> [--only home,empty-list] [--all] [--url <address>] [--lanes <n>] [--first <ids>]
+ *   node <skill>/tool/capture.mjs --canvas <slug> [--only home,empty-list] [--all] [--url <address>] [--lanes <n>] [--first <ids>]
+ *     [--within <ids>]
  *
  * The address, the saved session, the browser and the login route come from design-canvas/settings.json; `--url` and the other
  * flags override it for one run (a production build is always captured at a port of its own). Changed frames only by default
  * (the stamp, below); `--all` captures every frame. `--lanes <n>` (or `CANVAS_LANES`) is how many frames are photographed at
- * once, 6 unless said (`capture-run.mjs` asks for 8 against its build, the background recapture 2 for a large set), 1 to 16.
- * `--first <ids>` photographs those frames before the rest of the selection. `--no-network-wait` switches off the wait for a page's data (`NETWORK_WAIT`). What a screen's
+ * once, 6 unless said (`capture-run.mjs` asks for 8 against its build, `recapture.mjs` 2 for a large set), 1 to 16.
+ * `--first <ids>` photographs those frames before the rest of the selection. `--within <ids>` is the run's scope: every frame it
+ * selects (`--only`, the changed ones, `--all`, the ones a previous run left failed) is one of those, and the canvas's other
+ * pictures and their owed retakes are left as they are; an exploration round passes its own frames, so it never retakes the
+ * frames the canvas groups. `--no-network-wait` switches off the wait for a page's data (`NETWORK_WAIT`). What a screen's
  * `network` rules do is in `network.mjs`, its `steps` in `steps.mjs`, and what a picture must not replace in `shot-guard.mjs`.
  *
  * The canvas draws pictures rather than live pages because dozens of live pages on one surface cannot be panned smoothly. So
- * everything a live page could show is PROVED HERE, at the moment the shutter opens, in this order:
+ * everything a live page could show is proved here, at the moment the shutter opens, in this order:
  *
- *   1. LOADED       the document is complete, has rendered text, its fonts are loaded, and every image in the shot has
+ *   1. Loaded       the document is complete, has rendered text, its fonts are loaded, and every image in the shot has
  *                   finished, in the frames the page mounts of its own too.
- *   2. FINISHED     every animation and transition that ends has ended; only the ones that never end are paused.
- *   3. FROZEN       a stylesheet pins everything and every video is paused, so nothing moves between the next two steps.
- *   4. TRUE         every claim the screen declares is in the page, across all its frames.
- *   5. STABLE       two consecutive captures come out BYTE FOR BYTE IDENTICAL. A page still loading or moving cannot.
+ *   2. Finished     every animation and transition that ends has ended; only the ones that never end are paused.
+ *   3. Frozen       a stylesheet pins everything and every video is paused at its first frame, so nothing moves between the
+ *                   next two steps and an unchanged page draws the same picture on every capture.
+ *   4. True         every claim the screen declares is in the page, across all its frames.
+ *   5. Stable       two consecutive captures come out byte for byte identical. A page still loading or moving cannot.
  *
  * All of it is written into `shots/<slug>/manifest.json` beside the images. WebP through Chromium's own encoder
  * (`Page.captureScreenshot`), about a tenth of a PNG's size.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
+import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
-
-import {
-  checkLoginRedirect,
-  clickDismissals,
-  closeBrowser,
-  die,
-  forbidRemedy,
-  guardCrashes,
-  hideDevOverlay,
-  launchBrowser,
-  loadDismissals,
-  openContext,
-  requireStorageState,
-  SETUP_EXIT,
-  seedDismissals,
-  stableShot,
-} from "./browser-guards.mjs";
+import { routeStaticFiles } from "./static-files.mjs";
+import { pageBrowser } from "./page-engine.mjs";
+import { isWebKitPage, webkitShot } from "./webkit-shot.mjs";
+import { checkLoginRedirect, clickDismissals, closeBrowser, deadRedirectLine, die, forbidRemedy, guardCrashes, hmrSocketPattern, launchBrowser, loadDismissals, openContext, requireStorageState, SETUP_EXIT, seedDismissals } from "./browser-guards.mjs";
 import { requireAppAnswers } from "./app-reachable.mjs";
+import { checkAppHealth, stopClause } from "./app-health.mjs";
+import { leftoverBrowsers, markProject } from "./browser-lifecycle.mjs";
+import { devCommand, serverMode } from "./dev-server.mjs";
 import { filesReachedFrom } from "./closure.mjs";
-import { applyMoves, declaredFrames, markStale, planPins, planSummary, refusalLines } from "./comment-integrity.mjs";
+import { pinnedState, sourceStamp } from "./pin-stamp.mjs";
+import { applyMoves, declaredFrames, markStale, planPins, planSummary, recordKept, refusalLines } from "./comment-integrity.mjs";
+import { domSlots, handedOverNotes, mapFile, readMap, removedQuestions } from "./explore-map.mjs";
+import { emptyCanvasLines } from "./explorer-removals.mjs";
 import { screensFor } from "./dump-screens.mjs";
-import { markUnproven } from "./live-pass.mjs";
-import { afterCapture, undrainedIn } from "./reminders.mjs";
-import { applyNetwork, describeHits, hasNetwork, LONG_LIVED_MS, mergeNetwork, parseNetwork, QUIET_CAP_MS, QUIET_MS, unmetClaim } from "./network.mjs";
+import { globalInputs, markRetaken } from "./live-pass.mjs";
+import { applyNetwork, describeHits, hasNetwork, isGraphqlUrl, LONG_LIVED_MS, mergeNetwork, operationsOf, parseNetwork, QUIET_CAP_MS, QUIET_MS, unmatchedRuleLines } from "./network.mjs";
+import { causeLine, createBreaker, devOnlyLine, FULL_WAITS_ENV, FULL_WAITS_FLAG, meetsCause, ONE_CAUSE_EXIT, otherServer, STEPS_NO_CHANGE, STILL_MS, stillReason } from "./capture-breaker.mjs";
 import { nextBases, releaseRetired } from "./parity.mjs";
 import { recordToday } from "./preflight-rules.mjs";
-import { loadSettings, requireAppUrl } from "./project-settings.mjs";
-import { brokenImagesVerdict, brokenShot, textLength } from "./shot-guard.mjs";
-import { cssLocator, isCssTarget, parseSteps, runSteps, StepError, SURFACE_TEXT } from "./steps.mjs";
-import { CONTROLS, FLAG_PCT, removedControls, removedLines, reportVisualChange, WORDS } from "./visual-delta.mjs";
-import { classifyFrames, nextWaiting, sayFrames } from "./new-frames.mjs";
-import { commentPaths, commitHistory, readCommentFile, writeCommentFile } from "./core/comment-file.mjs";
-import { declStamp, lockHolder, takeLock } from "./recapture.mjs";
+import { appAddress, appsUsed, drawnFromOtherApp, frameBase, loadSettings, requireAppUrl, unknownApps } from "./project-settings.mjs";
+import { brokenImagesVerdict } from "./shot-guard.mjs";
+import { checkWhenDrawn } from "./option-mark.mjs";
+import { catchMoment, describeStep, fleetingProblem, parseSteps, readClaims, runSteps, stillness, StepError, TIMER_ERAS, WATCH_STILL, wholePageOf } from "./steps.mjs";
+import { FLAG_PCT, removedControls, removedLines, reportVisualChange, sameLookGroups } from "./visual-delta.mjs";
+import { classifyFrames, confirmable, nextWaiting, sayFrames, sayShared } from "./new-frames.mjs";
+import { keepPrevious } from "./previous-pictures.mjs";
+import { coreFile, projectFrom, toolCommand } from "./project-root.mjs";
+import { asksForOption, fromOtherApp, lockHolder, pictureStamp, takeLock } from "./recapture.mjs";
+import { optionOf as optionOfRoute } from "./check-canvas.mjs";
+import { gatesFor, owedFirst, paceLine, readRun, recordRun, takeOwedFirst } from "./capture-gates.mjs";
+import { currentKit } from "./round-prints.mjs";
+import { adapterFor, pageAddressOf } from "./platforms/index.mjs";
+import { routeFiles } from "./explore-pages.mjs";
+import { bundleRuntime, drawnPartsOptions, frameClock, frameStorage, runtimeParts, runtimeScript, STATES_FILE, touchContext, touchOf } from "./runtime-bundle.mjs";
+import { optionOf, parseClock } from "./runtime/canvas-runtime.js";
+import { reportStep } from "./agent-status.mjs";
+import { EAGER, exploredHolds, frameStamp, HOLD_SLOW_TIMERS, LOAD_TIMEOUT_MS, LOADED, LOADING_CEILING_MS, LOADING_IDLE_MS, LOADING_MARKS, loadingState, MAX_PAGE_H, nearlyEmpty, otherStates, pageLength, pageOf, pictureParts, QUALITY, QUICK_MOTION, readHandOver, runtimeSources as runtimeSourcesOf, settle, shootFrame, shotEntry, shotProblems, SLOW_TIMER_MS, VISIBLE_LOADING, WATCH_CHANGES } from "./shoot.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-/** The project root. `HERE` is `design-canvas/`. */
-const ROOT = path.join(HERE, "..");
+/** The project (`--project`, else the git top of the working directory) and its `design-canvas/` folder. */
+const { root: ROOT, canvasDir: CANVAS_DIR } = projectFrom();
+await (await import("../scripts/catch-up.mjs")).startOfRun({ who: "capture", root: ROOT });
+/* The kit the app compiles, current before anything is photographed, as in a round (`currentKit`); `--plan` only reads. */
+if (!process.argv.includes("--plan")) {
+  const left = await currentKit({ root: ROOT, say: (line) => console.log(line) });
+  if (left.length > 0) die("capture", left.join("\n"));
+}
+const { commentPaths, commitHistory, integrityProblem, keepPictures, readCommentFile, withCommentLock, writeCommentFile } = await import(pathToFileURL(coreFile("comment-file.mjs")).href);
 
 /**
- * WHICH CANVAS (`--canvas <slug>`, `main` by default). The slug namespaces the pictures, the manifest the orphans are pruned
+ * Which canvas (`--canvas <slug>`, `main` by default). The slug namespaces the pictures, the manifest the orphans are pruned
  * against, and the comment file: two canvases sharing one folder would delete each other's frames as orphans.
  */
 const canvasSlug = (() => {
@@ -77,209 +91,239 @@ const canvasSlug = (() => {
   return at >= 0 ? process.argv[at + 1] : "main";
 })();
 
-const SHOTS = path.join(HERE, "shots", canvasSlug);
+const SHOTS = path.join(CANVAS_DIR, "shots", canvasSlug);
 
 /* This canvas's review file and its pictures (`core/comment-file.mjs`). Every write of it in this run is one, at the end
    (`saveComments`), and goes through the same module as the route's, history included. */
-const REVIEW = commentPaths(HERE, canvasSlug);
+const REVIEW = commentPaths(CANVAS_DIR, canvasSlug);
 const COMMENT_IMAGES = REVIEW.images;
 
 /**
- * A COMMENT GOES WITH THE SCREEN IT POINTS AT. The orphan prune already deletes the picture and the manifest
- * entry; this is the third thing that was supposed to go with them and never did.
+ * A spent verdict goes with the screen it points at, as the orphan prune does with the picture and the manifest entry:
+ * a verdict on a frame that is gone cannot be drawn or approved, yet Clear All would still count it (trap 25).
  *
- * What that cost: retiring an exploration round deleted its options from the declaration, so the frames went,
- * the shots went — and the verdicts left on those frames stayed in the comment file forever. They could not be
- * drawn (no frame), could not be approved (approval is a press on a pin), and were counted by nothing, because
- * the canvas filters them out of every view on purpose. The only thing in the product that could still see them
- * was the arming step of Clear All, which reads the raw array, so it counted far more than the hand-off said.
- * A comment attached to something that was deleted is deleted with it.
+ * A note is never swept: `canvas-view.tsx` counts an unread note whether or not its frame survives, because a comment
+ * whose screen is gone is still feedback.
  *
- * AN UNREAD NOTE IS NOT SWEPT, AND THAT EXCEPTION IS LOAD-BEARING. `canvas-view.tsx` counts an unread note
- * whether or not its frame survives, because a comment whose screen is gone is still feedback — the rule was
- * written after two real notes about deleted options stopped being handed off and the canvas showed nothing to
- * hand over at all. Unread words survive their screen and keep travelling until an agent drains them.
+ * The route commits every write to `design-canvas/comments/.history`, so a swept record is one `git log -p` away.
  *
- * WHERE THEY GO. The route commits every write to `design-canvas/comments/.history`, so a swept record is one
- * `git log -p` away rather than gone.
- *
- * A FUNCTION, AND CALLED FROM BOTH EXITS, because the no-op exit is where this class of bug lives. The orphan
- * prune had to learn the same thing: the pruning sat at the end of a run, so a capture where nothing had
- * changed skipped it, and a screen that left the declaration kept its picture forever. A run that captures
- * nothing still has to clean up after a declaration that did change — that is exactly when a screen was
- * deleted and nothing else was touched.
+ * Called from both exits: a run that captures nothing still cleans up after a declaration that changed.
  */
 function sweepAnsweredComments(comments, declaredIds) {
   const swept = [];
   const kept = comments.filter((comment) => {
+    /* A note on a question or frame removed on request leaves with it (`planPins`, `removedQuestions`). */
+    if (pinReleased.has(comment.id)) {
+      swept.push(comment.id);
+      return false;
+    }
     const answered = Boolean(comment.consumedAt);
     const verdict = Boolean(comment.kind) && comment.kind !== "note";
     const homeless = !declaredIds.has(comment.screenId);
     /**
-     * A NOTE needs BOTH: answered by an agent AND its screen gone. Either alone is still somebody's turn — an
-     * unread note travels in the hand-off whatever happened to its frame, and an answered one on a live screen
-     * is the reviewer's to approve.
-     *
-     * A VERDICT needs EITHER. Consumed, it is spent by definition; homeless, the option it judged does not
-     * exist, so there is nothing left to build three variations of. That second case is the one that piled up,
-     * because `canvas-view.tsx` already refuses to count it (`spent()`) and nothing ever removed it.
+     * A note is never swept: only Approve deletes one, and the comment integrity rule keeps its frame declared until then.
+     * A verdict goes when it is consumed (spent) or homeless (the option it judged no longer exists).
      */
-    if (!(verdict ? answered || homeless : answered && homeless)) return true;
+    if (!(verdict && (answered || homeless))) return true;
     swept.push(comment.id);
     return false;
   });
   for (const id of swept) {
+    /* A released note's pictures are kept beside the history after the write (`saveComments`), so it can be put back. */
+    if (pinReleased.has(id)) continue;
     /* `c` plus digits is the only id the route mints, and it is the only shape allowed to reach a path here. */
     if (!/^c\d+$/.test(id)) continue;
     const picture = path.join(COMMENT_IMAGES, `${id}.png`);
     if (existsSync(picture)) rmSync(picture);
+    /* The pictures the reviewer attached to it (`<id>-a<n>.<ext>`) go with it. */
+    if (existsSync(COMMENT_IMAGES)) for (const name of readdirSync(COMMENT_IMAGES)) if (new RegExp(`^${id}-a\\d+\\.(?:png|jpg|webp|gif)$`).test(name)) rmSync(path.join(COMMENT_IMAGES, name), { force: true });
   }
   return { kept, swept };
 }
 
 /**
- * THE REVIEW FILE, WRITTEN ONCE PER RUN, from both exits: the re-pins planned before anything was captured, the sweep, the
+ * The review file, written once per run, from both exits: the re-pins planned before anything was captured, the sweep, the
  * stale marks on re-photographed screens (`byScreen`, `rephotographed`) and the waiting queue (`lineage`, `before`,
  * `after`). The file is read again here, so a comment left during the capture is kept. When records move or go, the file
  * as found is committed to the history first, so their words survive in the commit before.
  */
-async function saveComments({ declaredIds, lineage, before, after, byScreen = new Map(), rephotographed = new Set(), identical }) {
+async function saveComments(found) {
+  /* The read and the write under the review file's lock: a comment saved on the page meanwhile waits, and is never overwritten. */
+  return withCommentLock(REVIEW, () => saveCommentsLocked(found));
+}
+
+async function saveCommentsLocked({ declaredIds, lineage, before, after, byScreen = new Map(), rephotographed = new Set(), identical, slight, looks, deltas }) {
   const file = await readCommentFile(REVIEW);
   const { kept, swept } = sweepAnsweredComments(applyMoves(file.comments, pinMoves, pinFrames, pinHashOf), declaredIds);
   /* `byScreen` is the manifest's own map, last write wins, so a screen that needed a second pass answers with its fresh shot. */
   const { comments, flagged } = markStale(kept, { byScreen, rephotographed, moved: movedThisRun });
-  const waiting = nextWaiting({ waiting: file.waiting, frames: lineage, before, after, declared: declaredIds, successors: declaration.successors, identical, viewed: Boolean(file.viewedAt) });
+  const commented = new Set(comments.filter((one) => !one.kind || one.kind === "note").map((one) => one.screenId));
+  const shared = [];
+  /* Frames taken from another app the settings name: their code is not this project's, so a changed picture is their edit. */
+  const foreign = new Set(declared.filter((screen) => screen.app && settings.apps?.[screen.app]).map((screen) => screen.id));
+  /* The group each frame is drawn in: frames whose files cannot be traced share a change only inside one section. */
+  const sections = new Map(declared.map((screen) => [screen.id, screen.flowId]));
+  const waiting = nextWaiting({ waiting: file.waiting, frames: lineage, before, after, declared: declaredIds, successors: declaration.successors, identical, slight, commented, viewed: Boolean(file.viewedAt), shared, foreign, looks, sections, deltas });
+  for (const line of sayShared(shared)) console.log(line);
   const why = [
     pinMoves.length > 0 ? `capture re-pinned ${pinMoves.map((move) => move.id).join(", ")} to their successor frames` : null,
     swept.length > 0 ? `capture swept ${swept.join(", ")}` : null,
     flagged > 0 ? `capture marked ${flagged} stale` : null,
     waiting !== file.waiting ? "capture queued screens for review" : null,
   ].filter(Boolean);
-  if (why.length === 0) return;
+  if (why.length === 0) return shared;
   if (pinMoves.length > 0 || swept.length > 0)
     await commitHistory(REVIEW, `as found, before the capture ${pinMoves.length > 0 ? "re-pinned" : "swept"} it`);
-  await writeCommentFile(REVIEW, { ...file, comments, waiting }, why.join("; "));
+  /* Only notes no Hand Off carried leave by this rule (`planPins`); the writer refuses any other. */
+  await writeCommentFile(REVIEW, { ...file, comments, waiting }, why.join("; "), { removes: { rule: swept.filter((id) => pinReleased.has(id)) } });
+  await keepPictures(REVIEW, swept.filter((id) => pinReleased.has(id)));
   if (flagged > 0) console.log(`\n${flagged} comment(s) marked stale: the screen under them was captured again`);
-  if (swept.length > 0) console.log(`\n${swept.length} answered comment(s) removed with the screen they pointed at: ${swept.join(", ")}`);
+  if (swept.length > 0) console.log(`\n${swept.length} comment(s) removed with the screen they pointed at: ${swept.join(", ")}`);
   if (waiting !== file.waiting) {
     const count = (kind) => Object.values(waiting ?? {}).filter((one) => one === kind).length;
     console.log(`screens waiting for review: ${count("new")} new, ${count("changed")} changed`);
   }
+  return shared;
 }
 
 /**
- * THE ADDRESS the pages are photographed at: `--url`, else the project's dev server from `design-canvas/settings.json`. There is
+ * The address the pages are photographed at: `--url`, else the project's dev server from `design-canvas/settings.json`. There is
  * no default port: an assumed `localhost:3000` is often another app's server.
  */
-const settings = loadSettings(HERE, "capture");
-const base = (argOf("url") ?? requireAppUrl(settings, "capture")).replace(/\/+$/, "");
+const settings = loadSettings(CANVAS_DIR, "capture");
+/**
+ * Device pixels per CSS pixel in every picture (`pictureScale` in settings, 1 by default): 2 photographs real device pixels, for
+ * pictures that stay sharp when a recording zooms in close. The page is laid out exactly as at 1, and the manifest keeps CSS sizes and
+ * boxes; the shot records `scale` so every reader that cuts or compares the picture by those boxes multiplies by it.
+ */
+const PICTURE_SCALE = settings.pictureScale ?? 1;
+const base = appAddress(argOf("url"), settings) ?? requireAppUrl(settings, "capture").replace(/\/+$/, "");
+/* A server grown huge, or a machine deep in memory pressure, makes every frame crawl: one line now, before anything is read or
+   opened (`app-health.mjs`). A capture takes the dev server or a production build, so the fix names both. */
+{
+  const memory = await checkAppHealth({
+    appUrl: base,
+    fix: (found) => `${stopClause(found)} and start it again (a fresh dev server with \`${devCommand(ROOT).command}\`, or a fresh production build through capture-run.mjs)`,
+  });
+  if (memory.problem) die("capture", memory.problem);
+  if (memory.line) console.log(memory.line);
+}
+/* This run's browsers carry the project's mark, and the ones an earlier run of this project left behind are ended
+   (`leftoverBrowsers`, browser-lifecycle.mjs). */
+markProject(ROOT);
+for (const line of leftoverBrowsers({ reap: true }).lines) console.log(line);
+/** Where one frame is photographed: `base`, or the address of the other app it is taken from (`app`, settings `apps`). */
+const baseOf = (screen) => frameBase(screen, { base, settings });
+/* Whether a frame's server compiles a file on its first visit (`serverMode`: Next's hot-reload socket answers), asked once per
+   address and only when a new frame's press fails: a production build or any other server compiles nothing then. */
+const devAnswers = new Map();
+const onDevServer = (screen) => {
+  const at = baseOf(screen);
+  if (!devAnswers.has(at)) devAnswers.set(at, serverMode(at).then((mode) => mode === "dev", () => false));
+  return devAnswers.get(at);
+};
 const only = (argOf("only") ?? "")
   .split(",")
   .map((id) => id.trim())
   .filter(Boolean);
+const within = (argOf("within") ?? "")
+  .split(",")
+  .map((id) => id.trim())
+  .filter(Boolean);
+/* What each shot draws (`drawn-parts.mjs`): every component that drew what, from the component index, whether or not a Design
+   System exists; and, read against the project's photographed Design System once a run, its parts. */
+const partNames = await pictureParts({ root: ROOT, canvasDir: CANVAS_DIR, settings, say: (line) => console.log(line) });
 /**
- * CHANGED FRAMES ONLY, BY DEFAULT. Each shot records a STAMP: a content hash of every project file the screen's `source` entries
+ * The project's platform adapter (tool/platforms/index.mjs): its web stack names the reader of who drew what, the dev overlays, and
+ * whether named states and options reach the page through the canvas runtime. A Next app's stack answers what this file did before.
+ */
+const ADAPTER = await adapterFor(ROOT).catch(() => null);
+const STACK = ADAPTER?.platform === "web" ? (ADAPTER.stack ?? null) : null;
+/**
+ * The stack's hot-reload sockets, closed on every capture page (`hmrSocketPattern` in browser-guards.mjs): a dev server's reload
+ * would redraw a page while it is photographed. Next, and a project with no web stack, are left as they always were.
+ */
+const HMR_SOCKETS = STACK && STACK.kind !== "next" ? hmrSocketPattern(STACK) : null;
+/** A dev server's hot-reload sockets, whatever the stack, which a page's stillness leaves out (`stillness` in steps.mjs). */
+const HMR_ANY = hmrSocketPattern(STACK);
+/**
+ * What this project gives the canvas runtime (runtime-bundle.mjs): `design-canvas/project/states.js` on a stack that pins through
+ * the runtime, the DOM options of this canvas's map, the host bridge. A Next project has none, so its pages get no runtime.
+ */
+const RUNTIME_PARTS = runtimeParts({ root: ROOT, canvasDir: CANVAS_DIR, slug: canvasSlug, adapter: ADAPTER });
+/** The file a pinned state lives in, as the frame's failure names it. */
+const STATES_NAMED = RUNTIME_PARTS.states || STACK?.pin === "runtime" ? STATES_FILE : "design-canvas/project/states.ts";
+/** The DOM option an address draws, when this canvas has it. */
+const domOptionOf = (url) => {
+  const asked = optionOf(`http://canvas.invalid${String(url ?? "")}`);
+  return asked ? (RUNTIME_PARTS.options.find((one) => one.name === asked.name) ?? null) : null;
+};
+/** The map's DOM slots (`at`), counted on every frame so the map check can judge a loose selector (`atProblems`). */
+const AT_SELECTORS = (() => {
+  const { map } = readMap(CANVAS_DIR, canvasSlug);
+  return map ? [...new Set(domSlots(canvasSlug, map).map((slot) => slot.at))] : [];
+})();
+/** The project files a frame's runtime inputs come from (`runtimeSources` in shoot.mjs), and what a frame is made of (`frameStamp`). */
+const stampContext = () => ({ root: ROOT, declaration, settings, runtimeParts: RUNTIME_PARTS, globalInputs: GLOBAL_INPUTS });
+const runtimeSources = (screen) => runtimeSourcesOf(screen, stampContext());
+
+/**
+ * Changed frames only, by default. Each shot records a stamp: a content hash of every project file the screen's `source` entries
  * reach through their imports (`filesReachedFrom`), the global inputs below, and the screen's own declaration. A screen is
  * captured when any of it differs, when it has no picture, or when its shot has no stamp. Content hashes, because an mtime
- * changes on a checkout and git cannot see an uncommitted edit. `check-canvas.mjs` reports any drift this misses. A full
+ * changes on a checkout and git cannot see an uncommitted edit. A change the stamp cannot see needs `--all`, among them any change
+ * in another app a frame is taken from (`app`), whose stamp is its declaration alone. A full
  * recapture would also mark every comment stale, including the ones on screens nobody touched. `--all` captures everything;
  * `--changed` is still accepted and does nothing.
  */
 const captureAll = process.argv.includes("--all");
 const changedOnly = !captureAll;
 
-/**
- * THE INPUTS NO IMPORT GRAPH REACHES, hashed into every screen: the design tokens and global stylesheet (wired in by the build)
- * and the pin adapter. A file here that does not exist is skipped. The stylesheet sits in the project's App Router folder: `app/`
- * at the root, else `src/app/` (Next serves a root `app/` when both exist).
- */
-const APP_DIR = !existsSync(path.join(ROOT, "app")) && existsSync(path.join(ROOT, "src", "app")) ? "src/app" : "app";
-const GLOBAL_INPUTS = [
-  "tailwind.config.ts",
-  "tailwind.config.js",
-  `${APP_DIR}/globals.css`,
-  "design-canvas/project/canvas-state-pin.tsx",
-];
+/** The inputs no import graph reaches, hashed into every screen (`globalInputs` in live-pass.mjs, which the preflight's proofs share). */
+const GLOBAL_INPUTS = globalInputs(ROOT);
 
 /**
  * What a screen is made of, hashed: everything it imports, the file that implements its pinned state, and the declaration
  * itself. Two screens of one route at different states have different stamps, because the state is in the declaration.
+ * A frame from another app (`fromOtherApp`) is made of none of this project's files, so its stamp is its declaration alone.
  */
-function stampOf(screen) {
-  const sources = {};
-  const entries = [...(screen.source ?? []), ...GLOBAL_INPUTS];
-  /* A wireframe is its own served HTML, outside the tree: its hash is fetched once per run (below the `declared` line). */
-  if (screen.wireframe)
-    sources[`wireframe:${screen.url}`] = screen.wireframeHash ?? "unhashed";
-  /* A pinned screen depends on the file that implements its state: rewriting a fixture changes the picture. */
-  if (/[?&]canvas=/.test(screen.url ?? ""))
-    entries.push("design-canvas/project/states.ts");
-  for (const file of filesReachedFrom(entries, ROOT)) {
-    /* The viewer is in no picture. The pin adapter imports one constant from core/, which would pull the whole viewer into every
-       pinned screen's closure, so every reinstall would recapture the canvas. A core change that could affect captures goes
-       through `--all`. */
-    if (file.startsWith("design-canvas/core/")) continue;
-    const at = path.join(ROOT, file);
-    sources[file] = existsSync(at)
-      ? createHash("sha256").update(readFileSync(at)).digest("hex").slice(0, 16)
-      : "missing";
-  }
-  return {
-    /* Everything about the screen that decides what the picture contains (`declStamp` in recapture.mjs, which judges it too). */
-    decl: declStamp(screen, declaration),
-    sources,
-  };
-}
+const stampOf = (screen) => frameStamp(screen, stampContext());
 
-/** Has anything this screen is made of changed since the shot in the manifest was taken? */
+/**
+ * Has anything this screen is made of changed since the shot in the manifest was taken? Its declaration, or a source its stamp
+ * lists, read again now (`recapture.mjs` judges the same way). A file joins a screen only through an edit to one already listed,
+ * so a key only the new stamp has is no change: a stamp written by another version of the tool (the pins file counted per pin)
+ * recaptures nothing by itself, and neither does a `wireframe:` key, which names no file (recapture.mjs skips it too).
+ */
 function changedSince(screen, shot) {
   if (!shot || !shot.stamp) return true;
   const now = stampOf(screen);
   if (now.decl !== shot.stamp.decl) return true;
-  const before = shot.stamp.sources ?? {};
-  const paths = new Set([...Object.keys(now.sources), ...Object.keys(before)]);
-  for (const file of paths) if (now.sources[file] !== before[file]) return true;
+  /* Its declaration alone, whatever an older stamp lists: one written before this rule holds this project's global inputs. */
+  if (fromOtherApp(screen)) return false;
+  for (const [file, was] of Object.entries(shot.stamp.sources ?? {})) {
+    if (file.startsWith("wireframe:") || sourceStamp(ROOT, file) === was) continue;
+    /* Only local lines changed (a slot's among them), on a frame that asks for no option: the same picture (`pictureStamp`). */
+    const before = shot.stamp.slotless?.[file];
+    if (before && !asksForOption(screen) && now.slotless[file] === before) continue;
+    return true;
+  }
   return false;
 }
 
-/** Quality of the WebP: type and hairlines survive, and it loads instantly. */
-const QUALITY = 92;
-/** The scale of the small copy in `small/`, drawn while a frame is small on screen: a second shutter on the same settled page. */
-const SMALL_SCALE = 0.25;
-/** How long the loaded checks may take before the capture goes ahead and says it timed out. */
-const LOAD_TIMEOUT_MS = 45_000;
-/** How long to wait for the animations that end. */
-const ANIMATION_TIMEOUT_MS = 9_000;
-/**
- * THE SETTLE after a load, a press or a resize: no document has changed for `SETTLE_QUIET_MS` (`WATCH_CHANGES` stamps every
- * mutation), for at most `SETTLE_CAP_MS`. A page that keeps changing pays the cap; the waits after it still stand.
- */
-const SETTLE_QUIET_MS = 400;
-const SETTLE_CAP_MS = 1200;
-/**
- * How long a positive claim may take to appear before it is called unproved. Large because a pinned state lands on hydration,
- * which a loaded dev server can delay; a passing claim ends the wait the moment it appears.
- */
-const CLAIM_BUDGET_MS = 25_000;
-/** How long to wait for the pinned state to be in place: a whole hydration under load. The wait ends when the mark appears. */
-const PIN_TIMEOUT_MS = 45_000;
 /** The line a states file logs for a state it does not have (`applyCanvasState` in the starter). */
 const UNKNOWN_STATE_LINE = /Unknown pinned state/;
-/** Below this, the image is blank or nearly so, whatever the DOM claimed. */
-const MIN_BYTES = 6_000;
+/* One viewport is the picture unless the frame is full length: `wholePageOf` in steps.mjs. The shutter and its waits are in shoot.mjs. */
+
+
 /**
- * A page taller than its viewport by more than this is captured WHOLE. A surface that does not scroll the window (a fixed
- * dialog whose insides scroll) stays one screen, because for it one screen is the design.
- */
-const LONG_PAGE_SLACK = 1.1;
-/** However long a page is, it stops here. */
-const MAX_PAGE_H = 8_000;
-/**
- * THE QUIET WAIT: after the page loads and after its steps, until no fetch or XHR has been in flight for `QUIET_MS`, for at most
+ * The quiet wait: after the page loads and after its steps, until no fetch or XHR has been in flight for `QUIET_MS`, for at most
  * `QUIET_CAP_MS` (network.mjs). Held requests and long-lived ones (`LONG_LIVED_MS`) do not count. A page that is never quiet
  * pays the cap and gets a note, never a failure.
  */
 const NETWORK_WAIT = !process.argv.includes("--no-network-wait");
+/** Every declared wait kept whole, never ended early on a still page (`STILL_MS` in capture-breaker.mjs): the flag, or snap's and a round's. */
+const FULL_WAITS = process.argv.includes(FULL_WAITS_FLAG) || process.env[FULL_WAITS_ENV] === "1";
 
 /** How many frames are photographed at once, read before any browser starts so a bad number stops the run first. */
 const LANES = (() => {
@@ -297,14 +341,14 @@ function argOf(name) {
 }
 
 /**
- * THE DECLARATION, read from `project/flows.ts` in process (`screensFor` in dump-screens.mjs), so a capture needs no server for
+ * The declaration, read from `project/flows.ts` in process (`screensFor` in dump-screens.mjs), so a capture needs no server for
  * it and reads the same screens against a dev server and a production build. `--screens-file <json>` reads a frozen copy in
  * that shape instead (the tests use it).
  */
 const screensFile = argOf("screens-file");
 let declaration;
 try {
-  declaration = screensFile ? JSON.parse(readFileSync(screensFile, "utf8")) : await screensFor(HERE, canvasSlug);
+  declaration = screensFile ? JSON.parse(readFileSync(screensFile, "utf8")) : await screensFor(CANVAS_DIR, canvasSlug);
 } catch (error) {
   console.error(`capture: ${String(error?.message ?? error).split("\n")[0]}`);
   process.exit(1);
@@ -312,9 +356,11 @@ try {
 const { viewport, screens: served } = declaration;
 /* Explanation frames are text panels the flow view draws itself: no route, no picture. They leave the run here. */
 const declared = (served ?? []).filter((s) => !s.explain);
+/* The frames this run may take (`--within`): all of them unless a scope is named. */
+const inScope = within.length > 0 ? declared.filter((s) => within.includes(s.id)) : declared;
 
 /**
- * STEPS AND NETWORK RULES ARE VALIDATED BEFORE ANY BROWSER EXISTS, for every declared screen and the canvas-wide list: a typo
+ * Steps and network rules are validated before any browser exists, for every declared screen and the canvas-wide list: a typo
  * fails in milliseconds with the screen and the position named. Exit 2, because nothing was tried.
  */
 {
@@ -330,11 +376,20 @@ const declared = (served ?? []).filter((s) => !s.explain);
     } catch (error) {
       bad.push(error.message);
     }
+    if (fleetingProblem(screen)) bad.push(fleetingProblem(screen));
     try {
       parseNetwork(screen.network, screen.id);
     } catch (error) {
       bad.push(error.message);
     }
+    /* Its storage values are readable and its clock is a time, before a browser opens. */
+    try {
+      frameStorage(screen, settings, ROOT);
+    } catch (error) {
+      bad.push(error.message);
+    }
+    const clock = frameClock(screen, settings);
+    if (clock !== null && Number.isNaN(parseClock(clock))) bad.push(`${screen.id}: "clock" is an ISO date or time, like "2026-10-31T09:41:00", not ${JSON.stringify(clock)}`);
   }
   if (bad.length > 0) {
     console.error(`capture: ${bad.length} declaration(s) hold steps or network rules that cannot run:`);
@@ -347,7 +402,7 @@ const declared = (served ?? []).filter((s) => !s.explain);
 const movedThisRun = new Set();
 
 /**
- * COMMENT INTEGRITY, BEFORE ANYTHING IS CAPTURED, SWEPT OR SELECTED. A frame that left the declaration takes its live
+ * Comment integrity, before anything is captured, swept or selected. A frame that left the declaration takes its live
  * comments to the successor the declaration names (`successors`), and a frame that left with live comments and nowhere
  * to send them REFUSES the run, with the frame and the ids named and nothing touched. See `comment-integrity.mjs`:
  * otherwise comments pinned to frames a promotion removed silently disappear from the review. The moves are applied by
@@ -358,13 +413,22 @@ const movedThisRun = new Set();
  */
 const pinFrames = declaredFrames(served ?? []);
 let pinMoves = [];
+let pinReleased = new Set();
 /* The picture hash each successor has now, so a moved comment goes stale only if its new frame's picture changes. */
 let pinHashOf = () => undefined;
 {
-  const plan = planPins({ comments: (await readCommentFile(REVIEW)).comments, declared: pinFrames, successors: declaration.successors });
+  const reviewNow = await readCommentFile(REVIEW);
+  const changedOutside = integrityProblem(reviewNow, canvasSlug);
+  if (changedOutside) {
+    console.error(`capture: REFUSED. ${changedOutside}`);
+    process.exit(SETUP_EXIT);
+  }
+  const plan = planPins({ comments: reviewNow.comments, declared: pinFrames, successors: declaration.successors, removed: removedQuestions(CANVAS_DIR, canvasSlug), handedOver: handedOverNotes(CANVAS_DIR, canvasSlug) });
+  pinReleased = new Set(plan.released.map((one) => one.id));
+  recordKept(CANVAS_DIR, canvasSlug, plan);
   if (plan.refused.length > 0 || plan.problems.length > 0) {
     console.error(`capture: REFUSED. The declaration drops frames that still carry comments:`);
-    for (const line of refusalLines(plan)) console.error(`  - ${line}`);
+    for (const line of refusalLines(plan, { mapped: existsSync(mapFile(CANVAS_DIR, canvasSlug)) })) console.error(`  - ${line}`);
     process.exit(SETUP_EXIT);
   }
   if (plan.moves.length > 0) {
@@ -383,44 +447,11 @@ let pinHashOf = () => undefined;
   if (said) console.log(said);
 }
 /**
- * WIREFRAMES ARE HASHED BEFORE SELECTION, because selection is what the hash decides: a wireframe names no file in this tree,
- * so its served HTML is read here, with every same-origin src and href it names (a reshot still keeps its HTML byte for byte).
- * Unreachable is a value: the capture then says the page did not load.
- */
-const assetUrls = (body, base) =>
-  [...body.matchAll(/\b(?:src|href)\s*=\s*["']([^"'#]+)["']/gi)]
-    .map((m) => {
-      try {
-        return new URL(m[1], base);
-      } catch {
-        return null;
-      }
-    })
-    .filter((u) => u && u.origin === new URL(base).origin)
-    .map((u) => u.href);
-for (const s of declared) {
-  if (!s.wireframe || !s.url) continue;
-  try {
-    const body = await (await fetch(s.url)).text();
-    const hash = createHash("sha256").update(body);
-    for (const asset of [...new Set(assetUrls(body, s.url))].sort()) {
-      try {
-        hash.update(asset).update(Buffer.from(await (await fetch(asset)).arrayBuffer()));
-      } catch {
-        hash.update(`${asset}:unreachable`);
-      }
-    }
-    s.wireframeHash = hash.digest("hex").slice(0, 16);
-  } catch {
-    s.wireframeHash = "unreachable";
-  }
-}
-/**
- * ONE CAPTURE PER CANVAS AT A TIME: a run holds `rounds/<slug>/capture.lock` from before it reads the manifest until it exits,
+ * One capture per canvas at a time: a run holds `rounds/<slug>/capture.lock` from before it reads the manifest until it exits,
  * and a second run waits. `--plan` writes nothing and does not wait.
  */
 if (!process.argv.includes("--plan")) {
-  const lock = path.join(HERE, "rounds", canvasSlug, "capture.lock");
+  const lock = path.join(CANVAS_DIR, "rounds", canvasSlug, "capture.lock");
   let said = false;
   while (!takeLock(lock)) {
     if (!said) console.log(`waiting: another capture of ${canvasSlug} is running (pid ${lockHolder(lock) ?? "unknown"})`);
@@ -451,17 +482,17 @@ function pruneOrphans() {
   return gone;
 }
 /**
- * WHAT EACH EXPLORATION STARTED FROM (`bases`, see parity.mjs): the commit checked out the first time it is captured and the
+ * What each exploration started from (`bases`, see parity.mjs): the commit checked out the first time it is captured and the
  * files its original screen reached, kept while it is declared, and for a retired real-code one until its parity check
  * passes. Undefined when there is none (outside git, or no exploration), so the manifest carries no empty key.
  */
 function basesNow() {
   try {
     const next = nextBases({ root: ROOT, previous: previous.bases, explorations: declaration.explorations ?? [], screens: served ?? [] });
-    const { bases, released, kept, unchecked } = releaseRetired({ root: ROOT, canvasDir: HERE, slug: canvasSlug, bases: next });
+    const { bases, released, kept, unchecked } = releaseRetired({ root: ROOT, canvasDir: CANVAS_DIR, slug: canvasSlug, bases: next });
     for (const id of released) console.log(`exploration "${id}": its base is released, because its parity check passes after it was retired`);
     for (const id of unchecked) console.log(`exploration "${id}": its base is released unchecked, because it was retired and no typescript package is found to check it with`);
-    for (const id of kept) console.log(`exploration "${id}" is retired and its parity check does not pass yet: node design-canvas/parity.mjs --canvas ${canvasSlug} says what is lost`);
+    for (const id of kept) console.log(`exploration "${id}" is retired and its parity check does not pass yet: ${toolCommand("parity.mjs")} --canvas ${canvasSlug} says what is lost`);
     for (const [id, record] of Object.entries(bases))
       if (!previous.bases?.[id]) console.log(`exploration "${id}": base recorded at ${record.commit.slice(0, 12)} (${record.files.length} file(s) of "${record.original}", ${record.mode} mode)`);
     return Object.keys(bases).length > 0 ? bases : undefined;
@@ -473,16 +504,16 @@ function basesNow() {
 
 /** The manifest's shots with each exploration frame's switch to today's screen remembered (`recordToday`). */
 const withToday = (shots) =>
-  recordToday({ shots, previous: previous.shots, explorations: declaration.explorations, successors: declaration.successors });
+  recordToday({ shots, previous: previous.shots, explorations: declaration.explorations, successors: declaration.successors, screens: declared });
 
 const screens = (
   only.length > 0
-    ? declared.filter((s) => only.includes(s.id))
+    ? inScope.filter((s) => only.includes(s.id))
     : changedOnly
-      ? declared.filter((s) => changedSince(s, shotOfPrevious.get(s.id)))
-      : declared
+      ? inScope.filter((s) => changedSince(s, shotOfPrevious.get(s.id)))
+      : inScope
 ).filter((s) => {
-  /* A FROZEN screen is preserved history: its state no longer exists in the app, so it is never recaptured once it has a
+  /* A frozen screen is preserved history: its state no longer exists in the app, so it is never recaptured once it has a
      picture. See `CanvasScreen.frozen`. */
   if (!s.frozen || !shotOfPrevious.get(s.id)) return true;
   console.log(`frozen ${s.id.padEnd(28)} preserved history, never recaptured`);
@@ -490,8 +521,8 @@ const screens = (
 });
 
 /**
- * `--first <ids>`: the frames on the reviewer's screen. They go to the front of the queue, in that order, so the pictures being
- * looked at arrive first; which frames are captured is decided above and does not change.
+ * `--first <ids>`: these frames go to the front of the queue, in that order; which frames are captured is decided above and does
+ * not change.
  */
 {
   const first = (argOf("first") ?? "").split(",").map((id) => id.trim()).filter(Boolean);
@@ -500,17 +531,60 @@ const screens = (
 }
 
 /**
- * TODAY'S SCREEN HAS TO HAVE ITS CONTROLS ON RECORD for an option to be compared with it: a screen an option being captured
+ * What the last capture left owed (capture-gates.mjs): its failed frames are taken in this run, before the rest, whatever the run
+ * was asked for. Done before `--plan` too, so a round's preflight opens them. A frozen frame with a picture stays out (above).
+ */
+{
+  /* Out of scope, a failed frame stays owed for the run that takes it (`recordRun` keeps what this run did not capture). */
+  const owed = owedFirst({ run: readRun(CANVAS_DIR, canvasSlug), gates: gatesFor(ROOT), declared: new Set(inScope.map((one) => one.id)) });
+  if (owed.length > 0) {
+    takeOwedFirst(screens, owed, inScope.filter((one) => !one.frozen || !shotOfPrevious.get(one.id)));
+    const taken = owed.filter((id) => screens.some((one) => one.id === id));
+    if (taken.length > 0) console.log(`first: ${taken.length} frame(s) that failed last time and have not passed since: ${taken.join(", ")}`);
+  }
+}
+
+/**
+ * Today's screen has to have its controls on record for an option to be compared with it: a screen an option being captured
  * redesigns, whose picture predates the list, is captured once with it (the picture usually comes out identical).
  */
 for (const exploration of declaration.explorations ?? []) {
   for (const one of exploration.screens ?? []) {
     if (typeof one.redesigns !== "string" || !screens.some((s) => s.id === one.id) || screens.some((s) => s.id === one.redesigns)) continue;
-    const today = declared.find((s) => s.id === one.redesigns);
+    const today = inScope.find((s) => s.id === one.redesigns);
     const had = shotOfPrevious.get(one.redesigns);
     if (!today || (today.frozen && had) || Array.isArray(had?.controls)) continue;
     screens.push(today);
     console.log(`also capturing ${today.id}: ${one.id} redesigns it, and its controls are not on record yet`);
+  }
+}
+
+/**
+ * The switch under a frame of Grouped Screens and User Flows needs today's picture: a frame being captured that names a today frame
+ * (`redesigns`) with no picture on record brings it along.
+ */
+for (const one of [...screens]) {
+  if (one.view === "exploration" || one.view === "reference" || typeof one.redesigns !== "string" || screens.some((s) => s.id === one.redesigns)) continue;
+  const today = inScope.find((s) => s.id === one.redesigns);
+  if (!today || shotOfPrevious.get(one.redesigns)) continue;
+  screens.push(today);
+  console.log(`also capturing ${today.id}: ${one.id} redesigns it, and it has no picture yet`);
+}
+
+/* A frame taken from an app the settings do not name is one line, before anything opens. */
+{
+  const unknown = unknownApps(screens, settings);
+  if (unknown.length > 0) {
+    console.error(`capture: ${unknown.length} frame(s) are taken from an app with no address:`);
+    for (const line of unknown.slice(0, 12)) console.error(`  - ${line}`);
+    process.exit(SETUP_EXIT);
+  }
+  /* A screen of another app lives behind a frame's switch, never beside it. */
+  const beside = drawnFromOtherApp(screens);
+  if (beside.length > 0) {
+    console.error(`capture: ${beside.length} frame(s) of another app are drawn beside the redesign instead of behind its switch:`);
+    for (const line of beside.slice(0, 12)) console.error(`  - ${line}`);
+    process.exit(SETUP_EXIT);
   }
 }
 
@@ -525,44 +599,56 @@ if (process.argv.includes("--plan")) {
 
 /* What was skipped is always said, so nobody reads "3 captured" as "the other 25 were checked". */
 if (changedOnly) {
-  const skipped = declared.filter((s) => !screens.includes(s));
+  const skipped = inScope.filter((s) => !screens.includes(s));
   console.log(
-    `${screens.length} of ${declared.length} screen(s) to capture` +
+    `${screens.length} of ${inScope.length} screen(s) to capture` +
+      (within.length > 0 ? ` (within the ${inScope.length} this run is scoped to, of ${declared.length} declared)` : "") +
       (screens.length > 0 ? `: ${screens.map((s) => s.id).join(", ")}` : "") +
-      (screens.length === 0 ? ": nothing they depend on has changed" : ""),
+      (screens.length === 0 && only.length === 0 ? ": nothing they depend on has changed" : ""),
   );
-  if (skipped.length > 0)
+  /* `--only` picks by name: the stamps of the other frames were never read, so nothing is said about whether they are current. */
+  if (skipped.length > 0 && only.length > 0)
+    console.log(
+      `  ${skipped.length} not asked for with --only: their stamps were not checked, so any of them may be out of date ` +
+        `(\`${toolCommand("recapture.mjs")} --plan --canvas ${canvasSlug}\` says which).\n`,
+    );
+  else if (skipped.length > 0)
     console.log(
       `  ${skipped.length} left alone: nothing in their import closure, their pinned state or the global tokens changed.\n` +
-        `  \`--all\` captures everything regardless; check-canvas.mjs reports any drift this missed.\n`,
+        `  \`--all\` captures everything regardless, including a change the stamp cannot see.\n`,
     );
-  if (screens.length === 0) {
-    const gone = pruneOrphans();
-    const bases = basesNow();
-    if (gone.length > 0 || JSON.stringify(bases ?? null) !== JSON.stringify(previous.bases ?? null)) {
-      const { bases: _was, ...rest } = previous;
-      writeFileSync(
-        manifestPath,
-        `${JSON.stringify({ ...rest, shots: withToday((previous.shots ?? []).filter((shot) => declaredIds.has(shot.screenId))), ...(bases ? { bases } : {}) }, null, 2)}\n`,
-        "utf8",
+}
+/* A canvas whose every explorer frame was removed on the reviewer's word has nothing to capture, whatever was asked: its old
+   pictures leave and it says so, with what can be done (explorer-removals.mjs). */
+const emptyLines = emptyCanvasLines({ canvasDir: CANVAS_DIR, slug: canvasSlug, screens: declared });
+if (screens.length === 0 && (changedOnly || emptyLines.length > 0)) {
+  const gone = pruneOrphans();
+  const bases = basesNow();
+  if (gone.length > 0 || JSON.stringify(bases ?? null) !== JSON.stringify(previous.bases ?? null)) {
+    const { bases: _was, ...rest } = previous;
+    writeFileSync(
+      manifestPath,
+      `${JSON.stringify({ ...rest, shots: withToday((previous.shots ?? []).filter((shot) => declaredIds.has(shot.screenId))), ...(bases ? { bases } : {}) }, null, 2)}\n`,
+      "utf8",
+    );
+    if (gone.length > 0)
+      console.log(
+        `${gone.length} no longer declared and removed: ${gone.map((shot) => shot.screenId).join(", ")}`,
       );
-      if (gone.length > 0)
-        console.log(
-          `${gone.length} no longer declared and removed: ${gone.map((shot) => shot.screenId).join(", ")}`,
-        );
-    }
-    /* The comments of those same screens, for the same reason: a declaration that lost a screen is exactly the
-       change that captures nothing, so this exit is where an answered comment would otherwise be stranded. */
-    const kept = (previous.shots ?? []).filter((shot) => declaredIds.has(shot.screenId));
-    await saveComments({
-      declaredIds,
-      lineage: classifyFrames({ before: previous.shots ?? [], after: kept, successors: declaration.successors }),
-      before: previous.shots ?? [],
-      after: kept,
-    });
-    console.log("Nothing has changed. The canvas is up to date.");
-    process.exit(0);
   }
+  /* The comments of those same screens, for the same reason: a declaration that lost a screen is exactly the
+     change that captures nothing, so this exit is where an answered comment would otherwise be stranded. */
+  const kept = (previous.shots ?? []).filter((shot) => declaredIds.has(shot.screenId));
+  await saveComments({
+    declaredIds,
+    lineage: classifyFrames({ before: previous.shots ?? [], after: kept, successors: declaration.successors }),
+    before: previous.shots ?? [],
+    after: kept,
+  });
+  /* The fact alone: the check that follows says what can be done. */
+  if (emptyLines.length > 0) console.log(`Nothing to capture: ${emptyLines[0]}.`);
+  else console.log("Nothing has changed. The canvas is up to date.");
+  process.exit(0);
 }
 
 if (screens.length === 0) {
@@ -572,184 +658,12 @@ if (screens.length === 0) {
 
 mkdirSync(SHOTS, { recursive: true });
 
-/* ------------------------------------------------------------- in-page steps */
-
-/**
- * Step 0, as the page is built, planted in every document before the app's own scripts: EVERY CHANGE TO A DOCUMENT IS STAMPED
- * (`__canvasChangedAt`, for the settle), and every image is made eager the moment it is added. A headless page never scrolls,
- * so a lazy image would never load and the picture would pass every check with holes where the photographs belong.
- */
-const WATCH_CHANGES = () => {
-  window.__canvasChangedAt = performance.now();
-  const eager = (image) => {
-    if (image.loading === "lazy") image.loading = "eager";
-    if (image.getAttribute("decoding") === "async") image.setAttribute("decoding", "sync");
-  };
-  window.__canvasEager = eager;
-  new MutationObserver((records) => {
-    window.__canvasChangedAt = performance.now();
-    for (const record of records) {
-      if (record.type === "attributes" && record.target instanceof HTMLImageElement) eager(record.target);
-      for (const node of record.addedNodes) {
-        if (node instanceof HTMLImageElement) eager(node);
-        else if (node.querySelectorAll) for (const image of node.querySelectorAll("img")) eager(image);
-      }
-    }
-  }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-};
-
-/** Step 0 again, on demand: every image already in the page and in the frames it mounts, made eager. */
-const EAGER = () => {
-  for (const doc of [document, ...[...document.querySelectorAll("iframe")].map((frame) => frame.contentDocument)])
-    for (const image of [...(doc?.images ?? [])]) window.__canvasEager(image);
-};
-
-/**
- * The settle: every document of the page unchanged for `SETTLE_QUIET_MS`, all within one `SETTLE_CAP_MS`. The quiet counts from
- * the start of the settle at the earliest, because a page reacts to a press or a resize a frame or two later.
- */
-async function settle(page) {
-  const until = Date.now() + SETTLE_CAP_MS;
-  const frames = page.frames();
-  for (const frame of frames) await frame.evaluate(() => (window.__canvasSettleFrom = performance.now())).catch(() => undefined);
-  for (const frame of frames) {
-    const left = until - Date.now();
-    if (left <= 0) return;
-    await frame
-      .waitForFunction(
-        (quiet) => performance.now() - Math.max(window.__canvasChangedAt ?? 0, window.__canvasSettleFrom ?? 0) >= quiet,
-        SETTLE_QUIET_MS,
-        { timeout: left, polling: 50 },
-      )
-      .catch(() => undefined);
-  }
-}
-
-/**
- * Step 1. Everything that has to have arrived: the document, its text, its fonts, and ONLY THE IMAGES THAT WILL BE IN THE
- * PICTURE (a whole-page picture: every image down the page), in the frames the page mounts too. A cross-origin frame cannot be
- * read and is not waited for.
- */
-const LOADED = (wholePage = false) => {
-  const inShot = (image) => {
-    const box = image.getBoundingClientRect();
-    return (
-      box.width > 2 &&
-      box.height > 2 &&
-      (wholePage || (box.bottom > 0 && box.top < window.innerHeight)) &&
-      box.right > 0 &&
-      box.left < window.innerWidth
-    );
-  };
-  const ready = (doc) =>
-    Boolean(doc) &&
-    doc.readyState === "complete" &&
-    (doc.body?.innerText ?? "").trim().length > 0 &&
-    [...doc.images].filter(inShot).every((image) => image.complete);
-  if (!ready(document)) return false;
-  if (document.fonts && document.fonts.status !== "loaded") return false;
-  for (const frame of [...document.querySelectorAll("iframe")]) {
-    if (!frame.src || frame.src === "about:blank") continue;
-    let doc = null;
-    try {
-      doc = frame.contentDocument;
-    } catch {
-      continue;
-    }
-    if (!doc) continue;
-    if (!ready(doc)) return false;
-  }
-  return true;
-};
-
-/** Step 2. Pause what never ends, so that waiting for the rest can actually finish. */
-const PAUSE_ENDLESS = () => {
-  for (const animation of document.getAnimations()) {
-    const timing = animation.effect?.getTiming?.();
-    if (timing && timing.iterations === Infinity) animation.pause();
-  }
-};
-
-/**
- * Step 2's test: nothing is still playing. `getAnimations()` knows CSS animations and transitions only, so motion an app drives
- * itself (`requestAnimationFrame`, timers) says so with `data-canvas-busy` on an element while it moves or has beats still to
- * come (references/traps.md, trap 16). A scroll-driven animation never stops (nothing scrolls), so it is not waited for: the
- * freeze shows it revealed.
- */
-const NOTHING_RUNNING = () =>
-  document
-    .getAnimations()
-    .filter((animation) => !animation.timeline || animation.timeline instanceof DocumentTimeline)
-    .every((animation) => animation.playState !== "running") && !document.querySelector("[data-canvas-busy]");
-
-/** Step 3. The freeze, so nothing can move between the two captures that prove the page is still. */
-const FREEZE = () => {
-  const STYLE_ID = "design-canvas-hold";
-  if (!document.getElementById(STYLE_ID)) {
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
-    style.textContent = `*, *::before, *::after {
-      animation-play-state: paused !important;
-      animation-delay: 0s !important;
-      transition: none !important;
-      caret-color: transparent !important;
-    }`;
-    (document.head ?? document.documentElement).appendChild(style);
-  }
-  for (const animation of document.getAnimations()) {
-    if (animation.playState === "running") animation.pause();
-  }
-  /**
-   * SCROLL-DRIVEN REVEALS ARE SHOWN REVEALED. A band that fades in as it scrolls into view holds `opacity: 0` before its range,
-   * and a whole-page shot never scrolls, so every band below the fold would be a white hole. Re-attaching the animation in
-   * JavaScript does not survive the shot's own resize (the cascade rebuilds it), so the elements are stamped and a rule drops
-   * the animation; `opacity: 1` covers an IntersectionObserver reveal of the same shape.
-   */
-  const REVEALED = "data-canvas-revealed";
-  for (const animation of document.getAnimations()) {
-    if (!animation.timeline || animation.timeline instanceof DocumentTimeline)
-      continue;
-    const target = animation.effect?.target;
-    if (target instanceof Element) target.setAttribute(REVEALED, "");
-  }
-  const REVEAL_ID = "design-canvas-revealed";
-  if (
-    document.querySelector(`[${REVEALED}]`) &&
-    !document.getElementById(REVEAL_ID)
-  ) {
-    const style = document.createElement("style");
-    style.id = REVEAL_ID;
-    style.textContent = `[${REVEALED}] { animation: none !important; opacity: 1 !important; }`;
-    (document.head ?? document.documentElement).appendChild(style);
-  }
-  for (const video of [...document.querySelectorAll("video")]) {
-    try {
-      video.pause();
-    } catch {
-      /* a video that refuses to pause is not worth failing a capture over */
-    }
-  }
-  /* NOTHING IS LEFT FOCUSED, IN ANY DOCUMENT: a caret blinks with no animation attached, and a focus ring (an `autoFocus` field)
-     is not the resting design. Frames a surface mounts are blurred too. */
-  const blurAll = (doc) => {
-    if (doc?.activeElement instanceof doc.defaultView.HTMLElement)
-      doc.activeElement.blur();
-  };
-  blurAll(document);
-  for (const frame of [...document.querySelectorAll("iframe")]) {
-    try {
-      blurAll(frame.contentDocument);
-    } catch {
-      /* Cross-origin: nothing to blur and nothing to fail over. */
-    }
-  }
-};
-
 /* ------------------------------------------------------------------ the run */
 
 /**
- * AN APP BEHIND A LOGIN is captured with a Playwright storage state the person saved once, by hand:
- *   npx playwright open --save-storage=design-canvas/auth-state.json <app url>
+ * An app behind a login is captured with a Playwright storage state saved once, through the sign-in window the skill opens
+ * (tool/sign-in.mjs: the person signs in and closes it):
+ *   node <skill>/tool/sign-in.mjs [--url <app url>]
  * `--storage-state <path>`, `CANVAS_STORAGE_STATE` or `storageState` in settings.json names it. It holds live session tokens:
  * gitignored by the installer, and never printed. A missing or unreadable file stops the run with the fix.
  */
@@ -760,7 +674,7 @@ requireStorageState("capture", storageState, base);
 guardCrashes({ who: "capture", storageState });
 
 /**
- * WHICH BROWSER. The bundled Chromium has no H.264 codec, so an MP4 player photographs as an error box; an app with video
+ * Which browser. The bundled Chromium has no H.264 codec, so an MP4 player photographs as an error box; an app with video
  * captures on the installed Chrome (`--browser-channel chrome`, `CANVAS_BROWSER_CHANNEL` or `browserChannel` in settings.json).
  */
 const browserChannel =
@@ -778,42 +692,89 @@ const runLap = (name) => {
   runLapAt = now;
 };
 
-/* A DEAD ADDRESS IS ONE LINE, before any browser or lane starts (a wireframe-only run asks the app for nothing). */
-if (screens.some((screen) => !screen.wireframe)) await requireAppAnswers("capture", base);
+/* A dead address is one line, before any browser or lane starts: the project's app, and every other app a frame is taken from. */
+await requireAppAnswers("capture", base);
+const otherApps = appsUsed(screens, settings);
+for (const app of otherApps) await requireAppAnswers("capture", app.url);
+
+/** Whether a frame's pages need the canvas runtime (`frameContext`): only for what the runtime alone can do. */
+const runtimeFor = (screen, storage) =>
+  Boolean(RUNTIME_PARTS.hostBridge) ||
+  Object.keys(storage?.session ?? {}).length > 0 ||
+  Boolean(RUNTIME_PARTS.states && pinnedState(screen.url)) ||
+  Boolean(domOptionOf(screen.url));
+/* Bundled once a run, only when a frame of it needs it: a run of frames that need none never loads esbuild for it. */
+const RUNTIME = screens.some((screen) => runtimeFor(screen, frameStorage(screen, settings, ROOT))) ? await bundleRuntime(RUNTIME_PARTS) : null;
 
 /* A launch or context failure is one line, scrubbed of anything from the session (browser-guards.mjs). */
-const browser = await launchBrowser(chromium, {
+/* The app's pages open in the engine the app draws in: Safari's for a Tauri app, Chromium for every other (page-engine.mjs). */
+const browser = await launchBrowser(await pageBrowser(ROOT, settings), {
   who: "capture",
   channel: browserChannel,
   storageState,
+  cameraFeed: settings.cameraFeed,
 });
-/* THE BROWSER IS CLOSED HOWEVER THE RUN ENDS: this `try` runs to the end of the file (left unindented), and its `finally` closes
+/* The browser is closed however the run ends: this `try` runs to the end of the file (left unindented), and its `finally` closes
    the browser and its process group; an exit, a signal or a SIGKILL is caught by browser-lifecycle.mjs (trap 37). */
 try {
-const context = await openContext(
-  browser,
-  {
-    viewport: { width: viewport.w, height: viewport.h },
-    deviceScaleFactor: 1,
-    /* Motion is allowed to run so it can FINISH: reduced motion would capture a different product. A service worker answers
-       from itself and never reaches a route, so it is blocked whenever network rules exist (the write guard blocks it too). */
-    ...(hasNetwork(declaration.network, undefined) || screens.some((one) => hasNetwork(undefined, one.network)) ? { serviceWorkers: "block" } : {}),
-  },
-  { who: "capture", storageState, origin: base },
-);
-/* THE CAPTURE MARKS ITS OWN BROWSER, so a photograph-only shortcut in app code (`canvasCapturing()` in the project's states
-   file) applies here and never on the page a reviewer's Open button lands on. The oracle does not set it. Trap 22. */
-await context.addInitScript(() => {
-  window.__designCanvasCapture = true;
-});
-await context.addInitScript(WATCH_CHANGES);
+const contextOptions = {
+  viewport: { width: viewport.w, height: viewport.h },
+  deviceScaleFactor: PICTURE_SCALE,
+  /* Motion is allowed to run so it can FINISH: reduced motion would capture a different product. A service worker answers
+     from itself and never reaches a route, so it is blocked whenever network rules exist (the write guard blocks it too). */
+  ...(hasNetwork(declaration.network, undefined) || screens.some((one) => hasNetwork(undefined, one.network)) ? { serviceWorkers: "block" } : {}),
+};
+/**
+ * A context as every capture page needs one: the saved session, the write guard, the capture's own marks. `extra` adds a frame's
+ * own context options (a touch device's), `plant` its localStorage (`plantedState` in browser-guards.mjs).
+ */
+const prepared = async (extra = {}, plant = null) => {
+  const made = await openContext(browser, { ...contextOptions, ...extra }, { who: "capture", storageState, origin: [base, ...otherApps.map((app) => app.url)], plant });
+  /* The app's static files from memory: a routed context keeps no HTTP cache (static-files.mjs). */
+  await routeStaticFiles(made, { base, stack: STACK });
+  /* The capture marks its own browser, so a photograph-only shortcut in app code (`canvasCapturing()` in the project's states
+     file) applies here and never on the page the canvas's Open button lands on. The oracle does not set it. Trap 22. */
+  await made.addInitScript(() => {
+    window.__designCanvasCapture = true;
+  });
+  await made.addInitScript(WATCH_CHANGES);
+  if (HMR_SOCKETS) await made.routeWebSocket(HMR_SOCKETS, (socket) => socket.close());
+  /* A page reads the browser as a person's does: `navigator.webdriver` is false in every document. An app that lets automated
+     browsers past a gate (a phone-only notice, a bot check) would otherwise photograph a screen no visitor sees. */
+  await made.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "webdriver", { get: () => false, configurable: true });
+  });
+  return made;
+};
+const context = await prepared();
 
 /**
- * THE OVERLAYS THIS PROJECT HAS DECLARED (`design-canvas/dismiss.json`): localStorage seeds planted before the app's scripts,
+ * The overlays this project has declared (`design-canvas/dismiss.json`): localStorage seeds planted before the app's scripts,
  * clicks on each page once it has loaded. What the list misses is caught by `forbid`. See browser-guards.mjs.
  */
-const dismissals = loadDismissals(HERE, canvasSlug, "capture");
+const dismissals = loadDismissals(CANVAS_DIR, canvasSlug, "capture");
 await seedDismissals(context, dismissals.seeds);
+/**
+ * Every frame starts from clean storage: its own context, holding only the saved session and the dismissal seeds. In one shared
+ * context, what one frame's steps wrote (a connected device, a toggled setting, a saved grid) showed in every frame after it.
+ *
+ * And what the frame itself says about the browser (runtime-bundle.mjs): its localStorage, planted once before the first page's
+ * scripts; its clock (Playwright's, so the page's Date starts at that moment and its timers still run); a phone or tablet taken by
+ * touch (a touch screen, a phone's viewport rules, a phone's user agent); and the canvas runtime for its session storage, its
+ * named state of states.js, its DOM option and the host bridge. A frame that says none of it opens exactly as before. `at` is the
+ * address its storage is planted for: the frame's own, unless the frame is opened on another server (`answersOnApp`).
+ */
+const frameContext = async (screen, at = baseOf(screen)) => {
+  const storage = frameStorage(screen, settings, ROOT);
+  const touch = touchOf(screen, settings);
+  const local = storage && Object.keys(storage.local).length > 0 ? { origin: at, local: storage.local } : null;
+  const made = await prepared(touch ? touchContext(touch) : {}, local);
+  const clock = frameClock(screen, settings);
+  if (clock !== null) await made.clock.install({ time: parseClock(clock) });
+  await seedDismissals(made, dismissals.seeds);
+  if (runtimeFor(screen, storage)) await made.addInitScript({ content: runtimeScript(RUNTIME.code, { storage: { session: storage?.session ?? {} } }) });
+  return made;
+};
 /** What the click steps actually did this run, by button name, so a dismissal that never fires is visible. */
 const dismissed = new Map();
 runLap("browser");
@@ -824,24 +785,37 @@ const dismissNow = async (page) => {
 };
 
 /**
- * A LOGIN REDIRECT STOPS THE RUN IN SECONDS: the first real page is opened once, before anything else, and a sign-in route
+ * A login redirect stops the run in seconds: the first real page is opened once, before anything else, and a sign-in route
  * ends the run with exit 2 and the fix. `--no-login-check` is for a canvas whose first frame is deliberately behind a redirect;
  * `--login-route /welcome` (or `CANVAS_LOGIN_ROUTE`) names a sign-in route that is not called login or sign-in.
  */
 if (!process.argv.includes("--no-login-check")) {
-  const first = screens.find((screen) => !screen.wireframe && screen.url);
-  if (first) {
+  /* The first frame of each app: the project's own, then each other app a frame is taken from (`app`), whose sign-in is said as
+     that app's, so the project logs in once on that port. */
+  const firsts = [
+    { first: screens.find((screen) => screen.url && !screen.app), at: base, app: null },
+    ...otherApps.map((app) => ({ first: screens.find((screen) => screen.url && screen.app === app.name), at: app.url, app: app.name })),
+  ];
+  for (const { first, at, app } of firsts) {
+    if (!first) continue;
     const probe = await context.newPage();
-    const firstUrl = `${base}${first.url}`;
-    const reached = await probe
-      .goto(firstUrl, { waitUntil: "domcontentloaded", timeout: 30_000 })
-      .then(() => true, () => false);
+    const firstUrl = `${at}${first.url}`;
+    const reached = await probe.goto(firstUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }).then(
+      () => true,
+      (error) => {
+        /* Sent to an address where nothing answers (a sign-in on another port): one line now, not a timeout per frame. */
+        const dead = deadRedirectLine(error, at);
+        if (dead) die("capture", dead);
+        return false;
+      },
+    );
     /* A page that does not load at all is the real pass's to report, with the screen's own name on it. */
     if (reached)
       await checkLoginRedirect(probe, firstUrl, {
         who: "capture",
         storageState,
-        appUrl: base,
+        appUrl: at,
+        app,
         loginRoute: argOf("login-route") ?? process.env.CANVAS_LOGIN_ROUTE ?? settings.loginRoute ?? undefined,
       });
     await probe.close();
@@ -850,18 +824,11 @@ if (!process.argv.includes("--no-login-check")) {
 }
 
 /**
- * THE WARM PASS: `next dev` compiles a route inside the load budget of whichever capture asks first, so every route is visited
+ * The warm pass: `next dev` compiles a route inside the load budget of whichever capture asks first, so every route is visited
  * once in a browser (an HTTP fetch never runs the client bundle), failures ignored. `--no-warm` skips it (a build is warm).
  */
 if (!process.argv.includes("--no-warm")) {
-  const warmUrls = [
-    /* A wireframe is a static file on another server: nothing to compile, nothing to warm. */
-    ...new Set(
-      screens
-        .filter((screen) => !screen.wireframe)
-        .map((screen) => `${base}${screen.route}`),
-    ),
-  ];
+  const warmUrls = [...new Set(screens.map((screen) => `${baseOf(screen)}${screen.route}`))];
   process.stdout.write(`warming ${warmUrls.length} route(s) `);
   const warmPage = await context.newPage();
   for (const url of warmUrls) {
@@ -885,14 +852,14 @@ const deltaInputs = new Map();
 /** Screen ids whose picture was actually written this run. Filled at the one place a fresh shot is pushed. */
 const rephotographed = new Set();
 const failures = [];
-/** Frames whose steps could not be done: listed apart, never retried. See `StepError`. */
+/** Frames whose steps could not be done: listed apart, retried once only when the declaration is as it was. See `StepError`. */
 const staleSteps = [];
 /** Frames with an image that finished failing (a dead file): listed apart, never retried. See `brokenImagesVerdict`. */
 const brokenImageFrames = [];
 const notes = [];
 
 /**
- * THE CHANNELS THIS RUN STOPPED WAITING FOR, shared by every page so a request the app always holds open is learned once
+ * The channels this run stopped waiting for, shared by every page so a request the app always holds open is learned once
  * (`LONG_LIVED_MS` in network.mjs), and the frames each was skipped on, said once at the end.
  */
 const longLived = new Set();
@@ -917,20 +884,535 @@ async function waitForQuiet(screen, control, when) {
 }
 
 /**
- * A SECOND PASS, ALONE, FOR THE SCREENS THE LANES COULD NOT PROVE: one at a time, after the lanes drain and a calm of
+ * A second pass, alone, for the screens the lanes could not prove: one at a time, after the lanes drain and a calm of
  * `SECOND_PASS_CALM_MS`, because the cause is contention (a route compiling under load, a pin landing late), not a short
  * timeout (trap 21). A screen that needed it is listed at the end; one that fails again keeps its previous picture.
  */
 const SECOND_PASS_CALM_MS = 3_000;
 const needsSecondPass = [];
 const provedOnSecondPass = [];
+/**
+ * A picture is written only of a page that has loaded (`notLoadedWhy`): no loading mark drawn, not nearly empty, and not the same
+ * bytes as another state's or page's picture from this run (a loading or error screen, which a dev server still compiling serves
+ * to every page alike). A frame that fails it gets `LOAD_TRIES` tries: the batch, one alone after the batch, and a last one alone
+ * after `LAST_TRY_CALM_MS`, each holding longer while its page makes progress. Still not loaded then, it fails by name and is not
+ * written.
+ */
+const LOAD_TRIES = 3;
+const LAST_TRY_CALM_MS = 10_000;
+/** How many pictures each frame has had taken in this run. */
+const taken = new Map();
+/** How many of them showed a page that had not loaded. */
+const unloadedTries = new Map();
+const needsLastTry = [];
+let lastTry = false;
+/** True from the second pass on: a frame that fails the gate there goes to the last try. */
+let pastBatch = false;
+/** The frames that never loaded, each with its line (recorded as the run's `why`). */
+const neverLoadedFrames = new Map();
+/** This run's pictures by the hash of their bytes, with the frames each was taken for. */
+const takenByHash = new Map();
+/** Pictures written in this run, with what they replaced: a frame found unloaded later is put back as it was. */
+const writtenThisRun = new Map();
+/* The frames whose claims showed with the focus where the steps or the page put it and were gone once the freeze blurred it: their
+   second pass leaves the focus in place, as the live pass and the check read the page. */
+const focusHeld = new Set();
+/**
+ * A page that did not open on the first visit to its route in this run is a server still compiling that route (a cold dev
+ * server), not yet a failed frame: the route is opened once more after the lanes, then the frame goes to the second pass alone,
+ * and only a page that fails there too counts. `opened` holds the routes a page of this run has opened.
+ */
+const opened = new Set();
+const coldOpens = [];
+const routeOf = (screen) => `${baseOf(screen)}${String(screen.url ?? "").split(/[?#]/)[0]}`;
+/**
+ * Frames a stopped run did not finish: its browser was closed under it (what a stopped round's watchdog does; a signal to this
+ * process ends it before anything is recorded, browser-lifecycle.mjs). Never recorded as failed, and never counted as captured,
+ * so a frame owed before stays owed.
+ */
+const stopped = new Set();
 
-async function captureOne(screen, secondPass = false) {
+/**
+ * The early stop (capture-breaker.mjs): when three frames of one page fail at the same step the same way and no frame of that page
+ * gets past it, the page's other frames that reach that step are not taken (`notTaken`, never recorded as failed), and the run ends
+ * with ONE_CAUSE_EXIT and the cause in one line. A failure queued for the second pass is not final: enough of them hold the page's
+ * other frames back for that pass (`heldBack`), where one taken alone settles it. `active` holds the frames being taken, so a cause
+ * that trips also stops the ones of its page still waiting on that step (`cutFrames`). `heldFailures` keeps each queued failure's
+ * line, for a frame the second pass then leaves out: it did fail in this run.
+ */
+const breaker = createBreaker();
+const active = new Map();
+const notTaken = new Set();
+const heldBack = new Set();
+const heldFailures = new Map();
+/** A page as a person writes it: its route, with the other app it comes from when it is not this project's. */
+const pageWords = (screen) => `${String(screen.url ?? "").split(/[?#]/)[0]}${screen.app ? ` (${screen.app})` : ""}`;
+/** The pages a cause tripped on, by the breaker's key, with one of their frames, for the end of the run and the dev-only check. */
+const trippedOn = new Map();
+const cutFrames = (cause, as) => {
+  for (const [id, entry] of active)
+    if (routeOf(entry.screen) === cause.page && meetsCause(cause, entry.screen.steps) && !cause.failed.has(id)) entry.cut(as).catch(() => undefined);
+};
+/** A frame the breaker leaves out of this pass (not taken, or taken in the second pass), recorded; false when it is taken now. */
+const leftOut = (screen, secondPass) => {
+  if (!screen.steps?.length) return false;
+  const cause = breaker.blocking(routeOf(screen), screen.steps, { secondPass });
+  if (!cause) return false;
+  if (cause.state === "tripped") {
+    if (heldFailures.has(screen.id)) staleSteps.push(`${screen.id}: ${heldFailures.get(screen.id)} (not taken again alone: its page stopped on this cause)`);
+    else {
+      notTaken.add(screen.id);
+      if (!cause.skipped.includes(screen.id)) cause.skipped.push(screen.id);
+    }
+  } else if (!needsSecondPass.includes(screen)) {
+    heldBack.add(screen.id);
+    needsSecondPass.push(screen);
+  }
+  return true;
+};
+/**
+ * A frame's waits as the breaker sees them: each wait is counted against its page and step while it lasts, and ends early, failing
+ * as a timeout would, when the breaker says waiting there is futile and the page has been still for `STILL_MS` (`stillReason`).
+ * None for a reshoot, under `--full-waits`, or without a watch on the page.
+ */
+const waitGiveUp = (screen, still, retakes) => {
+  if (!still || FULL_WAITS || retakes) return null;
+  const page = routeOf(screen);
+  let at = null;
+  let release = null;
+  return async ({ step, remainingMs }) => {
+    if (at !== step) {
+      release?.();
+      at = step;
+      release = breaker.waiting(page, screen.steps, step, screen.id);
+      /* Released when the frame is done with this page, however it ended. */
+      const entry = active.get(screen.id);
+      if (entry) Object.assign(entry, { release, waitingAt: step });
+    }
+    /* Measured on every ask, so the window of work it judges starts with the wait, not with the futility. */
+    const stillMs = await still.stillFor(remainingMs);
+    if (!breaker.futile(page, screen.steps, step)) return null;
+    return stillMs >= STILL_MS ? stillReason() : null;
+  };
+};
+/** Each step a frame got through, told to the breaker at once, but the last, which counts once the frame's screen proved a change. */
+const stepPassed = (screen, retakes) => (step) => {
+  const entry = active.get(screen.id);
+  if (entry?.screen === screen && entry.waitingAt === step) entry.release?.();
+  if (!retakes && step < (screen.steps?.length ?? 0)) breaker.pass(routeOf(screen), screen.steps, step);
+};
+/** Feed one failed step to the breaker, and act on what it decides. */
+const stepFailed = (screen, error, { final, picture = null }) => {
+  const page = routeOf(screen);
+  const label = `step ${error.step} (${describeStep(screen.steps?.[error.step - 1] ?? {})})`;
+  const { tripped, suspended } = breaker.fail(page, screen.steps, { id: screen.id, step: error.step, kind: error.kind, label, message: error.message, picture, final });
+  if (suspended) {
+    console.log(`wait ${pageWords(screen).padEnd(28)} ${suspended.failed.size} frames failed at ${label} the same way: the page's other frames at that step wait for the second pass, where one is taken alone first`);
+    cutFrames(suspended, "later");
+  }
+  if (tripped) {
+    trippedOn.set(tripped, screen);
+    console.log(`stop ${pageWords(screen).padEnd(28)} ${tripped.failed.size} frames failed at ${label} the same way and none got past it: the page's other frames at that step are not taken`);
+    cutFrames(tripped, "skip");
+  }
+};
+
+/**
+ * One page per option, its states switched in place: frames of an exploration option differ only in `?state=`, and the option page
+ * renders each state anew (keyed by it). So a lane loads an option once and moves its address to each next state, instead of
+ * a fresh page per state (measured on a dev server: a fresh load 1.7 to 3 s alone and about 7 s under six lanes, a switch under
+ * 0.1 s). Only a frame with no steps, no pinned state and no network rules of its own is switched; any other opens fresh.
+ */
+const OPTION_ROUTE = /(?:^|\/)design-canvas\/explore\//;
+/* A page-slot stack's option is the screen's own address with `?explore=<option>&state=<state>` (`optionOf` in the runtime): only an
+   adapter that addresses options by query (`pageAddressOf`) has it, so Next's frames are judged by the route form alone. */
+const OPTION_QUERY = pageAddressOf(ADAPTER) === "query" ? /[?&]explore=/ : null;
+/**
+ * The page an option frame shares with its other states: its route, or in the query form its whole address without `state` (read
+ * as text, so a hash router's `#/route?explore=` keeps its route).
+ */
+const optionPage = (url) => {
+  if (OPTION_ROUTE.test(url)) return url.split("?")[0];
+  if (!OPTION_QUERY?.test(url)) return null;
+  return url.replace(/([?&])state=[^&#]*(&|(?=#)|$)/, (_, lead, tail) => (tail === "&" ? lead : ""));
+};
+const switchable = (screen) =>
+  typeof screen.url === "string" && !screen.steps?.length && !screen.state && !screen.storage && !screen.clock && !hasNetwork(declaration.network, screen.network)
+    ? optionPage(screen.url)
+    : null;
+const closeHeld = async (lane) => {
+  const held = lane?.held;
+  if (!held) return;
+  lane.held = null;
+  await held.control?.dispose();
+  await held.page.close().catch(() => undefined);
+  await held.own.close().catch(() => undefined);
+};
+
+/**
+ * The page as a failed step left it, written to `rounds/<slug>/failed/<id>.webp` (scratch the canvas never shows) for whoever fixes
+ * the steps. Any older file there is removed first, so a picture from an earlier run is never taken for this one. The viewport is
+ * set on the shutter's own session, as the main shutter does (trap 45). Null when the page cannot be photographed in time.
+ */
+async function stepFailurePicture(page, own, id, mobile = false) {
+  const attempt = path.join(CANVAS_DIR, "rounds", canvasSlug, "failed", `${id}.webp`);
+  rmSync(attempt, { force: true });
+  let timer = null;
+  try {
+    const shot = (async () => {
+      /* Safari's engine (a Tauri app's pages) has no DevTools shutter: a PNG screenshot encoded to WebP. */
+      if (isWebKitPage(page)) return webkitShot(page, { quality: QUALITY });
+      const cdp = await own.newCDPSession(page);
+      const laidOut = page.viewportSize();
+      if (laidOut) await cdp.send("Emulation.setDeviceMetricsOverride", { width: laidOut.width, height: laidOut.height, deviceScaleFactor: PICTURE_SCALE, mobile });
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "webp", quality: QUALITY });
+      return Buffer.from(data, "base64");
+    })();
+    /* Past the time limit the page is closed under it; that late rejection is expected and not an unhandled one. */
+    shot.catch(() => undefined);
+    const image = await Promise.race([shot, new Promise((_, reject) => (timer = setTimeout(() => reject(new Error("timed out")), 10_000)))]);
+    mkdirSync(path.dirname(attempt), { recursive: true });
+    writeFileSync(attempt, image);
+    return attempt;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A picture this run took (or adopted from the explorer), written as the canvas's: the file and its small copy, the manifest entry,
+ * and what the change report and the comment pass read (`deltaInputs`, `rephotographed`). `kept` is the entry it replaces.
+ */
+function keepPicture(screen, { image, small, entry, kept = null, moving = null, unsettled = [] }) {
+  /* The picture this one replaces, read BEFORE it is overwritten: the visual change report compares the two. A frame written twice
+     in one run (taken again after a twin of it was found) keeps the picture the run started from. */
+  const replaced = path.join(SHOTS, entry.file);
+  const smallReplaced = path.join(SHOTS, "small", entry.file);
+  const first = writtenThisRun.get(screen.id);
+  if (first && shots.includes(first.entry)) shots.splice(shots.indexOf(first.entry), 1);
+  const before = first ? first.before : existsSync(replaced) ? readFileSync(replaced) : null;
+  writtenThisRun.set(screen.id, { before, beforeSmall: first ? first.beforeSmall : existsSync(smallReplaced) ? readFileSync(smallReplaced) : null, kept: first ? first.kept : kept, entry });
+  deltaInputs.set(screen.id, {
+    before,
+    after: image,
+    size: { w: entry.w, h: entry.h },
+    /* Each picture's own scale: a canvas switched to 2x compares its old 1x picture at its CSS size. */
+    ...(PICTURE_SCALE !== 1 ? { scale: PICTURE_SCALE } : {}),
+    ...((kept?.scale ?? 1) !== 1 ? { beforeScale: kept.scale } : {}),
+    ...(moving ?? {}),
+    ...(unsettled.length > 0 ? { unsettled } : {}),
+  });
+  writeFileSync(replaced, image);
+  const smallFile = path.join(SHOTS, "small", entry.file);
+  if (small) {
+    mkdirSync(path.dirname(smallFile), { recursive: true });
+    writeFileSync(smallFile, small);
+  } else rmSync(smallFile, { force: true });
+  shots.push(entry);
+  /* Only fresh writes land here, never a kept picture: the comment pass needs that distinction. */
+  rephotographed.add(screen.id);
+}
+
+/** Puts back what a picture written in this run replaced (`keepPicture`), for a frame found later never to have loaded. */
+function unkeepPicture(id) {
+  const was = writtenThisRun.get(id);
+  if (!was) return;
+  if (shots.includes(was.entry)) shots.splice(shots.indexOf(was.entry), 1);
+  const file = path.join(SHOTS, was.entry.file);
+  const small = path.join(SHOTS, "small", was.entry.file);
+  if (was.before) writeFileSync(file, was.before);
+  else rmSync(file, { force: true });
+  if (was.beforeSmall) writeFileSync(small, was.beforeSmall);
+  else rmSync(small, { force: true });
+  if (was.kept && was.before && !shots.includes(was.kept)) shots.push(was.kept);
+  deltaInputs.delete(id);
+  rephotographed.delete(id);
+  writtenThisRun.delete(id);
+}
+
+/** The frames of this run that are a loading state on purpose (`loadingState`: declared, or a hold rule that was hit). */
+const loadingOnPurpose = new Set();
+
+/** Whether a frame is a state the question map says draws nothing (`nothing: true`): blank on purpose, like `sparse`. */
+const nothingMaps = new Map();
+function nothingState(screen) {
+  const option = optionOfRoute(screen.route ?? screen.url);
+  if (!option?.state) return false;
+  if (!nothingMaps.has(option.slug)) nothingMaps.set(option.slug, readMap(CANVAS_DIR, option.slug).map ?? null);
+  const question = nothingMaps.get(option.slug)?.questions?.find((one) => one.id === option.question);
+  return Boolean(question?.states?.find((one) => one.id === option.state)?.nothing === true);
+}
+
+/**
+ * Two frames that may show the same picture on purpose, as the check's same-picture rules allow them: a frame declared loading
+ * or near-blank, one that `repeats` the other, variants of one frame (`variantOf`), and two states the map says draw nothing.
+ */
+const sameOnPurpose = (a, b) =>
+  Boolean(loadingState(a) || a.sparse || loadingState(b) || b.sparse || loadingOnPurpose.has(a.id) || loadingOnPurpose.has(b.id)) ||
+  a.repeats === b.id ||
+  b.repeats === a.id ||
+  /* Two frames that repeat the same original show one picture, as the check's own rule reads them. */
+  (Boolean(a.repeats) && a.repeats === b.repeats) ||
+  (Boolean(a.variantOf) && a.variantOf === b.variantOf) ||
+  (nothingState(a) && nothingState(b));
+
+/**
+ * Why a picture shows a page that has not loaded, or null: a loading mark drawn in it (`VISIBLE_LOADING`), nearly one flat color
+ * where its words or its page's other frames say more (`nearlyEmpty`), or the same bytes as another frame's picture from this run.
+ * Returns `{ what, twin }`, `twin` being that other frame. Records the picture's hash for the frames after it.
+ */
+function notLoadedWhy(screen, shot) {
+  const hash = createHash("sha256").update(shot.image).digest("hex");
+  const others = takenByHash.get(hash) ?? [];
+  if (!others.includes(screen)) takenByHash.set(hash, [...others, screen]);
+  if (shot.declaredLoading) loadingOnPurpose.add(screen.id);
+  if (loadingState(screen) || shot.declaredLoading || screen.sparse) return null;
+  if (shot.loading) return { what: `still showing "${shot.loading}" when photographed` };
+  const empty = nothingState(screen) ? null : nearlyEmpty({ flat: shot.flat, w: shot.w, h: shot.h, words: shot.words, siblings: siblingsOf(screen) });
+  if (empty) return { what: `came out nearly empty (almost one flat color) while ${empty}` };
+  /* Only a frame whose picture must differ from this one's (`otherStates`). */
+  const twin = others.find((one) => one.id !== screen.id && otherStates(screen, one) && !sameOnPurpose(screen, one));
+  return twin ? { what: `came out byte-identical to ${twin.id}, a frame of another state or page`, twin } : null;
+}
+
+/** Queues a frame for one more try alone (the pass after this one), unless it is already queued or done trying. True when queued. */
+function tryAgainAlone(screen) {
+  if (neverLoadedFrames.has(screen.id)) return false;
+  const queue = pastBatch ? needsLastTry : needsSecondPass;
+  if (queue.includes(screen)) return false;
+  queue.push(screen);
+  return true;
+}
+
+/**
+ * The option check of a DOM option frame, run on the frame's own page (see captureOne): today's screen is opened beside it in a
+ * context made as `frameContext` makes one, with the canvas runtime holding no option, at the frame's address without its
+ * `explore` and `state`, its steps done and its network rules applied, and the adapter compares the two. Returns the problems.
+ */
+let BASE_RUNTIME = null;
+async function optionFrameProblems(screen, page, drawn, switches = 0) {
+  const asked = optionOf(`http://canvas.invalid${screen.url}`);
+  const { map } = readMap(CANVAS_DIR, canvasSlug);
+  const question = map?.questions?.find((one) => drawn.name === `${canvasSlug}/${one.id}/${drawn.name.split("/").pop()}`) ?? null;
+  if (!question || !asked) return [];
+  BASE_RUNTIME ??= await bundleRuntime({ ...RUNTIME_PARTS, options: [] });
+  const storage = frameStorage(screen, settings, ROOT);
+  const touch = touchOf(screen, settings);
+  const local = storage && Object.keys(storage.local).length > 0 ? { origin: baseOf(screen), local: storage.local } : null;
+  const made = await prepared(touch ? touchContext(touch) : {}, local);
+  let control = null;
+  try {
+    const clock = frameClock(screen, settings);
+    if (clock !== null) await made.clock.install({ time: parseClock(clock) });
+    await seedDismissals(made, dismissals.seeds);
+    await made.addInitScript({ content: runtimeScript(BASE_RUNTIME.code, { storage: { session: storage?.session ?? {} } }) });
+    await made.addInitScript(HOLD_SLOW_TIMERS, SLOW_TIMER_MS);
+    /* The motion style the frame's own page carries (`quickMotion`), so it is not read as a stylesheet the option adds. */
+    if (quickMotion(screen)) await made.addInitScript(QUICK_MOTION);
+    const today = await made.newPage();
+    const size = page.viewportSize();
+    if (size) await today.setViewportSize(size);
+    control = await applyNetwork(today, mergeNetwork(declaration.network, screen.network));
+    const address = screen.url
+      .replace(/([?&])explore=[^&#]*&?/, "$1")
+      .replace(/([?&])state=[^&#]*&?/, "$1")
+      .replace(/[?&](?=#|$)/, "");
+    await today.goto(`${baseOf(screen)}${address}`, { waitUntil: "load", timeout: LOAD_TIMEOUT_MS });
+    if (screen.steps?.length) await runSteps(today, screen.steps, { dismissals });
+    await today.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => undefined);
+    await today.waitForTimeout(400);
+    return await ADAPTER.checkOptionFrame({ root: ROOT, canvasDir: CANVAS_DIR, slug: canvasSlug, question, file: drawn.file, state: asked.state, page, today, switches, stack: STACK });
+  } catch (error) {
+    return [`the option check could not open today's screen beside this frame: ${String(error?.message ?? error).split("\n")[0]}`];
+  } finally {
+    await control?.dispose();
+    await made.close().catch(() => undefined);
+  }
+}
+
+/**
+ * What the write guard stopped on each page (`guardWrites` in browser-guards.mjs aborts a write as blocked by the client), said on
+ * the line of the frame whose page sent it: the page got an error where an answer should be, so its picture may show one. And
+ * every fetch and XHR the run's pages sent, as `METHOD /path`, for the rules that matched nothing (`unmatchedRuleLines`). One
+ * listener per page: an option's page, kept for its next states, starts each frame with an empty list.
+ */
+const pageWrites = new WeakMap();
+const sentAddresses = new Set();
+const heldLabel = (request) => {
+  try {
+    const url = new URL(request.url());
+    const operations = isGraphqlUrl(url) ? operationsOf(request) : [];
+    if (operations.length > 0) return operations.map((one) => `${one.type === "unknown" ? "operation" : one.type} ${one.name ?? "unnamed"}`).join(", ");
+    return `${request.method()} ${url.pathname}`;
+  } catch {
+    return request.method();
+  }
+};
+function watchWrites(page) {
+  if (!pageWrites.has(page)) {
+    const sink = { held: new Map() };
+    pageWrites.set(page, sink);
+    page.on("request", (request) => {
+      const type = request.resourceType();
+      if ((type === "fetch" || type === "xhr") && sentAddresses.size < 2_000) {
+        try {
+          sentAddresses.add(`${request.method()} ${new URL(request.url()).pathname}`);
+        } catch {
+          /* Not an address a rule can name. */
+        }
+      }
+    });
+    page.on("requestfailed", (request) => {
+      if (!/BLOCKED_BY_CLIENT/.test(request.failure()?.errorText ?? "")) return;
+      const label = heldLabel(request);
+      sink.held.set(label, (sink.held.get(label) ?? 0) + 1);
+    });
+  }
+  const sink = pageWrites.get(page);
+  sink.held = new Map();
+  return sink;
+}
+/** The clause a frame's line ends with when the write guard stopped a request of its page, or "". */
+const heldClause = (sink) => {
+  if (!sink || sink.held.size === 0) return "";
+  const listed = [...sink.held].slice(0, 5).map(([label, count]) => `${label} x${count}`).join(", ");
+  const first = [...sink.held.keys()][0];
+  const target = /^[A-Z]+ (\/\S*)$/.exec(first)?.[1] ?? first.split(" ").pop();
+  return `; the write guard held ${listed}, so the page got a network error instead of an answer and its picture may show an error: answer it with a network rule, as { answer: "${target}", data: ... }`;
+};
+
+/**
+ * Every network rule that ran this run, with the requests it matched over all its frames (`unmatchedRuleLines` names the ones that
+ * matched none at the end). Only frames whose page opened count.
+ */
+const ruleHits = new Map();
+
+/**
+ * Steps that change nothing: a frame with steps that are not only waits, and nothing it claims (no `expect`, `expectSelector`,
+ * `expectMissing` and no network rule of its own), is judged by its screen. When the page right after its steps (settled) looks
+ * exactly as it did right before the first one, and nothing in the page changed in between (no change to its elements, its fields
+ * or its scroll), a step pressed nothing that shows: the frame fails as STEPS_NO_CHANGE instead of becoming a picture of the page
+ * without its steps. Steps that only wait (`waitFor`, `waitText`, `closeWelcome`) change nothing on purpose; a frame that claims
+ * something is judged by its claims; a fleeting or animated frame is judged as it always was.
+ */
+const ONLY_WAITING = ["waitFor", "waitText", "closeWelcome"];
+const watchesChange = (screen) =>
+  (screen.steps?.length ?? 0) > 0 &&
+  !(screen.expect?.length > 0) &&
+  !screen.expectSelector &&
+  !(screen.expectMissing?.length > 0) &&
+  !(screen.network?.length > 0) &&
+  !screen.fleeting &&
+  !screen.animated &&
+  screen.steps.some((step) => !ONLY_WAITING.some((key) => key in step));
+/** The page as it is now, for that judgment: the viewport's picture and what changes it (`WATCH_CHANGES` stamps every change). */
+const screenNow = async (page) => {
+  const picture = await page.screenshot({ type: "png", caret: "hide", timeout: 10_000 }).catch(() => null);
+  const state = await page
+    .evaluate(() => {
+      const fields = [...document.querySelectorAll("input, textarea, select")].map((one) => `${one.checked ?? ""}:${one.value}`).join("\u0001");
+      return `${window.__canvasChangedAt ?? ""}|${fields}|${window.scrollX},${window.scrollY}`;
+    })
+    .catch(() => null);
+  return picture && state !== null ? { picture, state } : null;
+};
+
+const HELD = exploredHolds(CANVAS_DIR);
+/**
+ * A one-page plain app (the plain adapter, one served page): every frame is taken with its long timers held and its motion done
+ * at once, the way the explorer takes the same pages, so two captures with no code change draw the same picture. A toast stays
+ * as it shows whatever the run's pace (the page's data can keep the capture waiting past its timer), and a sheet ends where the
+ * app puts it instead of a frame short of it. A frame declared `animated` keeps its motion: it is photographed moving.
+ */
+const ONE_PAGE_APP = ADAPTER?.id === "web-plain" && routeFiles(ROOT, { adapter: ADAPTER }).length === 1;
+/** Whether a frame's page has its motion done at once (`QUICK_MOTION`): a frame explored that way, or a one-page app's unless `animated`. */
+const quickMotion = (screen) => HELD.has(screen.id) || (ONE_PAGE_APP && !screen.animated);
+/** Each frame page's requests in flight and when they last moved, tracked from the page's first request (`trackInflight`). */
+const inflight = new WeakMap();
+function trackInflight(page) {
+  if (inflight.has(page)) return inflight.get(page);
+  const state = { open: new Set(), moved: Date.now() };
+  page.on("request", (request) => {
+    state.open.add(request);
+    state.moved = Date.now();
+  });
+  const done = (request) => {
+    state.open.delete(request);
+    state.moved = Date.now();
+  };
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  inflight.set(page, state);
+  return state;
+}
+
+/**
+ * Holds a page while it shows a loading mark (`VISIBLE_LOADING`) and makes progress: a request still on its way, one answered or
+ * failed, or the mark changing. Returns the mark still shown when the hold ended (nothing moved for `LOADING_IDLE_MS`, or
+ * `LOADING_CEILING_MS` passed), or null once none shows. A page with no mark costs one look. `longer` multiplies both limits: a
+ * frame taken again because its page had not loaded is held longer on each try.
+ */
+async function holdWhileLoading(page, longer = 1) {
+  const look = () => page.evaluate(VISIBLE_LOADING, { selector: LOADING_MARKS }).catch(() => null);
+  let mark = await look();
+  if (!mark) return null;
+  const net = trackInflight(page);
+  const started = Date.now();
+  let moved = started;
+  while (mark) {
+    await page.waitForTimeout(150);
+    const now = await look();
+    if (now !== mark || net.open.size > 0) moved = Date.now();
+    moved = Math.max(moved, net.moved);
+    mark = now;
+    if (Date.now() - started >= LOADING_CEILING_MS * longer || Date.now() - moved >= LOADING_IDLE_MS * longer) break;
+  }
+  return mark;
+}
+
+/** The other frames of a frame's page (`pageOf`) with a flatness measure: this run's pictures first, then the last run's. */
+function siblingsOf(screen) {
+  const page = pageOf(screen.url);
+  const found = new Map();
+  for (const entry of [...shots, ...shotOfPrevious.values()])
+    if (entry?.screenId !== screen.id && typeof entry?.flat === "number" && !found.has(entry.screenId) && pageOf(entry.url) === page) found.set(entry.screenId, { id: entry.screenId, flat: entry.flat, w: entry.w, h: entry.h });
+  return [...found.values()];
+}
+
+/* `retakes`, when given, makes this a second shot to confirm a change (the change report's reshoot): the picture goes into that map
+   as `{ image, scale }` when it is one the capture would keep, and nothing else is written, queued or reported. */
+async function captureOne(screen, secondPass = false, lane = null, retakes = null) {
   /* What the picture is OF, read before the page loads: an edit that lands while the page renders must leave the frame out of
      date, never record the new files under the older picture. */
   const stamp = stampOf(screen);
-  const page = await context.newPage();
-  /* THE STATES FILE'S OWN WORD that the pinned state does not exist: read beside the pin component's mark, so a project whose pin
+  /* A fleeting frame holds its page's timers (`catchMoment`), so its page is its own and never kept for another frame. */
+  const option = lane && !screen.fleeting ? switchable(screen) : null;
+  const reuse = Boolean(option && lane.held?.key === option);
+  /* How many next states the held page has had its address pushed for, with this one: the option check pushes today's page as often. */
+  let switches = reuse ? (lane.held.switches ?? 0) + 1 : 0;
+  if (!reuse) await closeHeld(lane);
+  const own = reuse ? lane.held.own : await frameContext(screen);
+  const page = reuse ? lane.held.page : await own.newPage();
+  /* Its requests in flight, from the first one, for the hold on a page that still shows a loading mark (`holdWhileLoading`). */
+  trackInflight(page);
+  /* A frame with steps watches how still its page is, before the page's own scripts, so a wait on a page that cannot change may end
+     early (`stillness` in steps.mjs, `futile` in capture-breaker.mjs). */
+  const still = !reuse && screen.steps?.length ? (await page.addInitScript(WATCH_STILL), stillness(page, { ignoreSockets: HMR_ANY })) : null;
+  if (screen.fleeting) await page.addInitScript(TIMER_ERAS);
+  /* A frame a one-page app's explorer explored with its long timers held is taken the same way (`exploredHolds` in shoot.mjs). */
+  if (!reuse && (HELD.has(screen.id) || ONE_PAGE_APP)) {
+    await page.addInitScript(HOLD_SLOW_TIMERS, SLOW_TIMER_MS);
+    if (quickMotion(screen)) await page.addInitScript(QUICK_MOTION);
+  } else if (domOptionOf(screen.url)) {
+    /* An option drawn into a plain app's real screen: that screen's slow timers held, as the explorer held them when it
+       photographed the screen, so the capture's waits never move the screen on under the option. */
+    await page.addInitScript(HOLD_SLOW_TIMERS, SLOW_TIMER_MS);
+  }
+  /* Kept open for the option's next state, unless this frame failed. */
+  let keep = Boolean(option);
+  /* The states file's own word that the pinned state does not exist: read beside the pin component's mark, so a project whose pin
      component predates the mark is caught too. */
   let unknownState = false;
   if (screen.state)
@@ -938,7 +1420,7 @@ async function captureOne(screen, secondPass = false) {
       if (message.type() === "error" && UNKNOWN_STATE_LINE.test(message.text())) unknownState = true;
     });
   /**
-   * THIS SCREEN'S VIEWPORT: its own `viewport`, else its device's (`deviceViewport`, resolved in the declaration), else the
+   * This screen's viewport: its own `viewport`, else its device's (`deviceViewport`, resolved in the declaration), else the
    * canvas's. Always set, a desktop one included: a page keeps whatever size the previous screen left it at, so a desktop frame
    * after a phone frame would be laid out at the phone's width. Every measurement below is against this one.
    */
@@ -949,8 +1431,7 @@ async function captureOne(screen, secondPass = false) {
         ? screen.deviceViewport
         : viewport;
   await page.setViewportSize({ width: shotViewport.w, height: shotViewport.h });
-  /* A wireframe's url is already absolute: its own server, not the app's base. */
-  const url = screen.wireframe ? screen.url : `${base}${screen.url}`;
+  const url = `${baseOf(screen)}${screen.url}`;
   const started = Date.now();
   /* Where this frame's seconds went, printed on its line. */
   const phases = [];
@@ -964,14 +1445,53 @@ async function captureOne(screen, secondPass = false) {
   /* A page that never finishes loading cannot be captured honestly; an animation that never ends is ordinary (a spinner) and
      is pinned by the freeze. */
   let neverLoaded = false;
-  let stillMoving = 0;
   /* What the page's data does on this frame (`network.mjs`), put on THIS page before it navigates, so it reaches no other frame. */
   const net = mergeNetwork(declaration.network, screen.network);
   let control = null;
+  /* True while the page is being opened, so a failure there is told apart from one on the opened page. */
+  let opening = false;
+  /* True once the page opened: only then did its network rules have a page to match on (`ruleHits`). */
+  let navigated = false;
+  /* What the write guard stopped on this frame's page, said on its line (`heldClause`). */
+  const writes = watchWrites(page);
+  const held = () => heldClause(writes);
+  /* Taken now: a cause that trips on its page stops it while it waits on that same step (`cutFrames`), and the frame is then left
+     out ("skip") or taken in the second pass ("later") instead of failing. Its held requests are aborted before the page closes. */
+  let cutAs = null;
+  if (screen.steps?.length && !retakes)
+    active.set(screen.id, {
+      screen,
+      cut: async (as) => {
+        cutAs = as;
+        await control?.dispose();
+        await page.close().catch(() => undefined);
+      },
+    });
+  /* For the miss line: what the page asked for from its first step on (and which of those failed, a write the guard stopped
+     included), and which claims showed right after the steps, so a claim that showed and went says so. */
+  let stepsStartedAt = Infinity;
+  let shownAfterSteps = null;
+  const askedAfter = [];
+  const failedRequests = new WeakMap();
+  if (screen.steps?.length) {
+    page.on("request", (request) => {
+      const type = request.resourceType();
+      if (Date.now() >= stepsStartedAt && (type === "fetch" || type === "xhr")) askedAfter.push(request);
+    });
+    /* A write the guard stopped reads `ERR_BLOCKED_BY_CLIENT`; Chromium also reports an answer with no body (204) as aborted,
+       which is no failure, so that one is left unmarked. */
+    page.on("requestfailed", (request) => {
+      const why = request.failure()?.errorText ?? "";
+      if (/BLOCKED_BY_CLIENT/.test(why)) failedRequests.set(request, "stopped by the write guard");
+      else if (why && !/ERR_ABORTED/.test(why)) failedRequests.set(request, `failed, ${why}`);
+    });
+  }
+  let missNote = "";
   /** Step 0 and 1: every image made eager, then everything in the shot arrived (`wholePage`: down the whole page). */
   const ready = async (wholePage, timeout) => {
     await page.evaluate(EAGER).catch(() => undefined);
-    await page.waitForFunction(LOADED, wholePage, { timeout }).catch(() => {
+    /* A near-blank state (`sparse`) and a loading state (`loading`) may print no text at all. */
+    await page.waitForFunction(LOADED, { wholePage, textless: Boolean(screen.sparse || screen.loading) }, { timeout }).catch(() => {
       neverLoaded = true;
     });
   };
@@ -979,6 +1499,12 @@ async function captureOne(screen, secondPass = false) {
   const arrive = async (when) => {
     await ready(false, LOAD_TIMEOUT_MS);
     lap("load");
+    /* A page that still shows a loading mark (a remote video's metadata, a list on its way) is held while it makes progress: a
+       request answered or the mark changing. It ends once nothing moved for LOADING_IDLE_MS, or at LOADING_CEILING_MS; a frame
+       still showing the mark in its picture is taken again alone after the batch (below). A state declared loading or near-blank
+       is the loading, and is not held. */
+    if (!loadingState(screen, control) && !screen.sparse) await holdWhileLoading(page, 1 + (unloadedTries.get(screen.id) ?? 0));
+    lap("loading");
     await settle(page);
     lap("settle");
     await dismissNow(page);
@@ -986,633 +1512,283 @@ async function captureOne(screen, secondPass = false) {
     await waitForQuiet(screen, control, when);
     lap("quiet");
   };
-  /** The text of every document in the page, its frames included, read by `fn`. */
-  const readFrames = async (fn) => {
-    const texts = [];
-    for (const frame of page.frames()) texts.push(await frame.evaluate(fn).catch(() => ""));
-    return texts.join("\n");
-  };
+
 
   try {
-    control = await applyNetwork(page, net, { longLived });
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    if (reuse) {
+      control = lane.held.control;
+      await page.evaluate((next) => {
+        window.history.pushState(null, "", next);
+        /* Routers that follow only popstate (React Router, a Next App Router before 14.1) hear the move too. */
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        window.scrollTo(0, 0);
+      }, url);
+      /* A page that has not redrawn for the new address within 2 s is opened fresh at it, so the frame shows its own state and not
+         the one before (the switch itself takes under 0.1 s where the page follows it). */
+      const switched =
+        !screen.expectSelector ||
+        (await page.waitForSelector(screen.expectSelector, { state: "attached", timeout: 2_000 }).then(
+          () => true,
+          () => false,
+        ));
+      if (!switched) {
+        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60_000 });
+        switches = 0;
+      }
+    } else {
+      control = await applyNetwork(page, net, { longLived });
+      opening = true;
+      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60_000 });
+      opening = false;
+      navigated = true;
+      opened.add(routeOf(screen));
+    }
     lap("open");
     await arrive("after the page loaded");
 
-    /* WHAT A PERSON DOES TO GET HERE (`steps`), pressed by the module the oracle's Open pass uses, then the same arrival again:
+    /* What a person does to get here (`steps`), pressed by the module the oracle's Open pass uses, then the same arrival again:
        the press may mount a dialog, a list, an image. A step that cannot be done throws a `StepError`. */
     if (screen.steps?.length) {
-      await runSteps(page, screen.steps, { dismissals });
+      const before = watchesChange(screen) ? await screenNow(page) : null;
+      stepsStartedAt = Date.now();
+      await runSteps(page, screen.steps, { dismissals, giveUp: waitGiveUp(screen, still, retakes), stepDone: stepPassed(screen, retakes) });
       lap("steps");
-      await arrive("after its steps");
-    }
-
-    /* MEASURE THE LOADED DESIGN, NOT THE SKELETON: the height is decided below, and a list still fetching measures short. So
-       the declared claims are waited for first, bounded; on a miss it measures what is there and the claim fails later. */
-    if (screen.expect?.length) {
-      await page
-        .waitForFunction(
-          (needles) => {
-            const text = document.body?.innerText ?? "";
-            return needles.every((needle) => text.includes(needle));
-          },
-          screen.expect,
-          { timeout: 15_000 },
-        )
-        .catch(() => undefined);
-    }
-
-    /* THE PAGE MUST BE LAID OUT AT THE WIDTH ITS PICTURE CLAIMS (a scrollbar may cost a few pixels; a device apart may not). */
-    const laidOutAt = await page.evaluate(() => window.innerWidth);
-    if (Math.abs(laidOutAt - shotViewport.w) > 24) {
-      throw new Error(
-        `laid out at ${laidOutAt}px but its picture is ${shotViewport.w}px wide, so the viewport moved under this screen`,
-      );
-    }
-    /**
-     * HOW TALL THE PICTURE IS, decided by the page: the taller of what the window scrolls (`doc`) and what the page's main inner
-     * scroller hides (`inner`), because an app may scroll a content column and never the window. Only a scroller at least half
-     * the viewport tall counts, and one inside something `position: fixed` (a dialog, sized to the viewport by definition) does
-     * not: growing the window for it would photograph a dialog nobody at this size sees.
-     */
-    const scrolls = await page.evaluate((vh) => {
-      const pinned = (node) => {
-        for (let at = node; at && at !== document.documentElement; at = at.parentElement) {
-          if (getComputedStyle(at).position === "fixed") return true;
+      const afterSteps = () => readClaims(page, { claims: screen.expect ?? [], selector: screen.expectSelector ?? null }).catch(() => null);
+      /* A fleeting state is held the moment its claims show, before any wait could outlast it (and before the read for the
+         miss line); the waits for fonts and images below still run, on the held page. */
+      if (screen.fleeting) {
+        await catchMoment(page, screen);
+        lap("moment");
+        shownAfterSteps = await afterSteps();
+      } else {
+        shownAfterSteps = await afterSteps();
+        await arrive("after its steps");
+        const after = before ? await screenNow(page) : null;
+        if (before && after && before.state === after.state && before.picture.equals(after.picture)) {
+          const last = screen.steps.length;
+          throw new StepError(
+            `step ${last} (${describeStep(screen.steps[last - 1])}): the screen did not change after its steps: the page looks and reads exactly as it did before the first one, ` +
+              `so a step pressed nothing that shows: check the step targets, or give the frame a claim (expect) if its steps change nothing on purpose`,
+            { kind: STEPS_NO_CHANGE, step: last },
+          );
         }
-        return false;
-      };
-      let inner = 0;
-      let innerPinned = false;
-      for (const node of document.querySelectorAll("*")) {
-        const overflow = getComputedStyle(node).overflowY;
-        if (overflow !== "auto" && overflow !== "scroll") continue;
-        if (node.clientHeight < vh * 0.5) continue;
-        const over = node.scrollHeight - node.clientHeight;
-        if (over <= inner) continue;
-        if (pinned(node)) {
-          innerPinned = true;
-          continue;
-        }
-        inner = over;
       }
-      return { doc: document.documentElement.scrollHeight, inner, innerPinned };
-    }, shotViewport.h);
-    /* `oneViewport` declines the inner-scroller growth only (a data table sized to the viewport); the document's own height
-       still decides, so it cannot hide content below the fold. */
-    const pageHeight = screen.oneViewport
-      ? scrolls.doc
-      : Math.max(scrolls.doc, shotViewport.h + scrolls.inner);
-    let wholePage = pageHeight > shotViewport.h * LONG_PAGE_SLACK;
-    let shotH = wholePage ? Math.min(pageHeight, MAX_PAGE_H) : shotViewport.h;
-    /* AN INNER SCROLLER IS OPENED BY GROWING THE WINDOW, as a tall monitor would, never by editing its overflow (which reflows
-       the page into something the design never is). */
-    let grown =
-      wholePage && scrolls.inner > 0 && scrolls.doc <= shotViewport.h;
-    if (grown) {
-      await page.setViewportSize({ width: shotViewport.w, height: shotH });
-      await settle(page);
+      if (!retakes) breaker.pass(routeOf(screen), screen.steps);
     }
-    /* Everything below the fold is in the shot now, so it has to have arrived. */
-    if (wholePage) await ready(true, LOAD_TIMEOUT_MS);
-    /* A LONG SHOT MUST HAVE CONTENT IN ITS LENGTH, checked on the result: when the deepest visible leaf (containers stretch
-       with the window and prove nothing) sits within one viewport, the extension revealed nothing and the frame is one screen. */
-    if (wholePage) {
-      const contentBottom = await page
-        .evaluate(() => {
-          let bottom = 0;
-          for (const el of document.body.querySelectorAll("*")) {
-            const isMedia = /^(IMG|VIDEO|CANVAS|SVG)$/.test(el.tagName);
-            if (el.children.length > 0 && !isMedia) continue;
-            const box = el.getBoundingClientRect();
-            if (box.width < 2 || box.height < 2) continue;
-            const edge = box.bottom + window.scrollY;
-            if (edge > bottom) bottom = edge;
-          }
-          return bottom;
-        })
-        .catch(() => shotH);
-      if (contentBottom <= shotViewport.h * LONG_PAGE_SLACK) {
-        wholePage = false;
-        grown = false;
-        shotH = shotViewport.h;
-        await page.setViewportSize({
-          width: shotViewport.w,
-          height: shotViewport.h,
-        });
-        await settle(page);
-        notes.push(
-          `${screen.id}: a long-page measure revealed no content below one screen, so one viewport was captured`,
-        );
-      }
+    /* An option drawn into a plain app's real screen is judged on the very page the picture is taken of, against today's screen
+       opened beside it: the check and the photograph are one run, so an option can never draw one thing for its check and another
+       for its picture (`checkOptionFrame` in platforms/web-plain.mjs). */
+    const drawnOption = domOptionOf(screen.url);
+    if (drawnOption && typeof ADAPTER?.checkOptionFrame === "function") {
+      /* The page's own text arrives before the option is drawn into it: on a cold page (the first frame of a run) the runtime
+         may not have filled the option's mark yet when the page counts as loaded. The check waits for the mark first, and a
+         frame the runtime still left empty is checked once more after a short wait before it fails. */
+      const refused = await checkWhenDrawn(page, screen, () => optionFrameProblems(screen, page, drawnOption, switches));
+      lap("option check");
+      if (refused.length > 0) throw new Error(`the option is not built in the real code, so it is not photographed: ${refused.join("; ")}`);
     }
-    /* Once more before the shutter: the wait above gave the page time to render more of itself. */
-    await ready(wholePage, 15_000);
-
-    /* Every document in the page, its frames included: an animation inside a mounted frame can ruin a capture too. */
-    const inEveryFrame = async (fn) => {
-      for (const frame of page.frames())
-        await frame.evaluate(fn).catch(() => undefined);
-    };
-    lap("page height");
-    await inEveryFrame(PAUSE_ENDLESS);
-    for (const frame of page.frames()) {
-      await frame
-        .waitForFunction(NOTHING_RUNNING, null, {
-          timeout: ANIMATION_TIMEOUT_MS,
-        })
-        .catch(async () => {
-          /* Counted, not failed: the freeze pins what is left and the two identical shots prove the picture is still. */
-          stillMoving += await frame
-            .evaluate(
-              () =>
-                document
-                  .getAnimations()
-                  .filter((a) => a.playState === "running").length,
-            )
-            .catch(() => 1);
-        });
-    }
-    await inEveryFrame(FREEZE);
-    await hideDevOverlay(page);
-    lap("motion");
-
-    /**
-     * `focus: "<selector>"` PUTS THE FOCUS BACK after the freeze blurred it, for a frame of someone typing, with the caret at the
-     * end of the field (and invisible, so the two shots agree). It is a claim: a selector that stops matching fails the frame.
-     */
-    let focusClaim = null;
-    if (screen.focus) {
-      const target = await page.$(screen.focus).catch(() => null);
-      if (target) {
-        await target.focus().catch(() => undefined);
-        await page
-          .evaluate((selector) => {
-            const node = document.querySelector(selector);
-            if (
-              node instanceof HTMLInputElement ||
-              node instanceof HTMLTextAreaElement
-            ) {
-              const end = node.value.length;
-              node.setSelectionRange(end, end);
-            }
-          }, screen.focus)
-          .catch(() => undefined);
-      }
-      focusClaim = {
-        claim: `focus on ${screen.focus}`,
-        met: await page
-          .evaluate(
-            (selector) => document.activeElement === document.querySelector(selector),
-            screen.focus,
-          )
-          .catch(() => false),
-      };
-    }
-
-    /**
-     * Step 4, the claims, across every document. A positive claim is read from the frame's own SURFACE (`SURFACE_TEXT` in
-     * steps.mjs: the open dialog stack, or the body when nothing is open), so the page behind a dialog is not evidence, and it
-     * is re-read until every claim is in or `CLAIM_BUDGET_MS` runs out: a pinned state lands on hydration, which a loaded run
-     * delays. The canvas's `forbid` reads the whole document.
-     */
-    const readPage = () => readFrames(SURFACE_TEXT);
-    /* The visible controls and labels of every document, kept on the shot: an option is compared with today's screen by them. */
-    const readControls = async () => {
-      const all = [];
-      for (const frame of page.frames()) all.push(...(await frame.evaluate(CONTROLS).catch(() => [])));
-      return [...new Set(all)];
-    };
-    /* Every short line it prints: an option's own words, which today's labels are looked for in. */
-    const readWords = async () => {
-      const all = [];
-      for (const frame of page.frames()) all.push(...(await frame.evaluate(WORDS).catch(() => [])));
-      return [...new Set(all)].slice(0, 2000);
-    };
-    const readWholeDocument = () => readFrames(() => document.body?.innerText ?? "");
-
-    /* A SKELETON IS NOT A SCREEN: a list still loading is steady and quiet, so its placeholders are waited out, and a frame that
-       still shows them after the budget says so. */
-    const countSkeletons = () =>
-      page
-        .evaluate(
-          () =>
-            document.querySelectorAll(
-              '[aria-busy="true"],[data-loading="true"],[data-skeleton],.animate-pulse',
-            ).length,
-        )
-        .catch(() => 0);
-    /**
-     * FIRST, THE PIN ITSELF: `CanvasStatePin` sets `data-canvas-pinned` on `<html>` once the store holds the pinned state and the
-     * page has rendered with it; everything else is satisfiable by the default rendering (trap 19). A pin that never arrives is
-     * one claim that names the cause, not every claim missing (the pinned body is hidden, so its text reads empty).
-     */
-    let pinned = true;
-    if (screen.state) {
-      pinned = await page
-        .waitForFunction(
-          () => document.documentElement.hasAttribute("data-canvas-pinned"),
-          { timeout: PIN_TIMEOUT_MS },
-        )
-        .then(() => true)
-        .catch(() => false);
-      /* A STATE THE STATES FILE DOES NOT HAVE: the page is the default rendering, so nothing on it is evidence for this frame. */
-      const mark = await page.evaluate(() => document.documentElement.getAttribute("data-canvas-pinned")).catch(() => null);
-      if (mark === "unknown") unknownState = true;
-      if (unknownState) pinned = false;
-    }
-
-    /* A second pass: an overlay that opened late (a promo on a timer) is gone before the claims are read. */
-    await dismissNow(page);
-    const wanted = pinned ? (screen.expect ?? []) : [];
-    /* A frame that IS a loading state (`animated`, or a hold rule that was hit) keeps its placeholders: they are its picture. */
-    let skeletons = screen.animated || control.holding() ? 0 : await countSkeletons();
-    if (skeletons > 0) {
-      const settleBy = Date.now() + CLAIM_BUDGET_MS;
-      while (Date.now() < settleBy && skeletons > 0) {
-        await page.waitForTimeout(250);
-        skeletons = await countSkeletons();
-      }
-    }
-    /* An `expectSelector` is waited for like text, in the frame's own document or any nested one. */
-    const selectorFound = async () => {
-      if (!screen.expectSelector) return true;
-      for (const frame of page.frames()) if (await frame.$(screen.expectSelector).catch(() => null)) return true;
-      return false;
-    };
-    let page_text = await readPage();
-    lap("placeholders");
-    let selectorMet = await selectorFound();
-    /* A rule of this frame's own is a claim too: the page has to have ASKED for what the capture holds, fails or answers. */
-    const allMet = () => wanted.every((claim) => page_text.includes(claim)) && selectorMet && control.unmet().length === 0;
-    if (!allMet()) {
-      const until = Date.now() + CLAIM_BUDGET_MS;
-      while (Date.now() < until && !allMet()) {
-        await page.waitForTimeout(250);
-        page_text = await readPage();
-        selectorMet = await selectorFound();
-      }
-    }
-    lap("claims");
-    const claims = wanted.map((claim) => ({
-      claim,
-      met: page_text.includes(claim),
-    }));
-    for (const rule of control.unmet()) claims.push({ claim: unmetClaim(rule), met: false });
-    if (skeletons > 0)
-      claims.push({
-        claim: `the surface finished loading within ${CLAIM_BUDGET_MS / 1000}s (${skeletons} placeholder(s) still on screen)`,
-        met: false,
-      });
-    if (unknownState)
-      claims.push({
-        claim: `the pinned state "${screen.state}" exists in design-canvas/project/states.ts (the page showed the default instead)`,
-        met: false,
-      });
-    else if (!pinned)
-      claims.push({
-        claim: `the pinned state "${screen.state}" was applied within ${PIN_TIMEOUT_MS / 1000}s`,
-        met: false,
-      });
-    /* `expectMissing` is the positive claim inverted, so it reads the frame's own surface; the page behind a dialog is full of
-       other states' words. */
-    const whole_text = await readWholeDocument();
-    const controls = await readControls();
-    const words = await readWords();
-    for (const absent of screen.expectMissing ?? []) {
-      claims.push({
-        claim: `nothing saying "${absent}"`,
-        met: !page_text.includes(absent),
-      });
-    }
-    /* Canvas-wide forbidden text, checked on every frame against the whole document: the tripwire for an overlay. */
-    for (const banned of declaration.forbid ?? []) {
-      claims.push({
-        claim: `nothing saying "${banned}" , text this canvas forbids on every frame`,
-        met: !whole_text.includes(banned),
-      });
-    }
-    if (focusClaim) claims.push(focusClaim);
-    if (screen.expectSelector) claims.push({ claim: screen.expectSelector, met: selectorMet });
-
-    /* LATE ARRIVALS FINISH THEIR ENTRANCE: a surface that mounted after the freeze would be pinned at frame zero of its entry
-       animation, invisible in both proof shots. So every animation is driven to its end right before the shutter (trap 49). */
-    const finishAll = async () => {
-      for (const frame of page.frames()) {
-        await frame
-          .evaluate(() => {
-            for (const animation of document.getAnimations()) {
-              try {
-                animation.finish();
-              } catch {
-                animation.cancel();
-              }
-            }
-          })
-          .catch(() => undefined);
-      }
-    };
-    await finishAll();
-    await page.waitForTimeout(150);
-
-    /* Step 4b, the photography arrived, counted in every document. TWO KINDS OF HOLE: an image not yet `complete` is on its way
-       (a second pass can catch it), one that is complete with no natural size has finished FAILING (`broken`, a dead file: no
-       retry fills it; trap 47). */
-    let media = { shown: 0, empty: 0, broken: 0 };
-    const brokenSources = [];
-    for (const frame of page.frames()) {
-      const counted = await frame
-        .evaluate((all) => {
-          let shown = 0;
-          let empty = 0;
-          let broken = 0;
-          const sources = [];
-          for (const image of [...document.images]) {
-            const box = image.getBoundingClientRect();
-            const onScreen =
-              box.width > 2 &&
-              box.height > 2 &&
-              (all || (box.bottom > 0 && box.top < window.innerHeight)) &&
-              box.right > 0 &&
-              box.left < window.innerWidth;
-            if (!onScreen) continue;
-            shown += 1;
-            if (image.naturalWidth !== 0) continue;
-            empty += 1;
-            if (image.complete) {
-              broken += 1;
-              if (sources.length < 3) sources.push(image.currentSrc || image.getAttribute("src") || "(no src)");
-            }
-          }
-          return { shown, empty, broken, sources };
-        }, wholePage)
-        .catch(() => ({ shown: 0, empty: 0, broken: 0, sources: [] }));
-      media = {
-        shown: media.shown + counted.shown,
-        empty: media.empty + counted.empty,
-        broken: media.broken + counted.broken,
-      };
-      brokenSources.push(...counted.sources);
-    }
-    /** Images still on their way when the shutter opened: a hole a later pass can fill. */
-    const unarrived = media.empty - media.broken;
-
-    /* Step 5 — identical twice over. */
-    lap("measure");
-    const cdp = await context.newCDPSession(page);
-    /* THE SHUTTER'S OWN SESSION CARRIES THE VIEWPORT: a clipped `Page.captureScreenshot` from a second session makes installed
-       Chrome drop Playwright's emulation and lay the page out at its window's height (trap 45). The guard after the shots names
-       any repeat. */
-    const laidOut = page.viewportSize() ?? { width: shotViewport.w, height: shotViewport.h };
-    await cdp.send("Emulation.setDeviceMetricsOverride", {
-      width: laidOut.width,
-      height: laidOut.height,
-      deviceScaleFactor: 1,
-      mobile: false,
+    /* The picture, as the shutter takes it (`shootFrame` in shoot.mjs, the one the explorer takes its pictures with too). */
+    const keepFocus = secondPass && focusHeld.has(screen.id);
+    const shot = await shootFrame(page, own, screen, {
+      shotViewport,
+      scale: PICTURE_SCALE,
+      mobile: Boolean(touchOf(screen, settings)),
+      stack: STACK,
+      forbid: declaration.forbid ?? [],
+      partNames,
+      drawnOptions: drawnPartsOptions(ADAPTER, ROOT, screen.route),
+      atSelectors: AT_SELECTORS,
+      control,
+      dismiss: dismissNow,
+      notes,
+      lap,
+      keepFocus,
+      watchFocus: !secondPass,
+      unknownState: () => unknownState,
     });
-    const shoot = async (scale = 1) => {
-      const { data } = await cdp.send("Page.captureScreenshot", {
-        format: "webp",
-        quality: QUALITY,
-        /* Beyond the viewport only when the WINDOW is what scrolls; a grown window already shows the whole page. The clip is
-           this screen's width and the recorded height, so the manifest and the file cannot disagree. */
-        captureBeyondViewport: wholePage && !grown,
-        clip: { x: 0, y: 0, width: shotViewport.w, height: shotH, scale },
-      });
-      return Buffer.from(data, "base64");
-    };
-    /* An `animated` surface cannot produce the same bytes twice, so its last shot is accepted as one instant of it; the loop
-       still runs in full, because the retries are also the page's settling time. Every later shot finishes the animations
-       first, for a surface that mounted during the gap. */
-    const { image, stable, tries } = await stableShot(page, () => shoot(), { before: finishAll });
-    /* Optional: a frame without its small copy is drawn from the full picture. */
-    const small = await shoot(SMALL_SCALE).catch(() => null);
-    lap("shots");
-    /* The page was still the height its picture claims when the shutter closed. */
-    const shotAt = await page.evaluate(() => window.innerHeight).catch(() => laidOut.height);
-    if (shotAt !== laidOut.height) {
-      throw new Error(
-        `laid out ${shotAt}px tall during the shots but its viewport is ${laidOut.height}px, so the browser dropped the viewport under the shutter`,
-      );
+    /* What the blur took: shown before it and still missing after the claim wait. The frame is taken once more alone with the focus
+       kept; nothing is written or reported from this try. */
+    if (retakes && (shot.focusTaken || shot.unknownState)) return;
+    if (shot.focusTaken) {
+      focusHeld.add(screen.id);
+      needsSecondPass.push(screen);
+      console.log(`hold ${screen.id.padEnd(28)} ${shot.focusTaken.map((claim) => `"${claim}"`).join(", ")} showed until the freeze took the focus from the page, second pass queued with the focus left in place${held()}`);
+      return;
     }
-
-    /**
-     * Step 5b, THE INTERACTION ORIGINS, measured: each declared `CanvasEdge.origin` resolves on the settled page to exactly one
-     * visible control (text: the innermost element whose whole text is the spec; `css=`: a selector, as in `steps`), in picture pixels, inside
-     * the picture. Anything else fails like a missed claim. Main frame only (an iframe has its own coordinates).
-     */
-    const origins = [];
-    /* The origin claims that failed: measured on the settled page, so a second pass would measure the same. */
-    const originMisses = new Set();
-    for (const wanted_origin of screen.origins ?? []) {
-      /* A `css=` origin resolves through the same Playwright lookup as a `css=` step (`cssLocator`, so `:has-text()` and `>> nth=`
-         mean the same in both); text is matched in the page against `document`, from `:root`. */
-      const css = isCssTarget(wanted_origin.origin);
-      const found = await (css ? cssLocator(page, wanted_origin.origin) : page.locator(":root"))
-        .evaluateAll(
-          (elements, { spec, css }) => {
-            const visible = (el) => {
-              const box = el.getBoundingClientRect();
-              if (box.width < 3 || box.height < 3) return false;
-              const style = window.getComputedStyle(el);
-              return style.visibility !== "hidden" && style.display !== "none";
-            };
-            let matches = [];
-            if (css) {
-              matches = elements.filter(visible);
-            } else {
-              const text = spec.trim();
-              const all = [...document.querySelectorAll("*")].filter(
-                (el) =>
-                  visible(el) &&
-                  (el.innerText ?? "").trim() === text &&
-                  el.children.length < 12,
-              );
-              /* Innermost only: a pressed button matches along with every wrapper around it. */
-              matches = all.filter(
-                (el) => !all.some((other) => other !== el && el.contains(other)),
-              );
-            }
-            if (matches.length !== 1) return { count: matches.length };
-            const box = matches[0].getBoundingClientRect();
-            return {
-              count: 1,
-              x: Math.round(box.x + window.scrollX),
-              y: Math.round(box.y + window.scrollY),
-              w: Math.round(box.width),
-              h: Math.round(box.height),
-            };
-          },
-          { spec: wanted_origin.origin, css },
-        )
-        .catch(() => ({ count: 0 }));
-      if (found.count !== 1) {
-        const miss = {
-          claim: `origin "${wanted_origin.origin}" (edge to ${wanted_origin.to}) resolves to exactly one visible place, and it resolved to ${found.count}`,
-          met: false,
-        };
-        claims.push(miss);
-        originMisses.add(miss);
-        continue;
+    /* The page must have loaded (`notLoadedWhy`). A frame that has not is taken again alone after the batch, then once more after a
+       longer wait; still not loaded on its last try, it fails by name and nothing of it is written (its previous picture stays). A
+       twin written earlier in this run is taken again too: the same picture under two states is that loading screen. */
+    taken.set(screen.id, (taken.get(screen.id) ?? 0) + 1);
+    /* A pinned state that does not exist is its own verdict below, never a page still loading. */
+    const unloaded = unknownState || shot.unknownState ? null : notLoadedWhy(screen, shot);
+    if (unloaded && retakes) return;
+    if (unloaded) {
+      /* A written twin not yet judged unloaded itself: its picture is that same screen, so it is taken again too. */
+      if (unloaded.twin && writtenThisRun.has(unloaded.twin.id) && !unloadedTries.has(unloaded.twin.id) && tryAgainAlone(unloaded.twin)) {
+        console.log(`hold ${unloaded.twin.id.padEnd(28)} its picture is the same as ${screen.id}'s, so it is taken again alone too${held()}`);
       }
-      /* A few pixels of overhang is rounding at the crop line and is clamped in; more is a control the picture does not show. */
-      const SLACK = 8;
-      const overX = Math.max(0, -found.x) + Math.max(0, found.x + found.w - shotViewport.w);
-      const overY = Math.max(0, -found.y) + Math.max(0, found.y + found.h - shotH);
-      if (overX > SLACK || overY > SLACK) {
-        const miss = {
-          claim: `origin "${wanted_origin.origin}" (edge to ${wanted_origin.to}) sits inside the captured picture, and it measured at ${found.x},${found.y} ${found.w}x${found.h} on a ${shotViewport.w}x${shotH} shot`,
-          met: false,
-        };
-        claims.push(miss);
-        originMisses.add(miss);
-        continue;
+      const tries = (unloadedTries.get(screen.id) ?? 0) + 1;
+      unloadedTries.set(screen.id, tries);
+      if (!lastTry && tries < LOAD_TRIES) {
+        tryAgainAlone(screen);
+        console.log(
+          secondPass
+            ? `hold ${screen.id.padEnd(28)} ${unloaded.what} (try ${taken.get(screen.id)}), taken a last time alone after a longer wait${held()}`
+            : `hold ${screen.id.padEnd(28)} ${unloaded.what}, taken again alone after this batch${held()}`,
+        );
+        return;
       }
-      origins.push({
-        to: wanted_origin.to,
-        origin: wanted_origin.origin,
-        x: Math.min(Math.max(found.x, 0), shotViewport.w - found.w),
-        y: Math.min(Math.max(found.y, 0), shotH - found.h),
-        w: found.w,
-        h: found.h,
-      });
+      unkeepPicture(screen.id);
+      const kept = shotOfPrevious.get(screen.id);
+      const keptExists = Boolean(kept && existsSync(path.join(SHOTS, kept.file)));
+      if (keptExists && !shots.includes(kept)) shots.push(kept);
+      const line = `never finished loading in ${taken.get(screen.id)} tries: on the last one it ${unloaded.what.replace(/^still /, "was still ")}, so ${keptExists ? "its previous picture was kept" : "no picture was written"}${unloaded.twin ? " (if the two really show one picture, name the frame it repeats with `repeats`)" : ""}`;
+      neverLoadedFrames.set(screen.id, line);
+      failures.push(`${screen.id}: ${line}`);
+      console.log(`FAIL ${screen.id.padEnd(28)} never finished loading in ${taken.get(screen.id)} tries, ${keptExists ? "previous picture left in place" : "no picture written"}${held()}`);
+      return;
     }
+    if (shot.unknownState) unknownState = true;
+    if (shot.neverLoaded) neverLoaded = true;
+    const { wanted, seen, claims, image, stable, tries, takes, small, media, brokenSources, wholePage, shotH, scrolls } = shot;
+    {
+      const parts = [];
+      const lost = wanted.filter((claim) => !seen.seen.has(claim) && shownAfterSteps?.seen.has(claim));
+      if (lost.length > 0) parts.push(`${lost.map((claim) => `"${claim}"`).join(", ")} showed right after its steps and was gone by the picture`);
+      const hits = describeHits(control);
+      if (hits) parts.push(`the rules answered ${hits}`);
+      if (Number.isFinite(stepsStartedAt)) {
+        const counts = new Map();
+        for (const request of askedAfter) {
+          let names = [];
+          try {
+            names = isGraphqlUrl(new URL(request.url())) ? operationsOf(request).map((one) => one.name ?? "an unnamed operation") : [];
+            if (names.length === 0) names = [`${request.method()} ${new URL(request.url()).pathname}`];
+          } catch {
+            names = [request.method()];
+          }
+          for (const name of names) {
+            const key = failedRequests.has(request) ? `${name} (${failedRequests.get(request)})` : name;
+            counts.set(key, (counts.get(key) ?? 0) + 1);
+          }
+        }
+        const listed = [...counts].slice(0, 10).map(([name, count]) => `${name} x${count}`);
+        parts.push(`from its first step on the page asked for ${listed.length > 0 ? listed.join(", ") : "nothing"}`);
+        /* Words that came and went while other reads went out unanswered: a client cache that keeps one copy per record lets
+           a later real answer overwrite the one the rules gave. */
+        const unanswered = [...counts.keys()].filter((name) => !name.includes("(") && !name.includes(" /") && !` ${hits ?? ""}`.includes(` ${name} x`));
+        if (lost.length > 0 && unanswered.length > 0)
+          parts.push(`a later read the rules did not answer (${unanswered.slice(0, 5).join(", ")}) may carry the same record and overwrite the answer in the app's cache: answer it with the same data too`);
+      }
+      missNote = parts.length > 0 ? ` (${parts.join("; ")})` : "";
+    }
+    const stillMoving = shot.stillMoving;
+    const motion = shot.motion;
+    const unsettled = shot.unsettled;
 
     const file = `${screen.id}.webp`;
     /**
-     * A FAILED CAPTURE NEVER REPLACES A PICTURE THAT WORKED: a shot with a problem below is reported and dropped, and the previous
+     * A failed capture never replaces a picture that worked: a shot with a problem below is reported and dropped, and the previous
      * file and its manifest entry stay. A screen with no previous picture is written anyway: an unfinished frame is better
      * evidence than a missing one. `brokenImages: true` declares an app that really shows a broken image, `sparse` a page that
      * really is under the blank floor; a declared-broken screen where every image loads fails (the flag is stale).
      */
     const kept = shotOfPrevious.get(screen.id);
     const keptExists = Boolean(kept && existsSync(path.join(SHOTS, kept.file)));
-    /* A picture far smaller than the one it replaces, from a page with almost no text, is a page that did not arrive
-       (`shot-guard.mjs`). */
-    const broken = brokenShot({
-      bytes: image.byteLength,
-      previousBytes: keptExists ? kept.bytes : undefined,
-      chars: textLength(whole_text),
-      sparse: Boolean(screen.sparse),
-    });
-    /* A broken image refuses the picture only when the old one had fewer holes, and never goes to the second pass. */
-    const worseImages = brokenImagesVerdict({
-      broken: media.broken,
-      previousHoles: keptExists ? (kept.images?.broken ?? kept.images?.empty ?? 0) : undefined,
-      declared: Boolean(screen.brokenImages),
-    });
-    const missed = claims.filter((one) => !one.met);
-    /* Each problem once: `reason` says why a picture is refused, `line` is its failure when the picture is written anyway. */
-    const problems = [
-      missed.length > 0 && {
-        reason: "a claim it does not prove",
-        line: `captured a page that does not have ${missed.map((one) => `"${one.claim}"`).join(", ")}`,
-      },
-      neverLoaded && { reason: "a page that never finished arriving", line: "gave up waiting for the page to finish arriving" },
-      image.byteLength < MIN_BYTES && !screen.sparse && {
-        reason: "a blank page",
-        line: `the picture is ${image.byteLength} bytes, which is a blank page`,
-      },
-      broken && { reason: broken },
-      !screen.brokenImages && unarrived > 0 && {
-        reason: `images that never loaded (${unarrived} of ${media.shown})`,
-        line: `${unarrived} of ${media.shown} images on screen never loaded, so the picture has holes in it`,
-      },
-      worseImages && { reason: worseImages },
-      Boolean(screen.brokenImages) && media.shown > 0 && media.empty === 0 && {
-        reason: "no broken image on a screen declared broken: the bug healed",
-        line: "declared broken images and every image loaded: the bug healed, so update the declaration",
-      },
-    ].filter(Boolean);
+    /* A previous picture the canvas shows: every claim met, and still, or declared to move (`shotFailed` in core/frame-status.ts). */
+    const keptShown = keptExists && (kept.claims ?? []).every((one) => one.met) && (kept.stable !== false || Boolean(screen.animated));
+    /* Each problem once (`shotProblems` in shoot.mjs): `reason` says why a picture is refused, `line` is its failure when the
+       picture is written anyway. */
+    const { problems, missed, worseImages } = shotProblems(screen, { ...shot, neverLoaded }, { kept, keptExists, keptShown, scale: PICTURE_SCALE });
+    if (missNote && problems[0]?.reason === "a claim it does not prove") problems[0].line += missNote;
+    /* A second shot counts only as a picture the capture would keep: arrived, every claim met, and still. */
+    if (retakes) {
+      if (problems.length === 0 && !neverLoaded && (stable || screen.animated)) retakes.set(screen.id, { image, scale: PICTURE_SCALE });
+      return;
+    }
     const rejected = problems.map((one) => one.reason);
-    /* A STATE THAT DOES NOT EXIST IS FINAL AND NEVER WRITTEN: a second pass renders the same default, and the default under this
+    /* A state that does not exist is final and never written: a second pass renders the same default, and the default under this
        frame's name is a wrong picture, not an unfinished one, so even a frame with no previous picture gets none. */
     if (unknownState) {
       if (keptExists) shots.push(kept);
       failures.push(
-        `${screen.id}: its pinned state "${screen.state}" is not in design-canvas/project/states.ts, so the page showed the default and ${keptExists ? "the previous picture was kept" : "no picture was written"}. Add the state, or point the frame at one that exists`,
+        `${screen.id}: its pinned state "${screen.state}" is not in ${STATES_NAMED}, so the page showed the default and ${keptExists ? "the previous picture was kept" : "no picture was written"}. Add the state, or point the frame at one that exists`,
       );
-      console.log(`${keptExists ? "KEPT" : "FAIL"} ${screen.id.padEnd(28)} unknown pinned state "${screen.state}"${keptExists ? ", previous picture left in place" : ""}`);
+      console.log(`${keptExists ? "KEPT" : "FAIL"} ${screen.id.padEnd(28)} unknown pinned state "${screen.state}"${keptExists ? ", previous picture left in place" : ""}${held()}`);
       return;
+    }
+    /* A pin no app code reads: the picture looks like the page's own frame without a pin (the change report's tolerance),
+       so the state the frame is named for never showed. Final and never written, like an unknown state: the default under this frame's name is a wrong
+       picture, and a second pass renders the same default. */
+    if (screen.state && !screen.steps?.length) {
+      const plain = declared.find(
+        (other) =>
+          other.id !== screen.id && other.route === screen.route && !other.state && !other.steps?.length && !other.network?.length && (other.device ?? "desktop") === (screen.device ?? "desktop"),
+      );
+      const plainFile = plain ? path.join(SHOTS, `${plain.id}.webp`) : null;
+      const plainScale = shotOfPrevious.get(plain?.id)?.scale ?? 1;
+      const looksPlain =
+        plainFile && existsSync(plainFile)
+          ? (await sameLookGroups({ context, pictures: [{ id: "pinned", bytes: image, scale: PICTURE_SCALE }, { id: "plain", bytes: readFileSync(plainFile), scale: plainScale }] }).catch(() => [])).length > 0
+          : false;
+      if (looksPlain) {
+        if (keptExists) shots.push(kept);
+        failures.push(
+          `${screen.id}: its pin "${screen.state}" changed nothing: the page looks exactly like ${plain.id}, its frame without a pin, so no app code reads the pin any more and ${keptExists ? "the previous picture was kept" : "no picture was written"}. Restore the code that reads it, or reach the state by steps`,
+        );
+        console.log(`${keptExists ? "KEPT" : "FAIL"} ${screen.id.padEnd(28)} pin "${screen.state}" changed nothing${keptExists ? ", previous picture left in place" : ""}${held()}`);
+        return;
+      }
     }
     const brokenNamed = brokenSources.length > 0 ? ` (${brokenSources.join(", ")}${media.broken > brokenSources.length ? ", ..." : ""})` : "";
     if (rejected.length > 0 && keptExists) {
       /* Refused for the broken images alone: final, because a second pass would load the same dead address. */
       if (rejected.length === 1 && worseImages) {
         shots.push(kept);
-        brokenImageFrames.push(`${screen.id}: ${worseImages}${brokenNamed}, so the previous picture was kept (restore the file, or declare brokenImages: true if the app really shows it broken)`);
-        console.log(`KEPT ${screen.id.padEnd(28)} ${worseImages}${brokenNamed}, previous picture left in place`);
+        brokenImageFrames.push(`${screen.id}: ${worseImages}${brokenNamed}, so the previous picture was kept (restore the file, or declare brokenImages naming its address if the app really shows it broken)`);
+        console.log(`KEPT ${screen.id.padEnd(28)} ${worseImages}${brokenNamed}, previous picture left in place${held()}`);
         return;
       }
       /* First time round this is not a verdict yet: queued for the quiet pass, and nothing is reported. A frame refused for its
          origins alone is final at once. */
-      const onlyOrigins = rejected.length === 1 && missed.length > 0 && missed.every((one) => originMisses.has(one));
+      const onlyOrigins = rejected.length === 1 && missed.length > 0 && missed.every((one) => shot.originMisses.has(one));
       if (!secondPass && !onlyOrigins) {
         needsSecondPass.push(screen);
         shots.push(kept);
         console.log(
-          `hold ${screen.id.padEnd(28)} ${rejected.join(", ")}, second pass queued`,
+          `hold ${screen.id.padEnd(28)} ${rejected.join(", ")}, second pass queued${held()}`,
         );
         return;
       }
       shots.push(kept);
+      /* The attempt is kept too, apart from the canvas (rounds/ is scratch), so whoever fixes the frame sees what the page drew. */
+      const attempt = path.join(CANVAS_DIR, "rounds", canvasSlug, "failed", file);
+      mkdirSync(path.dirname(attempt), { recursive: true });
+      writeFileSync(attempt, image);
       failures.push(
-        `${screen.id}: captured ${rejected.join(" and ")}${secondPass ? " on both passes" : ""}, so the previous picture was kept. Fix it, then capture this one screen`,
+        `${screen.id}: captured ${rejected.join(" and ")}${secondPass ? " on both passes" : ""}, so the previous picture was kept. ` +
+          `What the page drew is in ${path.relative(ROOT, attempt)}: open it, fix the frame, then capture this one screen`,
       );
       if (missed.length > 0)
         failures.push(
-          `${screen.id}: the page does not have ${missed.map((one) => `"${one.claim}"`).join(", ")}`,
+          `${screen.id}: the page does not have ${missed.map((one) => `"${one.claim}"`).join(", ")}${missNote}`,
         );
       console.log(
-        `KEPT ${screen.id.padEnd(28)} ${rejected.join(", ")}, previous picture left in place`,
+        `KEPT ${screen.id.padEnd(28)} ${rejected.join(", ")}, previous picture left in place${held()}`,
       );
       return;
     }
     if (secondPass) provedOnSecondPass.push(screen.id);
 
-    /* The picture this one replaces, read BEFORE it is overwritten: the visual change report compares the two. */
-    const replaced = path.join(SHOTS, file);
-    deltaInputs.set(screen.id, { before: existsSync(replaced) ? readFileSync(replaced) : null, after: image, size: { w: shotViewport.w, h: shotH } });
-    writeFileSync(replaced, image);
-    const smallFile = path.join(SHOTS, "small", file);
-    if (small) {
-      mkdirSync(path.dirname(smallFile), { recursive: true });
-      writeFileSync(smallFile, small);
-    } else rmSync(smallFile, { force: true });
-    const hash = createHash("sha256").update(image).digest("hex").slice(0, 16);
-    const shot = {
-      screenId: screen.id,
-      url: screen.url,
-      file,
-      /* THIS screen's size, which the canvas lays the frame out by. */
-      w: shotViewport.w,
-      h: shotH,
-      wholePage,
-      bytes: image.byteLength,
-      /* The size of the copy in `small/`. */
-      ...(small ? { small: { w: Math.round(shotViewport.w * SMALL_SCALE), h: Math.round(shotH * SMALL_SCALE) } } : {}),
-      capturedAt: new Date().toISOString(),
-      claims,
-      stable,
-      /* Declared perpetual motion: the oracle reads this to skip its own stability verdict. */
-      animated: Boolean(screen.animated),
-      tries,
-      hash,
-      images: media,
-      /* Animations that never ended and were pinned mid-flight. Zero is the normal answer. */
-      pausedMidFlight: stillMoving,
-      /* What this picture is OF: selection and the oracle's drift note both read it. */
-      stamp,
-      /* What an option is compared with today's screen by (`removedControls` in visual-delta.mjs). */
-      controls,
-      words,
-      /* Present only when declared: an empty field would say "measured, found none". */
-      ...(screen.origins?.length ? { origins } : {}),
-      ...(net.rules.length > 0 ? { network: control.report() } : {}),
-    };
-    shots.push(shot);
-    /* Only fresh writes land here, never a kept picture: the comment pass needs that distinction. */
-    rephotographed.add(screen.id);
+    keepPicture(screen, {
+      image,
+      small,
+      entry: { ...shotEntry(screen, shot, { stamp, scale: PICTURE_SCALE, network: net.rules.length > 0 ? control.report() : null }), ...pageLength(screen, shot, shotViewport.h) },
+      kept,
+      /* An `animated` frame's shots, which differ where it moves on its own: the report leaves that out of what changed. */
+      moving: screen.animated && !stable && takes?.length > 1 ? { moving: takes, ...(motion ? { motion } : {}) } : null,
+      unsettled,
+    });
 
     const lines = problems.filter((one) => one.line).map((one) => `${screen.id}: ${one.line}`);
     if (!stable && !screen.animated) lines.splice(missed.length > 0 ? 1 : 0, 0, `${screen.id}: never captured the same picture twice, so it is still moving`);
@@ -1621,8 +1797,9 @@ async function captureOne(screen, secondPass = false) {
       notes.push(
         `${screen.id}: ${stillMoving} animation(s) never ended and were pinned where they were`,
       );
-    if (!screen.brokenImages && media.broken > 0)
-      brokenImageFrames.push(`${screen.id}: photographed with ${media.broken} of ${media.shown} images broken${brokenNamed} (the file failed to load; restore it, or declare brokenImages: true if the app really shows it broken)`);
+    const uncoveredBroken = Array.isArray(screen.brokenImages) ? brokenSources.filter((source) => !screen.brokenImages.some((part) => typeof part === "string" && part !== "" && source.includes(part))) : [];
+    if ((!screen.brokenImages || uncoveredBroken.length > 0) && media.broken > 0)
+      brokenImageFrames.push(`${screen.id}: photographed with ${media.broken} of ${media.shown} images broken${brokenNamed} (the file failed to load; restore it, or declare brokenImages naming its address if the app really shows it broken)`);
 
     console.log(
       `${missed.length === 0 && (stable || screen.animated) && !neverLoaded ? "ok  " : "FAIL"} ${screen.id.padEnd(28)} ` +
@@ -1634,47 +1811,340 @@ async function captureOne(screen, secondPass = false) {
         `${Math.round((Date.now() - started) / 100) / 10}s` +
         (lap("write"), phases.length ? ` [${phases.join(", ")}]` : "") +
         /* Why a frame went full length: `doc` is what the document claims, `col` what the tallest inner scroller hides. */
-        `${wholePage ? ` whole:doc=${scrolls.doc},col=${scrolls.inner},pinned=${scrolls.innerPinned}` : ""}`,
+        `${wholePage ? ` whole:doc=${scrolls.doc},col=${scrolls.inner},pinned=${scrolls.innerPinned}` : ""}` +
+        held(),
     );
   } catch (error) {
-    if (error instanceof StepError) {
-      /* A STEP THAT COULD NOT BE DONE IS FINAL and listed apart: the declaration no longer describes the page, and a second pass
-         would wait out the same timeouts. The previous picture stays. */
-      staleSteps.push(`${screen.id}: ${error.message}`);
-      console.log(`STEP ${screen.id.padEnd(28)} ${error.message}`);
+    keep = false;
+    /* A second shot that failed confirms nothing: the change stands as the first shot measured it. */
+    if (retakes) return;
+    /* A step that passed last time, under the same declaration, gets the quiet pass once before it is final: its page, not its
+       steps, is what changed (a dev server recompiling a file every frame draws from, under four lanes). Measured in a builder's
+       run: three such frames failed a round each and passed alone right after, with pictures identical to before. A new frame
+       on a dev server gets it too: it has no last time to compare, and its first press is often the first visit to a file the
+       server has not compiled yet. On a production build (or a server that is not told apart) nothing compiles on a first visit,
+       so a new frame's failed press is final there, as is a declaration that changed since its picture. */
+    const before = shotOfPrevious.get(screen.id);
+    const sameSteps = Boolean(before?.stamp?.decl) && JSON.stringify(before.stamp.decl) === JSON.stringify(stamp.decl);
+    const newOnDev = !before && error instanceof StepError && !secondPass && browser.isConnected() && (await onDevServer(screen));
+    if (cutAs && browser.isConnected()) {
+      /* Stopped while it waited on a step its page's cause stopped (`cutFrames`): left out, or taken in the second pass. */
+      if (!leftOut(screen, cutAs === "skip")) needsSecondPass.push(screen);
+    } else if (!browser.isConnected()) {
+      stopped.add(screen.id);
+      console.log(`stop ${screen.id.padEnd(28)} the browser closed before the frame was taken: the run was stopped`);
+    } else if (opening && !secondPass && !opened.has(routeOf(screen))) {
+      coldOpens.push({ screen, why: String(error?.message ?? error).split("\n")[0] });
+      console.log(`hold ${screen.id.padEnd(28)} its page did not open on the first visit to its route in this run, opened again before a second pass alone`);
+    } else if (error instanceof StepError && !secondPass && (sameSteps || newOnDev)) {
+      needsSecondPass.push(screen);
+      heldFailures.set(screen.id, error.message);
+      console.log(`hold ${screen.id.padEnd(28)} ${error.message}; ${sameSteps ? "its steps passed last time with this declaration" : "a new frame on a dev server, whose first press may have met a page still compiling"}, second pass queued${held()}`);
+      stepFailed(screen, error, { final: false });
+    } else if (error instanceof StepError) {
+      /* A step that could not be done is final and listed apart: the declaration no longer describes the page, and a second pass
+         would wait out the same timeouts. The previous picture stays; the page as the step left it goes where a failed check's
+         attempt goes, replacing an older one, so the file named is this run's. */
+      const attempt = await stepFailurePicture(page, own, screen.id, Boolean(touchOf(screen, settings)));
+      const where = attempt
+        ? `. What the page showed is in ${path.relative(ROOT, attempt)}`
+        : ". The page could not be photographed, so no failed picture was written";
+      staleSteps.push(`${screen.id}: ${error.message}${where}${held()}`);
+      console.log(`STEP ${screen.id.padEnd(28)} ${error.message}${where}${held()}`);
+      stepFailed(screen, error, { final: true, picture: attempt });
     } else {
       failures.push(`${screen.id}: ${error.message}`);
-      console.log(`FAIL ${screen.id.padEnd(28)} ${error.message}`);
+      console.log(`FAIL ${screen.id.padEnd(28)} ${error.message}${held()}`);
     }
   } finally {
-    /* A held request is aborted BEFORE its page closes: closing a page with a request still paused lets the browser send it. */
+    if (active.get(screen.id)?.screen === screen) {
+      active.get(screen.id).release?.();
+      active.delete(screen.id);
+    }
+    /* What each rule matched on this page, added up over the run (`ruleHits`). */
+    if (!retakes && navigated && control)
+      for (const rule of net.rules) {
+        const key = `${rule.scope}|${rule.kind}|${rule.op}`;
+        const entry = ruleHits.get(key) ?? { kind: rule.kind, op: rule.op, scope: rule.scope, hits: 0, frames: new Set() };
+        entry.hits += control.hits.get(rule.op) ?? 0;
+        entry.frames.add(screen.id);
+        ruleHits.set(key, entry);
+      }
     const closing = Date.now();
-    await control?.dispose();
-    await page.close();
+    if (keep) lane.held = { key: option, page, own, control, switches };
+    else {
+      if (reuse) lane.held = null;
+      /* A held request is aborted BEFORE its page closes: closing a page with a request still paused lets the browser send it. */
+      await control?.dispose();
+      await page.close();
+      await own.close().catch(() => undefined);
+    }
     spend("close", Date.now() - closing);
   }
 }
 
-/* A shared queue rather than a chunked split, so a slow page cannot hold four fast ones behind it. */
+/**
+ * A frame shown again on purpose (`repeats`: a journey's way in, drawn in the User Flows) that is the very screen it repeats (the same
+ * address, steps and device) is not photographed: once that screen has its picture, of this run or kept, the frame takes a copy,
+ * held to its own stamp, which its origins make the same (`screensFor` gathers a screen's and its repeats' arrows onto both).
+ */
+const shownAgain = [];
+for (const screen of [...screens]) {
+  const of = screen.repeats && screen.flowOnly ? declared.find((one) => one.id === screen.repeats && !one.repeats) : null;
+  if (!of || of.url !== screen.url || JSON.stringify(of.steps ?? []) !== JSON.stringify(screen.steps ?? []) || (of.device ?? null) !== (screen.device ?? null)) continue;
+  shownAgain.push({ screen, of });
+  screens.splice(screens.indexOf(screen), 1);
+}
+if (shownAgain.length > 0) console.log(`${shownAgain.length} frame(s) show another frame again on purpose: each takes a copy of that frame's picture`);
+
+/**
+ * The pictures the explorer took (explore.mjs, `readHandOver` in shoot.mjs): a frame whose picture it took at this address and
+ * scale, of exactly what this frame is now (its stamp, read the same way), is adopted as this run's picture instead of visited
+ * again: written, recorded and reported as a fresh capture is. Any other frame, or one whose picture would be refused against the
+ * one it replaces, is photographed here. `--no-adopt` photographs every frame.
+ */
+const adopted = new Set();
+/* The screens a journey shows again (`shownAgain`), which carry their repeats' arrows besides their own. */
+const repeated = new Set(shownAgain.map(({ of }) => of.id));
+/**
+ * The arrows of a screen shown again, read from the explorer's picture of it: matched on the stamp the explorer gave it, with only
+ * its own arrows, and each gathered arrow boxed by the explorer's measure of that control on the same picture (`boxes`). Null when
+ * any of that does not hold, and the frame is photographed.
+ */
+const handedOrigins = (screen, one) => {
+  const key = (arrow) => `${arrow.to}|${arrow.origin}`;
+  const own = one.entry.origins ?? [];
+  const wanted = screen.origins ?? [];
+  if (!own.every((arrow) => wanted.some((other) => key(other) === key(arrow)))) return null;
+  const ownOnly = { ...screen, origins: own.map(({ to, origin }) => ({ to, origin })) };
+  if (JSON.stringify(one.entry.stamp) !== JSON.stringify(stampOf(ownOnly))) return null;
+  const measured = new Map((one.boxes ?? []).map((box) => [box.origin, box]));
+  const out = [];
+  for (const arrow of wanted) {
+    const box = own.find((mine) => key(mine) === key(arrow)) ?? measured.get(arrow.origin);
+    if (!box) return null;
+    out.push({ to: arrow.to, origin: arrow.origin, x: box.x, y: box.y, w: box.w, h: box.h });
+  }
+  return out;
+};
+/* A canvas that forbids text reads it on the whole page of every frame, which the explorer does not keep: it photographs them all. */
+if (!process.argv.includes("--no-adopt") && !(declaration.forbid?.length > 0)) {
+  const handed = readHandOver(CANVAS_DIR);
+  for (const screen of [...screens]) {
+    const one = handed.get(screen.id);
+    if (!one || one.base !== baseOf(screen) || (one.scale ?? 1) !== PICTURE_SCALE || !existsSync(one.picture)) continue;
+    /* Taken before the Design System's pictures existed (the explorer runs beside a first Design System's photographing): it
+       records no parts or hand-drawn copies, which the setup cleanup reads, so the frame is photographed again. */
+    if (Object.keys(partNames?.parts ?? {}).length > 0 && !one.entry.parts) continue;
+    const stamp = stampOf(screen);
+    const origins = JSON.stringify(one.entry.stamp) === JSON.stringify(stamp) ? null : repeated.has(screen.id) ? handedOrigins(screen, one) : null;
+    if (JSON.stringify(one.entry.stamp) !== JSON.stringify(stamp) && !origins) continue;
+    const kept = shotOfPrevious.get(screen.id);
+    const keptExists = Boolean(kept && existsSync(path.join(SHOTS, kept.file)));
+    const keptShown = keptExists && (kept.claims ?? []).every((claim) => claim.met) && (kept.stable !== false || Boolean(screen.animated));
+    const { problems } = shotProblems(screen, { bytes: one.entry.bytes, chars: one.chars, claims: one.entry.claims, neverLoaded: false, stable: one.entry.stable, media: one.entry.images }, { kept, keptExists, keptShown, scale: PICTURE_SCALE });
+    if (problems.length > 0 || !one.entry.stable || one.entry.claims.some((claim) => !claim.met)) continue;
+    const image = readFileSync(one.picture);
+    const small = one.small && existsSync(one.small) ? readFileSync(one.small) : null;
+    keepPicture(screen, { image, small, entry: { ...one.entry, stamp, ...(origins ? { origins } : {}) }, kept });
+    adopted.add(screen.id);
+  }
+  if (adopted.size > 0) {
+    for (let at = screens.length - 1; at >= 0; at -= 1) if (adopted.has(screens[at].id)) screens.splice(at, 1);
+    console.log(`adopted ${adopted.size} picture(s) the explorer took of these very frames (same address, scale and stamp); ${screens.length} to photograph`);
+  }
+}
+
+/* A shared queue rather than a chunked split, so a slow page cannot hold four fast ones behind it. An option's frames go to one
+   lane together, so its page loads once (`switchable`). */
 console.log(`capturing ${screens.length} screen(s), ${Math.min(LANES, screens.length)} at a time`);
-const queue = [...screens];
+const queue = [];
+/* The time left, from what this run has measured so far: every fifth frame and the last. */
+const framesStarted = Date.now();
+let framesDone = 0;
+const pace = () => {
+  framesDone += 1;
+  /* Where the work is, for the page's line while the agent works (agent-status.mjs). */
+  reportStep(CANVAS_DIR, canvasSlug, { text: "Capturing screens", done: framesDone, total: screens.length });
+  if (framesDone % 5 === 0 || framesDone === screens.length) console.log(paceLine(framesDone, screens.length, Date.now() - framesStarted));
+};
+for (const screen of screens) {
+  const option = switchable(screen);
+  const group = option ? queue.find((one) => one.option === option) : null;
+  if (group) group.screens.push(screen);
+  else queue.push({ option, screens: [screen] });
+}
 await Promise.all(
   Array.from({ length: Math.min(LANES, queue.length) }, async () => {
+    const lane = { held: null };
     for (let next = queue.shift(); next; next = queue.shift())
-      await captureOne(next);
+      for (const screen of next.screens) {
+        if (!browser.isConnected()) {
+          stopped.add(screen.id);
+          continue;
+        }
+        /* A page stopped on one cause, or held back for the second pass (`leftOut`), is not opened here; it counts as done without a
+           progress line, which would measure a pace from frames never taken. */
+        if (leftOut(screen, false)) {
+          framesDone += 1;
+          continue;
+        }
+        try {
+          await captureOne(screen, false, lane);
+        } catch (error) {
+          /* Opening a page in a browser that closed under the run: the run was stopped, the frame is not failed. */
+          if (browser.isConnected()) throw error;
+          stopped.add(screen.id);
+        }
+        pace();
+      }
+    await closeHeld(lane).catch((error) => {
+      if (browser.isConnected()) throw error;
+    });
   }),
 );
 runLap("frames");
 
-/* THE QUIET PASS, after a calm: a dev server is still finishing the compiles the lanes asked for when they empty (measured: a
-   pass fired at once still failed two of four screens that pass alone). Paid only when something needs it. */
-if (needsSecondPass.length > 0) {
+/* Each route a page did not open on, opened once more (the warm pass's visit), then its frames to the second pass; a route that
+   still does not open fails its frames here, with both reasons. */
+if (coldOpens.length > 0 && browser.isConnected()) {
+  const warmPage = await context.newPage();
+  for (const route of new Set(coldOpens.map((one) => routeOf(one.screen)))) {
+    let again = null;
+    try {
+      await warmPage.goto(route, { waitUntil: "load", timeout: 90_000 });
+      await warmPage.waitForTimeout(400);
+    } catch (error) {
+      again = String(error?.message ?? error).split("\n")[0];
+    }
+    for (const { screen, why } of coldOpens.filter((one) => routeOf(one.screen) === route)) {
+      if (!again) needsSecondPass.push(screen);
+      else {
+        failures.push(`${screen.id}: its page did not open (${why}), nor when its route was opened again (${again})`);
+        console.log(`FAIL ${screen.id.padEnd(28)} its page did not open, nor when its route was opened again`);
+      }
+    }
+  }
+  await warmPage.close().catch(() => undefined);
+}
+/* The quiet pass, after a calm: a dev server is still finishing the compiles the lanes asked for when they empty, so a pass
+   fired at once fails screens that pass alone. Paid only when something needs it. */
+if (needsSecondPass.length > 0 && browser.isConnected()) {
+  const retried = needsSecondPass.filter((one) => !heldBack.has(one.id));
   console.log(
-    `\nsecond pass, one at a time: ${needsSecondPass.map((one) => one.id).join(", ")}`,
+    `\nsecond pass, one at a time: ${retried.map((one) => one.id).join(", ")}` +
+      (heldBack.size > 0 ? `${retried.length > 0 ? "; then " : ""}the ${heldBack.size} frame(s) held back for their page's cause, unless a frame before them settles it` : ""),
   );
   await new Promise((done) => setTimeout(done, SECOND_PASS_CALM_MS));
-  for (const screen of needsSecondPass) await captureOne(screen, true);
+  pastBatch = true;
+  for (const screen of needsSecondPass) {
+    if (!browser.isConnected()) {
+      stopped.add(screen.id);
+      continue;
+    }
+    if (leftOut(screen, true)) continue;
+    try {
+      await captureOne(screen, true);
+    } catch (error) {
+      if (browser.isConnected()) throw error;
+      stopped.add(screen.id);
+    }
+  }
   runLap("second pass");
+}
+/* The last try for a frame whose page had not loaded on its second: alone, after a longer calm, for a server still compiling. */
+if (needsLastTry.length > 0 && browser.isConnected()) {
+  console.log(`\nlast try, one at a time after ${LAST_TRY_CALM_MS / 1000} s: ${needsLastTry.map((one) => one.id).join(", ")}`);
+  await new Promise((done) => setTimeout(done, LAST_TRY_CALM_MS));
+  pastBatch = true;
+  lastTry = true;
+  for (const screen of needsLastTry) {
+    if (!browser.isConnected()) {
+      stopped.add(screen.id);
+      continue;
+    }
+    if (leftOut(screen, true)) continue;
+    try {
+      await captureOne(screen, true);
+    } catch (error) {
+      if (browser.isConnected()) throw error;
+      stopped.add(screen.id);
+    }
+  }
+  runLap("last try");
+}
+
+/**
+ * A page stopped on one cause, opened on the person's running app (settings `appUrl`) when this run photographs another server (a
+ * production build): a page that gets past the failed step there and not here depends on something only development has, and one
+ * line says so with the setting that photographs the running app (`devOnlyLine`). Each page has `DEV_CHECK_MS`, so an app that does
+ * not answer, or fails there too, costs at most that; a frame of another app the settings name is not compared.
+ */
+const DEV_CHECK_MS = 30_000;
+/**
+ * How long the running app's page may sit completely still, without the step's target, before the check calls it the same failure
+ * (`stillness` in steps.mjs): only a page that is still working (requests, changes, a timer due) is waited on longer, up to
+ * `DEV_CHECK_MS`. A page that shows the target there does so as it arrives, so the line that says the page works only in
+ * development is kept; what a page that fails there too costs is this, not the whole check.
+ */
+const DEV_STILL_MS = 5_000;
+async function answersOnApp(screen, upTo) {
+  const at = settings.appUrl.replace(/\/+$/, "");
+  let own = null;
+  let page = null;
+  let control = null;
+  let timer = null;
+  try {
+    own = await frameContext(screen, at);
+    page = await own.newPage();
+    await page.addInitScript(WATCH_STILL);
+    const still = stillness(page, { ignoreSockets: HMR_ANY });
+    const giveUp = async ({ remainingMs }) => ((await still.stillFor(remainingMs)) >= DEV_STILL_MS ? "still" : null);
+    control = await applyNetwork(page, mergeNetwork(declaration.network, screen.network), { longLived });
+    const work = (async () => {
+      await page.goto(`${at}${screen.url}`, { waitUntil: "domcontentloaded", timeout: DEV_CHECK_MS });
+      await runSteps(page, screen.steps.slice(0, upTo), { dismissals, giveUp });
+      return true;
+    })();
+    work.catch(() => undefined);
+    return await Promise.race([work, new Promise((resolve) => (timer = setTimeout(() => resolve(false), DEV_CHECK_MS)))]).catch(() => false);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    await control?.dispose();
+    await page?.close().catch(() => undefined);
+    await own?.close().catch(() => undefined);
+  }
+}
+const devOnly = [];
+if (trippedOn.size > 0 && browser.isConnected() && settings.appUrl && otherServer(base, settings.appUrl)) {
+  for (const [cause, screen] of [...trippedOn].slice(0, 3)) {
+    if (cause.kind === STEPS_NO_CHANGE || screen.app) continue;
+    if (await answersOnApp(screen, cause.step)) devOnly.push(devOnlyLine({ route: pageWords(screen), label: cause.label, appUrl: settings.appUrl.replace(/\/+$/, ""), base }));
+  }
+  runLap("running app check");
+}
+
+/* The frames shown again on purpose, each a copy of the picture its screen has now (`shownAgain`). */
+for (const { screen, of } of shownAgain) {
+  const fresh = shots.filter((shot) => shot.screenId === of.id).at(-1);
+  const entry = fresh ?? shotOfPrevious.get(of.id);
+  const failed = failures.some((line) => line.startsWith(`${of.id}:`));
+  /* Its screen was not taken, for a cause its page stopped on: neither is it. */
+  if (notTaken.has(of.id)) continue;
+  if (!entry || failed || !existsSync(path.join(SHOTS, entry.file))) {
+    failures.push(`${screen.id}: it shows ${of.id} again, which has no picture of this run to copy`);
+    continue;
+  }
+  const stamp = stampOf(screen);
+  if (JSON.stringify(entry.stamp) !== JSON.stringify(stamp)) {
+    failures.push(`${screen.id}: it shows ${of.id} again, whose picture is of another version of it (capture both again)`);
+    continue;
+  }
+  const small = path.join(SHOTS, "small", entry.file);
+  keepPicture(screen, { image: readFileSync(path.join(SHOTS, entry.file)), small: existsSync(small) ? readFileSync(small) : null, entry: { ...entry, screenId: screen.id, file: `${screen.id}.webp`, stamp } });
+  adopted.add(screen.id);
 }
 
 /* What this run did to each frame against the manifest it started from (`new-frames.mjs`), read before the report so a renamed
@@ -1688,23 +2158,55 @@ for (const { from, to } of lineage.renamed) {
   const input = deltaInputs.get(to);
   const old = shotOfPrevious.get(from);
   const oldFile = old ? path.join(SHOTS, old.file) : null;
-  if (input && !input.before && oldFile && existsSync(oldFile)) input.before = readFileSync(oldFile);
+  if (input && !input.before && oldFile && existsSync(oldFile)) {
+    input.before = readFileSync(oldFile);
+    if ((old.scale ?? 1) !== 1) input.beforeScale = old.scale;
+  }
 }
 
-/* THE VISUAL CHANGE REPORT (`visual-delta.mjs`), while the browser that decodes the pictures is open. It never fails a capture. */
+/* The visual change report (`visual-delta.mjs`), while the browser that decodes the pictures is open. It never fails a capture. */
 let measured = [];
 if (!process.argv.includes("--no-delta")) {
   try {
-    const here = applyMoves((await readCommentFile(REVIEW)).comments, pinMoves, pinFrames, pinHashOf);
+    const reviewNow = await readCommentFile(REVIEW);
+    const here = applyMoves(reviewNow.comments, pinMoves, pinFrames, pinHashOf);
+    /* Reshoot to confirm: only frames that could wait as changed are worth a second shot, and none before the reviewer's first
+       visit, when nothing is queued at all (`nextWaiting`). */
+    const worth = reviewNow.viewedAt
+      ? confirmable({
+          frames: lineage,
+          before: previous.shots ?? [],
+          after: [...(previous.shots ?? []).filter((shot) => declaredIds.has(shot.screenId)), ...shots],
+          successors: declaration.successors,
+          commented: new Set(here.filter((one) => !one.kind || one.kind === "note").map((one) => one.screenId)),
+          foreign: new Set(declared.filter((screen) => screen.app && settings.apps?.[screen.app]).map((screen) => screen.id)),
+        })
+      : new Set();
+    /* Each frame photographed once more, in the lanes, nothing written: `captureOne` with a map to fill. */
+    const retake = async (ids) => {
+      const takes = new Map();
+      const left = ids.map((id) => declared.find((screen) => screen.id === id)).filter(Boolean);
+      await Promise.all(
+        Array.from({ length: Math.min(LANES, left.length) }, async () => {
+          for (let screen = left.shift(); screen; screen = left.shift()) {
+            if (!browser.isConnected()) return;
+            await captureOne(screen, false, null, takes).catch(() => undefined);
+          }
+        }),
+      );
+      return takes;
+    };
     measured = await reportVisualChange({
       context,
       inputs: deltaInputs,
       comments: here,
-      outDir: argOf("delta-out") ?? path.join(HERE, "rounds", canvasSlug, "latest"),
+      outDir: argOf("delta-out") ?? path.join(CANVAS_DIR, "rounds", canvasSlug, "latest"),
       canvasSlug,
       flagPct: settings.flagPct ?? FLAG_PCT,
       /* A round's own folder: a retry of a round that failed compares with the pictures the round started from. */
       keepOriginals: process.argv.includes("--keep-originals"),
+      confirm: (id) => worth.has(id),
+      retake,
     });
   } catch (error) {
     console.log(`\nvisual change report skipped: ${String(error?.message ?? error).split("\n")[0]}`);
@@ -1717,6 +2219,8 @@ runLap("close");
 
 /* The manifest is MERGED (a changed-only run keeps the rest) and PRUNED (a screen deleted from the declaration takes its
    picture and entry with it). One entry per screen, last write wins: the second pass pushes a fresh shot after the kept one. */
+/* A frame renamed this run (`successors`): its old name, under which the review file and the earlier pictures still know it. */
+const renamedFrom = new Map((lineage.renamed ?? []).map(({ from, to }) => [to, from]));
 const orphans = pruneOrphans();
 const byScreen = new Map();
 for (const shot of [...(previous.shots ?? []).filter((shot) => declaredIds.has(shot.screenId)), ...shots]) byScreen.set(shot.screenId, shot);
@@ -1727,7 +2231,7 @@ writeFileSync(
   `${JSON.stringify(
     {
       contract:
-        "Captured by design-canvas/capture.mjs. Every shot records the claims that were true in the page when it was taken, and `stable` means two consecutive captures came out identical, which is the proof it is a settled design and not a page mid-load. Recapture with `node design-canvas/capture.mjs`.",
+        "Captured by the canvas's capture.mjs. Every shot records the claims that were true in the page when it was taken, and `stable` means two consecutive captures came out identical, which is the proof it is a settled design and not a page mid-load. Recapture with `node <skill>/tool/capture.mjs`.",
       capturedAt: new Date().toISOString(),
       viewport,
       shots: final.sort((a, b) => a.screenId.localeCompare(b.screenId)),
@@ -1739,20 +2243,54 @@ writeFileSync(
   "utf8",
 );
 
-/* WHAT THE ORACLE'S LIVE PASS OWES A VISIT: the frames this run re-photographed, whose Open destination nobody has opened yet.
-   A list that cannot be written costs the next oracle run a note, never this capture. */
+/* What the oracle's live pass owes a visit: the frames this run re-photographed whose Open was never proved or changed since
+   (route, steps, network rules: `markRetaken`). A list that cannot be written costs the next oracle run a note, never this capture. */
 try {
-  if (rephotographed.size > 0) markUnproven(HERE, canvasSlug, [...rephotographed]);
+  if (rephotographed.size > 0) markRetaken(CANVAS_DIR, canvasSlug, declared.filter((screen) => rephotographed.has(screen.id)), declaration);
 } catch (error) {
   notes.push(`could not record the re-photographed frames for the oracle's live pass (${String(error?.message ?? error).split("\n")[0]}): run check-canvas.mjs with --live-all to open them`);
+}
+
+/* The review file as this run found it, before the run moves its waiting queue on: what the earlier pictures are kept against. */
+let found = null;
+try {
+  found = await readCommentFile(REVIEW);
+} catch {
+  /* No review file: nothing waits and nothing is commented. */
 }
 
 /* The review file, beside the orphan prune its sweep belongs to. */
 /* Identical to the picture it replaced: a frame compared with a retried round's original is judged against the replaced file. */
 const sameAsReplaced = (id) => Boolean(deltaInputs.get(id)?.before?.equals(deltaInputs.get(id).after));
 const identical = new Set(measured.filter((frame) => (frame.sinceFirstAttempt ? sameAsReplaced(frame.id) : frame.status === "identical")).map((frame) => frame.id));
+/* Changed by less than the report's own flag: a small echo of a fix made elsewhere, not worth a place in Changed Screens. */
+const slight = new Set(measured.filter((frame) => frame.status === "changed" && !frame.flag && typeof frame.changedPct === "number" && frame.changedPct < (settings.flagPct ?? FLAG_PCT)).map((frame) => frame.id));
 console.log(`\n${sayFrames(lineage, identical)}`);
-await saveComments({ declaredIds, lineage, before: previous.shots ?? [], after: final, byScreen, rephotographed, identical });
+/* Where each changed picture changed (`changedAreas`): the pictures, not the shared files, tell several fixes from one shared change. */
+const looks = new Map(measured.filter((frame) => frame.status === "changed" && Array.isArray(frame.areas)).map((frame) => [frame.id, frame.areas.map(({ look, x, y, w, h }) => ({ look, x, y, w, h }))]));
+/* How much of each changed picture changed, which ties frames whose files cannot be traced. */
+const deltas = new Map(measured.filter((frame) => frame.status === "changed" && typeof frame.changedPct === "number").map((frame) => [frame.id, frame.changedPct]));
+const shared = await saveComments({ declaredIds, lineage, before: previous.shots ?? [], after: final, byScreen, rephotographed, identical, slight, looks, deltas });
+
+/* The picture each changed frame replaced, kept for the canvas's hold to see before (`previous-pictures.mjs`), with the frames of a
+   shared change this run marked once (`shared`). A failure costs only that action, never the capture. */
+try {
+  keepPrevious({
+    canvasDir: CANVAS_DIR,
+    slug: canvasSlug,
+    inputs: deltaInputs,
+    measured,
+    was: shotOfPrevious,
+    waiting: found?.waiting ?? {},
+    comments: found?.comments ?? [],
+    declared: declaredIds,
+    renamed: renamedFrom,
+    groups: new Map((shared ?? []).flatMap((group) => (group.members ?? []).map((id) => [id, group.example]))),
+    viewedAt: found ? (found.viewedAt ?? null) : null,
+  });
+} catch (error) {
+  notes.push(`could not keep the earlier pictures for the canvas's hold to see before (${String(error?.message ?? error).split("\n")[0]})`);
+}
 
 for (const [signature, frames] of longLivedSkipped) {
   notes.push(
@@ -1768,9 +2306,22 @@ if (notes.length > 0) {
   console.log("\nnotes:");
   for (const note of notes) console.log(`  - ${note}`);
 }
+/* The network rules this run ran that matched no request on any of their pages; a canvas-wide rule counts as matched when a picture
+   on record matched it, since a run of a few frames meets only the requests of their pages. */
+{
+  const recorded = new Map();
+  for (const shot of final) for (const one of shot.network ?? []) recorded.set(`${one.scope}|${one.rule}`, (recorded.get(`${one.scope}|${one.rule}`) ?? 0) + (one.hits ?? 0));
+  const unmatched = [...ruleHits.values()].filter((entry) => entry.hits === 0 && !(entry.scope === "canvas" && recorded.get(`canvas|${entry.kind} ${entry.op}`) > 0));
+  if (unmatched.length > 0) {
+    console.log(`\n${unmatched.length} network rule(s) matched no request in this run:`);
+    for (const line of unmatchedRuleLines(unmatched.map((entry) => ({ ...entry, frames: [...entry.frames] })), { addresses: [...sentAddresses] })) console.log(`  - ${line}`);
+  }
+}
 console.log(
-  /* Distinct screens THIS run touched, not the size of the whole manifest. */
-  `\n${new Set(shots.map((shot) => shot.screenId)).size} of ${screens.length} screens captured into design-canvas/shots/` +
+  /* Distinct screens THIS run touched, not the size of the whole manifest: the ones photographed and the ones whose picture was
+     adopted from the explorer or copied from the screen they repeat, which left the list to photograph. */
+  `\n${new Set(shots.map((shot) => shot.screenId)).size} of ${screens.length + adopted.size} screens captured into design-canvas/shots/` +
+    (adopted.size > 0 ? ` (${adopted.size} of them adopted or copied, not photographed again)` : "") +
     (orphans.length > 0
       ? `\n${orphans.length} no longer declared and removed: ${orphans.map((shot) => shot.screenId).join(", ")}`
       : ""),
@@ -1784,18 +2335,53 @@ if (dismissed.size > 0)
   console.log(
     `dismissed from design-canvas/dismiss.json: ${[...dismissed].map(([name, count]) => `"${name}" x${count}`).join(", ")}`,
   );
-/* Stale steps and broken images are listed apart from the problems (`  !`): neither is retried, because a retry would wait out the
-   same timeouts or load the same dead address. */
-if (staleSteps.length > 0) {
+/* The causes the run stopped pages on (`capture-breaker.mjs`): their frames are said in one line each, last, instead of one line a frame. */
+const causes = breaker.tripped();
+const causeFrames = new Set(causes.flatMap((cause) => [...cause.failed.keys()]));
+const ownSteps = staleSteps.filter((line) => !causeFrames.has(line.split(":")[0]));
+/** The end of a run that stopped a page on one cause: the cause, the diagnosis when there is one, and ONE_CAUSE_EXIT. */
+const endOnCause = () => {
+  if (causes.length === 0) return;
+  console.log("");
+  for (const cause of causes) console.log(causeLine(cause, { route: pageWords(trippedOn.get(cause)), relative: (file) => path.relative(ROOT, file) }));
+  for (const line of devOnly) console.log(line);
+  process.exit(ONE_CAUSE_EXIT);
+};
+/* Stale steps and broken images are listed apart from the problems (`  !`). A step is retried once, alone, only when the frame's
+   declaration is as it was when its steps last passed; otherwise a retry would wait out the same timeouts, as it would load the
+   same dead address for a broken image. */
+if (ownSteps.length > 0) {
   console.log(
-    `\n${staleSteps.length} frame(s) whose steps could not be done, not run again (the declaration no longer describes the page, or the server was too slow to show the control; capture the frame alone with --only <id> to tell which):`,
+    `\n${ownSteps.length} frame(s) whose steps could not be done (the declaration no longer describes the page, or the server was too slow to show the control; a new frame on a dev server, or one whose declaration was unchanged, failed a second pass alone too; capture the frame alone with --only <id> to tell which):`,
   );
-  for (const line of staleSteps) console.log(`  ! ${line}`);
+  for (const line of ownSteps) console.log(`  ! ${line}`);
 }
 if (brokenImageFrames.length > 0) {
   console.log(`\n${brokenImageFrames.length} frame(s) with a broken image, not run again (an image the browser finished loading with nothing in it):`);
   for (const line of brokenImageFrames) console.log(`  ! ${line}`);
 }
+/* What this run leaves owed (capture-gates.mjs): the frames that failed. */
+{
+  /* A frame left out for its page's cause was never taken: not captured, and not failed, so it stays as it was on record. */
+  const capturedIds = [...adopted, ...screens.map((screen) => screen.id).filter((id) => !stopped.has(id) && !notTaken.has(id))];
+  /* A broken image is owed only where it cost the picture (the previous one kept). A picture written with the app's own broken image
+     (a third-party icon that never loads) is reported above, never owed: it would block every whole capture until the app changed. */
+  const refusedForImages = brokenImageFrames.filter((line) => line.includes("so the previous picture was kept"));
+  const failedIds = [...new Set([...failures, ...staleSteps, ...refusedForImages].map((line) => line.split(":")[0]))].filter((id) => capturedIds.includes(id));
+  /* Each failed frame's first reason, as its line says it, for the record and the line that names the failed frames. */
+  const why = {};
+  for (const line of [...failures, ...staleSteps, ...refusedForImages]) {
+    const at = line.indexOf(":");
+    const id = line.slice(0, at);
+    if (at > 0 && failedIds.includes(id) && !why[id]) why[id] = line.slice(at + 1).trim().split("\n")[0];
+  }
+  recordRun(CANVAS_DIR, canvasSlug, { captured: capturedIds, failed: failedIds, why });
+}
+if (stopped.size > 0)
+  console.log(
+    `\n${stopped.size} frame(s) not taken, because the run was stopped (its browser closed) before they were: ${[...stopped].join(", ")}. ` +
+      `They are not recorded as failed and their pictures are as they were; capture them again`,
+  );
 if (failures.length > 0) {
   console.log(`\n${failures.length} PROBLEM(S):`);
   for (const failure of failures) console.log(`  - ${failure}`);
@@ -1805,34 +2391,40 @@ if (failures.length > 0) {
   ).size;
   if (forbidHits > 0)
     console.log(`\n${forbidRemedy({ appUrl: base, storageState, hits: forbidHits })}`);
+  /* The frames whose page never loaded, last, with the command that takes exactly them again. */
+  if (neverLoadedFrames.size > 0) {
+    const ids = [...neverLoadedFrames.keys()].join(",");
+    console.log(
+      `\n${neverLoadedFrames.size} frame(s) never finished loading and were not written: ${[...neverLoadedFrames.keys()].join(", ")}. ` +
+        `Once the app shows them loaded, take exactly these again: ${toolCommand("capture.mjs")} --canvas ${canvasSlug} --only ${ids}`,
+    );
+  }
+  endOnCause();
   process.exit(1);
 }
-if (staleSteps.length > 0) {
-  console.log(`\n${staleSteps.length} frame(s) were not captured: their steps could not be done (listed above)`);
+if (ownSteps.length > 0) {
+  console.log(`\n${ownSteps.length} frame(s) were not captured: their steps could not be done (listed above)`);
+  endOnCause();
   process.exit(1);
 }
 if (brokenImageFrames.length > 0) {
   console.log(`\n${brokenImageFrames.length} frame(s) have a broken image in them (listed above)`);
+  endOnCause();
   process.exit(1);
 }
+endOnCause();
+if (stopped.size > 0) process.exit(1);
 console.log("every capture proved its claims and came out identical twice");
 /* What comes after a capture, said last because most readers see only the tail. `round.mjs` passes --no-next and says its own. */
 if (!process.argv.includes("--no-next")) {
   /* What each option photographed now no longer shows of today's screen, for the hand-over. */
   const removed = removedLines(removedControls({ explorations: declaration.explorations, shots: final, ids: rephotographed }));
-  if (removed.length > 0) console.log(`\n${removed.join("\n")}\nnext: include this list in the hand-over, per option, so nothing today's screen does goes missing unseen`);
-  let undrained = [];
-  try {
-    undrained = undrainedIn((await readCommentFile(REVIEW)).comments);
-  } catch {
-    /* An unreadable comments file is the oracle's to report. */
-  }
-  const files = [...new Set(shots.filter((shot) => rephotographed.has(shot.screenId)).map((shot) => shot.file))].map((file) =>
-    path.relative(ROOT, path.join(SHOTS, file)).split(path.sep).join("/"),
-  );
-  const lines = afterCapture({ slug: canvasSlug, files, undrained });
-  if (lines.length > 0) console.log(`\n${lines.join("\n")}`);
+  if (removed.length > 0) console.log(`\n${removed.join("\n")}\nnext: include this list in the hand-over, per option, so nothing the original screen does goes missing unseen`);
 }
 } finally {
   await closeBrowser(browser);
 }
+/* The capture is finished once its last line is out: a handle a library leaves open must not keep the process, and the round
+   waiting on it, alive. Everything written is flushed first. */
+await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((done) => stream.write("", done))));
+process.exit(process.exitCode ?? 0);

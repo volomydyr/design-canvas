@@ -9,8 +9,8 @@ import {
 import { allScreens, type CanvasDeclaration } from "../types";
 
 /**
- * The explanation frame's contract, pinned as tests: it is a flows-only text panel — emitted with its own
- * view so every consumer decides about it explicitly, sized as a panel rather than a screen, drawn as a flow
+ * The explanation frame's contract: it is a flows-only text panel, emitted with its own view so every
+ * consumer decides about it explicitly, sized as a panel rather than a screen, drawn as a flow
  * node, and absent from the grouped view. The oracle (check-canvas.mjs) enforces the rest at runtime; these
  * cover the pure functions it cannot reach.
  */

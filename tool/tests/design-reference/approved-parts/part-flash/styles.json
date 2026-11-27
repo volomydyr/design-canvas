@@ -1,0 +1,52 @@
+{
+ "reference": "current",
+ "browser": "149.0.7827.55",
+ "states": {
+  "part-flash": {
+   "label": "The Design System canvas opened from a screen's chip: the part's card outlined, held at its start",
+   "viewport": {
+    "w": 1600,
+    "h": 1000
+   },
+   "elements": {
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div > div:2 > div:1 > div:3": {
+     "tag": "div",
+     "text": "",
+     "part": "part-flash",
+     "margin": "0px",
+     "box": {
+      "x": 574,
+      "y": 461.5,
+      "w": 452,
+      "h": 207
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "16px",
+      "fontWeight": "400",
+      "lineHeight": "24px",
+      "letterSpacing": "normal",
+      "color": "rgb(54, 62, 92)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "rgb(29, 36, 37) 0px 0px 0px 2px, rgb(249, 133, 31) 0px 0px 0px 4px",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     }
+    }
+   }
+  }
+ }
+}

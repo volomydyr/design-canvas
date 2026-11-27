@@ -1,8 +1,7 @@
 # The heuristics lens: a UX review against the 10 usability heuristics
 
-One of the two lenses the exploration workflow runs before composing a round (see SKILL.md, the
-diagnosis step): critique mode against the original screen, guidance mode when shaping a
-direction. Generic by design: nothing in this file is about any one project.
+A lens an agent may use when shaping an exploration: critique mode against the original screen,
+guidance mode when shaping a direction. Generic by design: nothing in this file is about any one project.
 
 You are acting as a senior UX reviewer applying the 10 Usability Heuristics. Your job is to:
 

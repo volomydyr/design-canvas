@@ -1,0 +1,90 @@
+{
+ "reference": "current",
+ "browser": "149.0.7827.55",
+ "states": {
+  "grouped": {
+   "label": "Grouped Screens",
+   "viewport": {
+    "w": 1600,
+    "h": 1000
+   },
+   "elements": {
+    "div > div > div[data-canvas-toolbar] > div:1 > button[data-canvas-device=tablet]": {
+     "tag": "button",
+     "text": "",
+     "label": "Tablet screens",
+     "part": "device-tablet",
+     "margin": "0px",
+     "box": {
+      "x": 799.03,
+      "y": 26,
+      "w": 36,
+      "h": 36
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "500",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(182, 183, 183)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "0px",
+      "gap": "8px 8px",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     }
+    },
+    "div > div > div[data-canvas-toolbar] > div:1 > button[data-canvas-device=tablet] > svg": {
+     "tag": "svg",
+     "text": "",
+     "part": "device-tablet",
+     "margin": "0px",
+     "box": {
+      "x": 808.53,
+      "y": 35.5,
+      "w": 17,
+      "h": 17
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "500",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(182, 183, 183)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,15 @@
+{
+  "about": "Hand-made: an alert over the Filter sheet over the orders screen. Two surfaces are open, the alert on top.",
+  "route": "/orders",
+  "surfaces": [{ "role": "sheet", "title": "Filter" }, { "role": "alert", "title": "Discard changes?" }],
+  "nodes": [
+    { "id": "h1", "tag": null, "role": "heading", "label": "Orders", "value": null, "hint": null, "box": { "x": 16, "y": 60, "w": 200, "h": 34 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "b1", "tag": "new-order", "role": "button", "label": "New Order", "value": null, "hint": null, "box": { "x": 280, "y": 56, "w": 106, "h": 36 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "s1", "tag": null, "role": "heading", "label": "Filter", "value": null, "hint": null, "box": { "x": 16, "y": 420, "w": 120, "h": 28 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": 0 },
+    { "id": "s3", "tag": "apply-filter", "role": "button", "label": "Apply", "value": null, "hint": null, "box": { "x": 16, "y": 780, "w": 180, "h": 50 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": 0 },
+    { "id": "a1", "tag": null, "role": "text", "label": "Discard changes?", "value": null, "hint": null, "box": { "x": 60, "y": 360, "w": 282, "h": 24 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": 1 },
+    { "id": "a2", "tag": null, "role": "text", "label": "Your filter will be lost.", "value": null, "hint": null, "box": { "x": 60, "y": 390, "w": 282, "h": 20 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": 1 },
+    { "id": "a3", "tag": "discard", "role": "button", "label": "Discard", "value": null, "hint": null, "box": { "x": 60, "y": 430, "w": 140, "h": 44 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": 1 },
+    { "id": "a4", "tag": null, "role": "button", "label": "Cancel", "value": null, "hint": null, "box": { "x": 202, "y": 430, "w": 140, "h": 44 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": 1 }
+  ]
+}

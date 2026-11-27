@@ -4,7 +4,7 @@ import { belongsOnFrame, homeFrameOf } from "../comments-client";
 
 /**
  * The same screen is drawn once per group it sits in (today's design opens every exploration panel), so a
- * comment comes back on ONE frame: the one of the group it was drawn in, or the first carrying its screen when
+ * comment comes back on one frame: the one of the group it was drawn in, or the first carrying its screen when
  * that group is not on the tab. Drawn on every copy it is duplicated once per group; drawn on none, a
  * grouped-view comment leads nowhere on the exploration tab.
  */

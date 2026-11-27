@@ -1,8 +1,8 @@
 /**
- * design-canvas CORE — WHERE THE REMARKS BESIDE A FRAME GO: its sticky note and its evidence tiles.
+ * design-canvas core: where the remarks beside a frame go, its sticky note and its evidence tiles.
  *
- * Both hang in the room to the frame's RIGHT, never over it and never between frames of their own:
- * every note, diagram and visual sits around the frame it belongs to. The note is on top (it says why), the real screenshots under it (they show who does it that way).
+ * Both hang in the room to the frame's right, never over it and never between frames of their own. The note is on top
+ * (it says why), the real screenshots under it (they show who does it that way).
  *
  * One pure function, because two places have to agree on it without talking to each other: the layout
  * (`graph-layout.ts`) reserves exactly this much room beside a column, and the frame (`canvas-frame.tsx`) draws the
@@ -32,7 +32,7 @@ const ROOM_MARGIN = 60;
 export type RemarkTile = { x: number; y: number; w: number; h: number; evidence: CanvasEvidence };
 
 /**
- * HOW TALL THE STICKY NOTE WILL BE, estimated rather than measured. Words are wrapped at a generous average glyph
+ * How tall the sticky note will be, estimated rather than measured. Words are wrapped at a generous average glyph
  * width, so the estimate errs tall: a tile placed under an estimate that is too short would sit on the note.
  */
 export function stickyHeight(text: string | undefined): number {
@@ -52,8 +52,8 @@ export function stickyHeight(text: string | undefined): number {
 
 /**
  * The tiles of one frame, placed. They fill columns top to bottom within the frame's own height: the first column
- * starts under the note, the next ones at the frame's top. A tile too tall for what is left of an EMPTY column is
- * shrunk to fit rather than pushed out, so nothing ever hangs below the frame into the next suggestion's space.
+ * starts under the note, the next ones at the frame's top. A tile too tall for what is left of an empty column is
+ * shrunk to fit rather than pushed out, so nothing ever hangs below the frame into the next row's space.
  */
 export function remarkTiles(screen: Pick<CanvasScreen, "sticky" | "evidence">, frameW: number, frameH: number): RemarkTile[] {
   const tiles: RemarkTile[] = [];

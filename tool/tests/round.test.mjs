@@ -9,8 +9,6 @@
  * project that has it (an install of the canvas will do) and they run; without it they are skipped, by name, never silently.
  *
  *   CANVAS_TEST_PROJECT=/path/to/project node --test tool/tests/round.test.mjs
- *
- * NOT INSTALLED into a project: the installer copies only the files it lists.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -21,9 +19,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { applyMoves, commentsFileFor, declaredFrames, markStale, planPins, planSummary, refusalFailures, refusalLines, remedyLine, routeAndState } from "../comment-integrity.mjs";
+import { answerProblems, applyMoves, commentsFileFor, declaredFrames, markStale, offFrameProblems, parseShownOn, planPins, planSummary, refusalFailures, refusalLines, remedyLine, routeAndState, shownOnProblems } from "../comment-integrity.mjs";
 import { buildContactSheet, cropWindow, sheetHtml } from "../contact-sheet.mjs";
-import { EDGE_VERBS, checkEdgeLabel } from "../copy-rules.mjs";
 import {
   checkLocaleFiles,
   claimFindings,
@@ -33,18 +30,18 @@ import {
   detectLocales,
   flattenLocale,
   lintAll,
-  lintCopy,
   lintDeclaration,
   lintSteps,
   loadProjectTexts,
   SHARED_SURFACE_FILES,
   stateNames,
   templateMatches,
+  todaySwitchProblems,
   unknownStateProblems,
   unknownStates,
 } from "../preflight-rules.mjs";
 import { MAX_STEPS, describeStep, describeSteps, parseSteps, runSteps } from "../steps.mjs";
-import { CONTROLS, FLAG_PCT, compareRgba, judge, regionRect, removedControls, removedLines, reportVisualChange, WORDS } from "../visual-delta.mjs";
+import { CONTROLS, FLAG_PCT, cellBoxes, compareRgba, judge, NOISE, onlyNoise, motionOnPage, regionRect, removedControls, removedLines, reportVisualChange, sameLookGroups, WORDS } from "../visual-delta.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TOOL = path.join(HERE, "..");
@@ -58,7 +55,7 @@ after(() => {
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
 });
 
-/* ------------------------------------------------------------------ item 1: comment integrity */
+/* ------------------------------------------------------------------ comment integrity */
 
 const frames = declaredFrames([
   { id: "home", flowId: "tour", label: "Home Page", url: "/" },
@@ -129,33 +126,59 @@ test("a chain of successors is followed to the frame that is still declared", ()
   assert.deepEqual(plan.moves, [{ id: "c1", from: "v1", to: "products", state: "unread" }]);
 });
 
-test("a frame that left with live notes and nowhere to send them REFUSES the run, naming the frame and the ids", () => {
+test("a removed frame keeps every note until the reviewer approves it: answered or unread, it refuses the run, naming the frame and the ids", () => {
   const plan = planPins({
     comments: [note("c4", "removed", { consumedAt: "x" }), note("c5", "removed"), note("c6", "removed"), note("c7", "home")],
     declared: frames,
     successors: {},
   });
-  assert.equal(plan.moves.length, 0);
+  assert.equal(plan.moves.length, 0, "nothing lands on a frame the reviewer never commented on");
+  assert.deepEqual(plan.released, [], "no note leaves unseen");
   assert.deepEqual(plan.refused, [{ frame: "removed", unread: ["c5", "c6"], answered: ["c4"], released: false, dead: null }]);
   const lines = refusalLines(plan);
-  assert.match(lines[0], /frame "removed" is no longer declared and still carries 3 comment\(s\)/);
-  assert.match(lines[0], /unread: c5, c6/);
-  assert.match(lines[0], /answered, waiting for the reviewer's Approve: c4/);
-  assert.ok(lines.at(-1).includes('successors: { "removed": "<the frame that replaces it>" }'));
+  assert.match(lines[0], /frame "removed" is no longer declared and still carries 3 comment\(s\) \(unread: c5, c6; answered, waiting for the reviewer's Approve: c4\)/);
+  assert.match(lines[0], /A note leaves only when the reviewer approves it on the canvas, so the frame stays declared until then/);
+  assert.ok(lines.at(-1).includes('successors: { "removed": "<its new id>" }'), "only a renamed frame names a successor");
   assert.ok(lines.at(-1).includes("Nothing was captured, swept or moved."));
   assert.ok(!remedyLine(plan, { nothingMoved: false }).includes("Nothing was captured"), "the oracle reads a finished state and says no such thing");
   assert.equal(refusalFailures(plan).length, 1, "one sentence per frame, for a caller that prints its own remedy");
 });
 
-test("null releases ANSWERED notes on purpose, and never an unread one", () => {
-  const released = planPins({ comments: [note("c1", "old", { consumedAt: "x" })], declared: frames, successors: { old: null } });
-  assert.deepEqual(released.released, [{ id: "c1", from: "old" }]);
-  assert.equal(released.refused.length, 0);
+test("a question taken out with --remove takes only the notes that run listed, each named with its frame and words; any other gone frame or note still refuses", () => {
+  /* Only notes no Hand Off carried leave with a removed question (`handedOffAt: null`); a sent one is kept (keep-comments.test.mjs). */
+  const comments = [note("c1", "gone-1", { handedOffAt: null }), note("c2", "gone-2", { consumedAt: "x", handedOffAt: null }), note("c3", "removed"), note("c4", "gone-1")];
+  const listed = new Set(["c1", "c2"]);
+  const plan = planPins({ comments, declared: frames, successors: {}, removed: (frame, id) => frame.startsWith("gone-") && listed.has(id) });
+  assert.deepEqual(plan.released, [{ id: "c1", from: "gone-1", words: "note c1" }, { id: "c2", from: "gone-2", words: "note c2" }]);
+  assert.deepEqual(plan.refused.map((one) => [one.frame, one.unread]), [["removed", ["c3"]], ["gone-1", ["c4"]]], "a note --remove never listed is never released");
+  /* explore-round.mjs repeats the lines carrying this wording at the end of a round, so the hand-over names each note. */
+  assert.match(planSummary(plan), /leave with a question the map no longer has, so tell the reviewer what happened to each: c1 on gone-1 \("note c1"\), c2 on gone-2 \("note c2"\)/);
+});
+
+test("the rules on today's design hold only on an exploration that compares, and never on a real screen shown around the options", () => {
+  const screens = [
+    { id: "list", view: "flow" },
+    { id: "q-1-a", view: "exploration" },
+    { id: "q-camera", view: "exploration", context: true },
+  ];
+  /* No original and no switch: the question does not compare, so nothing is asked of today's design. */
+  const plain = [{ id: "q", screens: [{ id: "q-1-a" }, { id: "q-camera" }] }];
+  assert.deepEqual(todaySwitchProblems({ explorations: plain, screens, shots: [{ screenId: "q-1-a", today: "list" }] }), { problems: [], without: [] });
+  assert.deepEqual(lintAll({ screens, groups: [], explorations: plain }).declaration.filter((one) => /original|redesigns/.test(one)), []);
+  /* A question that compares: every option switches, and the context screen redesigns nothing. */
+  const compared = [{ id: "q", original: "list", screens: [{ id: "q-1-a", redesigns: "list" }, { id: "q-camera" }] }];
+  assert.deepEqual(todaySwitchProblems({ explorations: compared, screens, shots: [] }), { problems: [], without: [] });
+  const unlinked = [{ id: "q", screens: [{ id: "q-1-a", redesigns: "list" }] }];
+  assert.ok(lintAll({ screens, groups: [], explorations: unlinked }).declaration.some((one) => /exploration q: no `original`/.test(one)));
+});
+
+test("null says the same as no entry: an answered note still holds its frame until the reviewer approves it", () => {
+  const held = planPins({ comments: [note("c1", "old", { consumedAt: "x" })], declared: frames, successors: { old: null } });
+  assert.deepEqual(held.released, []);
+  assert.deepEqual(held.refused[0].answered, ["c1"]);
   const mixed = planPins({ comments: [note("c1", "old", { consumedAt: "x" }), note("c2", "old")], declared: frames, successors: { old: null } });
-  assert.equal(mixed.refused.length, 1);
   assert.deepEqual(mixed.refused[0].unread, ["c2"]);
-  assert.equal(mixed.refused[0].released, true);
-  assert.match(refusalFailures(mixed)[0], /releases answered notes only: drain the unread ones first/);
+  assert.deepEqual(mixed.refused[0].answered, ["c1"]);
 });
 
 test("a like or a dislike is not a note: it goes with the option it judged, as it always did", () => {
@@ -189,9 +212,14 @@ test("commentsFileFor finds the canvas's own review file, or null", () => {
   assert.equal(commentsFileFor(dir, "library"), null, "a flat file is the installer's to migrate, never read here");
   writeFileSync(path.join(dir, "comments", "library.json"), JSON.stringify({ comments: [] }));
   assert.equal(commentsFileFor(dir, "library"), path.join(dir, "comments", "library.json"));
+  /* Deleted while the history keeps its last version: still named, so the reader that opens it refuses it. */
+  rmSync(path.join(dir, "comments", "library.json"));
+  mkdirSync(path.join(dir, "comments", ".history"), { recursive: true });
+  writeFileSync(path.join(dir, "comments", ".history", "library.json"), JSON.stringify({ comments: [] }));
+  assert.equal(commentsFileFor(dir, "library"), path.join(dir, "comments", "library.json"));
 });
 
-/* ------------------------------------------------------------------ item 4: click steps, parsed */
+/* ------------------------------------------------------------------ click steps, parsed */
 
 test("parseSteps accepts the five step types and returns the list unchanged", () => {
   const list = [
@@ -242,7 +270,7 @@ test("describeSteps reads as what a person does", () => {
   assert.equal(describeSteps([{ click: "A" }, { waitText: "B" }]), 'click "A", waitText "B"');
 });
 
-/* ------------------------------------------------------------------ item 3: the preflight's rules */
+/* ------------------------------------------------------------------ the preflight's rules */
 
 const base = () => ({
   title: "Demo Canvas",
@@ -264,11 +292,11 @@ test("a clean declaration lints clean", () => {
   assert.deepEqual(lintDeclaration(base()), []);
 });
 
-test("lintAll holds the file to every static rule the oracle holds the served declaration to, by kind", () => {
+test("lintAll holds the declaration file to every static rule of the preflight, by kind", () => {
   const decl = base();
   decl.groups[0].edges[0].origin = { x: 0.1, y: 0.1, w: 0.1, h: 0.1 };
   const clean = lintAll(decl);
-  assert.deepEqual({ ...clean, without: undefined }, { copy: [], declaration: [], steps: [], network: [], without: undefined });
+  assert.deepEqual({ ...clean, without: undefined }, { declaration: [], steps: [], network: [], notes: [], without: undefined, plainWithout: [], unnamedToday: [] });
   decl.kinds = [{ id: "Lists", whatBelongs: "the lists" }];
   decl.screens[2].kind = "Tables";
   decl.screens.push({ id: "why", flowId: "tour", label: "Why", note: "", explain: "Text.", url: "/why" });
@@ -281,8 +309,12 @@ test("lintAll holds the file to every static rule the oracle holds the served de
   const has = (pattern) => assert.ok(lint.declaration.some((one) => pattern.test(one)), `${pattern}: ${lint.declaration.join(" | ")}`);
   has(/c: filed under "Tables", which this canvas does not declare/);
   has(/why: carries both a route and an explanation/);
-  has(/flow "lists" has no action edge/);
   has(/tour: edge b → a \("Presses Go Back Home"\) is a press with no origin/);
+  decl.groups[0].edges.push({ from: "b", to: "a", label: "Opens Home", noOrigin: "the same text is in the picture twice" });
+  decl.groups[0].edges.push({ from: "why", to: "a", label: "Opens Home", noOrigin: "the edge leaves an explanation card" });
+  const again = lintAll(decl, { evidenceDir: path.join(scratch(), "evidence", "s") }).declaration;
+  assert.ok(again.some((one) => /tour: edge b → a \("Opens Home"\) is a press with no origin: name the control/.test(one)), "a reason does not excuse a live frame");
+  assert.ok(!again.some((one) => /edge why → a .* is a press with no origin/.test(one)), "an explanation card has nothing to press");
   has(/exploration ex: original "nope" is not a screen this canvas declares/);
   has(/a: its evidence "x\.png" is not in design-canvas\/evidence\/s\//);
   has(/z: no route and no explanation/);
@@ -323,13 +355,11 @@ test("`under` goes one level: a step under a step is refused, and the fix names 
       id: "ov",
       original: "a",
       screens: [
-        { id: "o1", under: null, suggests: null },
-        { id: "o1-2", under: "o1", suggests: null },
-        { id: "o1-3", under: "o1-2", suggests: null },
-        { id: "o1-4", under: "o1-3", suggests: null },
-        { id: "lost", under: "not-in-this-panel", suggests: null },
-        { id: "sug", under: null, suggests: "o1" },
-        { id: "sug-2", under: "sug", suggests: null },
+        { id: "o1", under: null },
+        { id: "o1-2", under: "o1" },
+        { id: "o1-3", under: "o1-2" },
+        { id: "o1-4", under: "o1-3" },
+        { id: "lost", under: "not-in-this-panel" },
       ],
     },
   ];
@@ -338,8 +368,23 @@ test("`under` goes one level: a step under a step is refused, and the fix names 
   assert.match(problems.find((one) => /"o1-3" sits under/.test(one)), /put "o1-3" under "o1"/);
   assert.match(problems.find((one) => /"o1-4" sits under/.test(one)), /put "o1-4" under "o1"/, "names the root option however deep it is");
   assert.match(problems.find((one) => /"lost"/.test(one)), /not a frame of that panel/);
-  /* A suggestion's own steps carry its `suggests` too (graph-layout.ts); a plain step under a suggestion is drawn nowhere. */
-  assert.match(problems.find((one) => /"sug-2"/.test(one)), /which is not an option in that panel/);
+});
+
+test("a comment on a component's card stays put: the Design System tab is no declared frame, and no frame that left", () => {
+  const plan = planPins({ comments: [{ id: "c1", screenId: "system:button", note: "Why two?" }, { id: "c2", screenId: "gone", note: "Here?" }], declared: new Map(), successors: {} });
+  assert.deepEqual(plan.moves, []);
+  assert.deepEqual(plan.refused.map((one) => one.frame), ["gone"]);
+});
+
+test("a frame using the retired `suggests` or `reference` is refused, never drawn as an option without a word", () => {
+  const decl = base();
+  decl.screens.push(
+    { id: "hung", flowId: "ov", view: "exploration", label: "Hung", note: "Hung.", url: "/hung", suggests: "a" },
+    { id: "ref", flowId: "ov", view: "exploration", label: "Ref", note: "Ref.", url: "/ref", reference: true },
+  );
+  const problems = lintDeclaration(decl);
+  assert.match(problems.find((one) => one.startsWith("hung:")), /uses `suggests`, which is gone/);
+  assert.match(problems.find((one) => one.startsWith("ref:")), /uses `reference`, which is gone/);
 });
 
 test("a section id is never a screen id, whichever kind of section it is", () => {
@@ -359,43 +404,6 @@ test("an arrow stays in its flow, and an arrow to nothing is named", () => {
   const problems = lintDeclaration(decl);
   assert.ok(problems.some((one) => /edge b → c crosses groups: "c" belongs to "lists"/.test(one)));
   assert.ok(problems.some((one) => /edge a → ghost names "ghost", which is no screen on this canvas/.test(one)));
-});
-
-test("an edge label follows the one rule the oracle holds, from one shared list", () => {
-  assert.ok(EDGE_VERBS.includes("When") && EDGE_VERBS.includes("Presses") && EDGE_VERBS.length === 14);
-  assert.deepEqual(checkEdgeLabel("Presses Continue"), []);
-  assert.deepEqual(checkEdgeLabel("When no items exist"), []);
-  assert.match(checkEdgeLabel("an item")[0], /does not start with an action or "When"/);
-  assert.match(checkEdgeLabel("Opens it").join(), /8 characters, outside 12 to 24/);
-  assert.match(checkEdgeLabel("")[0], /has no label/);
-  const decl = base();
-  decl.groups[0].edges[0].label = "an item";
-  assert.ok(lintDeclaration(decl).some((one) => /flow "tour": edge a → b: "an item" does not start/.test(one)));
-});
-
-test("the copy rules run over the declaration file's own words", () => {
-  const decl = base();
-  decl.title = "Demo, canvas";
-  decl.screens[0].note = "This is simply a note.";
-  const problems = lintCopy(decl);
-  assert.ok(problems.some((one) => /canvas title is a sentence, not a name/.test(one)));
-  assert.ok(problems.some((one) => /says "simply"/.test(one)));
-});
-
-test("case, spelling variety and punctuation style are the project's own: none of them is a copy failure", () => {
-  const decl = base();
-  decl.title = "demo canvas";
-  decl.screens[0].label = "Colour settings.";
-  decl.screens[0].note = "The page shows the colour picker — and nothing else.";
-  assert.deepEqual(lintCopy(decl), []);
-});
-
-test("the one-word rule holds the canvas's own words and leaves the product's people words alone", () => {
-  const decl = base();
-  decl.screens[0].note = "The user opens the screenshot.";
-  const problems = lintCopy(decl);
-  assert.ok(problems.some((one) => /says "screenshot", and one word one meaning means "frame"/.test(one)));
-  assert.ok(!problems.some((one) => /says "user"/.test(one)));
 });
 
 test("lintSteps reports every screen whose steps cannot run", () => {
@@ -454,14 +462,13 @@ test("templates stand for anything, and a template with nothing of its own stand
   assert.equal(templateMatches("Hello %s, you have ${count} items", "Hello Bob, you have 3 items"), true);
 });
 
-test("collectClaims skips explanation frames, frozen history and wireframes, and reads a string as a list of one", () => {
+test("collectClaims skips explanation frames and frozen history, and reads a string as a list of one", () => {
   const claims = collectClaims([
     { id: "a", expect: ["One", "Two"] },
     { id: "b", expect: "Three" },
     { id: "c", explain: "text", expect: ["Never"] },
     { id: "d", frozen: true, expect: ["Never"] },
     { id: "e" },
-    { id: "f", wireframe: true, expect: ["Words on a drawing"] },
   ]);
   assert.deepEqual(claims, [{ screen: "a", claim: "One" }, { screen: "a", claim: "Two" }, { screen: "b", claim: "Three" }]);
 });
@@ -489,7 +496,7 @@ test("the project's shipped copy: locale files are found, and source is read wit
   assert.deepEqual(checked.missing, [path.join(root, "messages", "missing.json")]);
 });
 
-/* ------------------------------------------------------------------ item 2: the settings, and the round that reads them */
+/* ------------------------------------------------------------------ the settings, and the round that reads them */
 
 /** Run a piece of module code against the tool folder and report how it ended. */
 const runModule = (code) => spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8" });
@@ -554,10 +561,21 @@ test("round.mjs with no settings stops before it touches anything: exit 2, the a
   assert.equal(run.stderr.trim().split("\n").at(-1), "ROUND FAIL: the run could not start", "the verdict is the last line, even here");
   const slug = spawnSync(process.execPath, [path.join(TOOL, "round.mjs"), "--canvas", "../x"], { encoding: "utf8" });
   assert.equal(slug.status, 2);
-  assert.match(slug.stderr, /a canvas slug is lowercase letters, digits and dashes only/);
+  assert.match(slug.stderr, /a canvas slug is lowercase letters, digits and single dashes only/);
+  const doubled = spawnSync(process.execPath, [path.join(TOOL, "round.mjs"), "--canvas", "camera--flows"], { encoding: "utf8" });
+  assert.equal(doubled.status, 2);
+  assert.match(doubled.stderr, /refusing --canvas "camera--flows"/);
 });
 
-/* ------------------------------------------------------------------ item 5: the visual change report */
+test("round.mjs refuses --no-check before it touches anything: every round ends with the check", () => {
+  const run = spawnSync(process.execPath, [path.join(TOOL, "round.mjs"), "--canvas", "library", "--no-check"], { encoding: "utf8" });
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /round: refusing --no-check: every round ends with the automatic check/);
+  assert.doesNotMatch(run.stderr, /settings\.json/, "refused before the settings are read");
+  assert.equal(run.stderr.trim().split("\n").at(-1), "ROUND FAIL: the run could not start");
+});
+
+/* ------------------------------------------------------------------ the visual change report */
 
 /** An RGBA picture of one colour, `w` by `h`. */
 const solid = (w, h, [r, g, b, a = 255]) => {
@@ -590,6 +608,55 @@ test("compareRgba counts changed pixels, those outside the commented rectangles,
   assert.equal(noise.changed, 0, "encoder noise below the tolerance is not a change");
 });
 
+test("onlyNoise: the noise of real reruns is no change, and every real tweak is one, however faint", () => {
+  const w = 280;
+  const h = 160;
+  const picture = (data) => ({ w, h, data });
+  const white = picture(solid(w, h, [255, 255, 255]));
+  const same = (other) => onlyNoise(white, other, 32, NOISE);
+  /* The noise, shaped as measured on real reruns. A card's bottom 3 rows 2 levels off a channel (6 summed, under the floor). */
+  assert.equal(same(picture(paint(solid(w, h, [255, 255, 255]), w, { x: 0, y: h - 3, w, h: 3 }, [253, 253, 253]))), true);
+  /* A chart's: specks up to 21 summed, in runs of 3 and patches of 11 at most. */
+  const chart = solid(w, h, [255, 255, 255]);
+  for (let at = 0; at < 30; at += 1) paint(chart, w, { x: 8 + ((at * 37) % 260), y: 10 + ((at * 23) % 140), w: 3, h: 3 }, [248, 248, 248]);
+  assert.equal(same(picture(chart)), true);
+  /* A lossy screen's: patches up to 17, runs of 5, and one lone pixel 36 off. */
+  const lossy = solid(w, h, [255, 255, 255]);
+  for (let at = 0; at < 12; at += 1) paint(lossy, w, { x: 10 + at * 22, y: 20 + (at % 5) * 25, w: 4, h: 4 }, [250, 250, 249]);
+  paint(lossy, w, { x: 140, y: 150, w: 1, h: 1 }, [243, 243, 243]);
+  assert.equal(same(picture(lossy)), true);
+  /* The tweaks, each as faint as a real one. A 1 pixel divider 225 to 232, across the card. */
+  const divider = (gray) => picture(paint(solid(w, h, [255, 255, 255]), w, { x: 0, y: 80, w, h: 1 }, [gray, gray, gray]));
+  assert.equal(onlyNoise(divider(225), divider(232), 32, NOISE), false);
+  /* A border 16 levels lighter a channel. */
+  const border = (gray) => {
+    const pixels = solid(w, h, [255, 255, 255]);
+    for (const side of [{ x: 0, y: 0, w, h: 1 }, { x: 0, y: h - 1, w, h: 1 }, { x: 0, y: 0, w: 1, h }, { x: w - 1, y: 0, w: 1, h }]) paint(pixels, w, side, [gray, gray, gray]);
+    return picture(pixels);
+  };
+  assert.equal(onlyNoise(border(209), border(225), 32, NOISE), false);
+  /* Text from 16 to 24: glyph stems 2 pixels wide and 10 tall. */
+  const text = (ink) => {
+    const pixels = solid(w, h, [255, 255, 255]);
+    for (let at = 0; at < 6; at += 1) paint(pixels, w, { x: 20 + at * 8, y: 20, w: 2, h: 10 }, [ink, ink, ink]);
+    return picture(pixels);
+  };
+  assert.equal(onlyNoise(text(16), text(24), 32, NOISE), false);
+  /* A label moved 1 pixel. */
+  const label = (x) => picture(paint(solid(w, h, [255, 255, 255]), w, { x, y: 40, w: 60, h: 10 }, [16, 16, 16]));
+  assert.equal(onlyNoise(label(20), label(21), 32, NOISE), false);
+  /* Corners from 8 to 10: a few pixels along each corner's curve, in a run of 7 at a 1x picture. */
+  const corners = (r) => {
+    const pixels = solid(w, h, [255, 255, 255]);
+    for (let y = 0; y < r; y += 1) paint(pixels, w, { x: 0, y, w: r - y, h: 1 }, [240, 240, 240]);
+    return picture(pixels);
+  };
+  assert.equal(onlyNoise(corners(8), corners(10), 32, NOISE), false);
+  /* Two neighboring pixels past the tolerance are not a lone one; another size is always a change. */
+  assert.equal(same(picture(paint(solid(w, h, [255, 255, 255]), w, { x: 40, y: 30, w: 2, h: 1 }, [243, 243, 243]))), false);
+  assert.equal(onlyNoise(white, { w, h: h + 1, data: solid(w, h + 1, [255, 255, 255]) }, 32, NOISE), false);
+});
+
 test("rows one picture has and the other lacks count as changed", () => {
   const w = 10;
   const a = solid(w, 10, [255, 255, 255]);
@@ -615,7 +682,7 @@ test("judge: identical, changed where it was commented, changed where nobody ask
   assert.equal(FLAG_PCT, 0.5);
 });
 
-/* ------------------------------------------------------------------ item 2: the contact sheet */
+/* ------------------------------------------------------------------ the contact sheet */
 
 test("the report calls the same bytes identical without decoding them, and still decodes a picture that differs", async () => {
   const dir = scratch();
@@ -711,6 +778,36 @@ if (project) {
 }
 const inBrowser = chromium ? {} : { skip: "set CANVAS_TEST_PROJECT to a project that has playwright to run the browser tests" };
 
+test("in a browser: frames that look the same are grouped, even when their bytes differ, and a small real difference is kept apart", inBrowser, async () => {
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 640, height: 400 } });
+    const shoot = async (html, ground = "#f4f5f6") => {
+      const page = await context.newPage();
+      await page.setContent(`<body style="margin:0;background:${ground}">${html}</body>`);
+      const cdp = await context.newCDPSession(page);
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "webp", quality: 92 });
+      await page.close();
+      return Buffer.from(data, "base64");
+    };
+    const pill = `<div style="position:absolute;left:200px;top:40px;width:240px;height:36px;border-radius:18px;background:#1a7f4b"></div>`;
+    const dot = `<div style="position:absolute;left:600px;top:360px;width:6px;height:6px;background:#c00"></div>`;
+    const pictures = [
+      { id: "fixed-a", bytes: await shoot(pill) },
+      { id: "fixed-b", bytes: await shoot(pill) },
+      /* One shade off everywhere: rendering noise, not a difference anybody sees. */
+      { id: "fixed-c", bytes: await shoot(pill, "#f4f5f7") },
+      { id: "fixed-dot", bytes: await shoot(pill + dot) },
+      { id: "empty", bytes: await shoot("") },
+    ];
+    assert.notEqual(pictures[2].bytes.toString("base64"), pictures[0].bytes.toString("base64"), "the third copy has bytes of its own");
+    const groups = await sameLookGroups({ context, pictures });
+    assert.deepEqual(groups.map((ids) => [...ids].sort()), [["fixed-a", "fixed-b", "fixed-c"]]);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("in a browser: on a tall frame changed at the top and a little at the bottom, the sheet shows the change at the top", inBrowser, async () => {
   const dir = scratch();
   const browser = await chromium.launch();
@@ -737,6 +834,160 @@ test("in a browser: on a tall frame changed at the top and a little at the botto
     const shown = /showing (\d+) to (\d+) px of 3000/.exec(readFileSync(sheet.htmlFile, "utf8"));
     assert.ok(shown, "the frame is cropped");
     assert.ok(Number(shown[1]) <= 100 && Number(shown[2]) >= 140, `the window holds the red band at 100 to 140: ${shown[0]}`);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("in a browser: an animated frame that differs only where it moves on its own is identical; a change anywhere else still counts", inBrowser, async () => {
+  const dir = scratch();
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 640, height: 400 } });
+    const shoot = async (html) => {
+      const page = await context.newPage();
+      await page.setContent(`<body style="margin:0;background:#f4f5f6">${html}</body>`);
+      const cdp = await context.newCDPSession(page);
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "webp", quality: 92 });
+      await page.close();
+      return Buffer.from(data, "base64");
+    };
+    /* A turntable: the same disc, turned. */
+    const disc = (deg) => `<div style="position:absolute;left:220px;top:120px;width:160px;height:160px;transform:rotate(${deg}deg);background:linear-gradient(90deg,#222 50%,#c9a 50%)"></div>`;
+    const title = `<div style="position:absolute;left:20px;top:20px;width:200px;height:24px;background:#1a7f4b"></div>`;
+    const moving = [await shoot(title + disc(0)), await shoot(title + disc(30)), await shoot(title + disc(60))];
+    const before = await shoot(title + disc(90));
+    const dot = `<div style="position:absolute;left:560px;top:340px;width:40px;height:40px;background:#c00"></div>`;
+    const inputs = new Map([
+      ["spin", { before, after: moving[2], moving, size: { w: 640, h: 400 } }],
+      ["spin-and-dot", { before, after: await shoot(title + disc(60) + dot), moving, size: { w: 640, h: 400 } }],
+      ["spin-unmarked", { before, after: moving[2], size: { w: 640, h: 400 } }],
+    ]);
+    const report = await reportVisualChange({ context, inputs, comments: [], outDir: dir, canvasSlug: "t", log: () => undefined });
+    const by = Object.fromEntries(report.map((frame) => [frame.id, frame]));
+    assert.equal(by.spin.status, "identical");
+    assert.equal(by.spin.motionOnly, true);
+    assert.equal(by["spin-and-dot"].status, "changed", "a change outside the moving box counts");
+    assert.ok(by["spin-and-dot"].flag);
+    assert.equal(by["spin-unmarked"].status, "changed", "without its shots, a frame's motion is a change");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("in a browser: a frame that differs only inside a video still streaming is identical; a change elsewhere still counts", inBrowser, async () => {
+  const dir = scratch();
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 640, height: 400 } });
+    const shoot = async (html) => {
+      const page = await context.newPage();
+      await page.setContent(`<body style="margin:0;background:#f4f5f6">${html}</body>`);
+      const cdp = await context.newCDPSession(page);
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "webp", quality: 92 });
+      await page.close();
+      return Buffer.from(data, "base64");
+    };
+    /* The video's frame in one picture, black in the next (its stream had not arrived), as a box of colour. */
+    const video = (color) => `<div style="position:absolute;left:300px;top:60px;width:300px;height:170px;background:${color}"></div>`;
+    const title = `<div style="position:absolute;left:20px;top:20px;width:200px;height:24px;background:#1a7f4b"></div>`;
+    const before = await shoot(title + video("#8a6"));
+    const after = await shoot(title + video("#000"));
+    const unsettled = [{ x: 300, y: 60, w: 300, h: 170 }];
+    const inputs = new Map([
+      ["stream", { before, after, unsettled, size: { w: 640, h: 400 } }],
+      ["stream-and-title", { before, after: await shoot(video("#000")), unsettled, size: { w: 640, h: 400 } }],
+    ]);
+    const report = await reportVisualChange({ context, inputs, comments: [], outDir: dir, canvasSlug: "t", log: () => undefined });
+    const by = Object.fromEntries(report.map((frame) => [frame.id, frame]));
+    assert.equal(by.stream.status, "identical");
+    assert.equal(by["stream-and-title"].status, "changed", "a change outside the video counts");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("motion cells: two things moving far apart are two boxes, never one box over the page between them", () => {
+  const boxes = cellBoxes(
+    [
+      [1, 1],
+      [2, 1],
+      [4, 2],
+      [40, 30],
+    ],
+    { cell: 16, gap: 2, w: 1440, h: 900 },
+  );
+  assert.deepEqual(
+    boxes.sort((a, b) => a.x - b.x),
+    [
+      { x: 16, y: 16, w: 64, h: 32 },
+      { x: 640, y: 480, w: 16, h: 16 },
+    ],
+  );
+});
+
+test("in a browser: a motion box grows to the element drawing it, in the page and in a frame inside it, and never to the page itself", inBrowser, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+    await page.setContent(
+      `<body style="margin:0"><div style="position:absolute;left:100px;top:100px;width:200px;height:200px" id="stage"><canvas width="200" height="200" style="pointer-events:none;display:block"></canvas></div>` +
+        `<iframe style="position:absolute;left:400px;top:50px;width:300px;height:200px;border:0" srcdoc="<body style='margin:0'><div style='position:absolute;left:20px;top:30px;width:120px;height:90px'></div></body>"></iframe>` +
+        `<div style="position:absolute;left:0;top:400px;width:800px;height:200px"></div></body>`,
+    );
+    await page.waitForFunction(() => document.querySelector("iframe").contentDocument?.body?.children.length === 1);
+    const grown = await motionOnPage(
+      page,
+      [
+        { x: 150, y: 120, w: 40, h: 30 },
+        { x: 430, y: 90, w: 20, h: 20 },
+        { x: 10, y: 450, w: 30, h: 30 },
+      ],
+      { picture: { w: 800, h: 600 } },
+    );
+    assert.deepEqual(grown[0], { x: 100, y: 100, w: 200, h: 200 }, "the canvas that draws the turntable");
+    assert.deepEqual(grown[1], { x: 420, y: 80, w: 120, h: 90 }, "the element inside the frame, in the picture's pixels");
+    assert.deepEqual(grown[2], { x: 10, y: 450, w: 30, h: 30 }, "a box only a wide band holds stays as it was");
+    /* A crop moves the picture's corner: the same element, measured from it. */
+    const cropped = await motionOnPage(page, [{ x: 50, y: 20, w: 40, h: 30 }], { origin: { x: 100, y: 100 }, picture: { w: 400, h: 400 } });
+    assert.deepEqual(cropped[0], { x: 0, y: 0, w: 200, h: 200 });
+  } finally {
+    await browser.close();
+  }
+});
+
+test("in a browser: with the capture's motion boxes, a turn the shots never saw is left out and a change beside it still counts", inBrowser, async () => {
+  const dir = scratch();
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 640, height: 400 } });
+    const shoot = async (html) => {
+      const page = await context.newPage();
+      await page.setContent(`<body style="margin:0;background:#f4f5f6">${html}</body>`);
+      const cdp = await context.newCDPSession(page);
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "webp", quality: 92 });
+      await page.close();
+      return Buffer.from(data, "base64");
+    };
+    /* A dark stage with a pale shape on it, at an angle the shots of either capture never passed through. */
+    const piece = (deg) => {
+      const x = 200 + 100 + Math.cos((deg * Math.PI) / 180) * 60 - 30;
+      const y = 80 + 100 + Math.sin((deg * Math.PI) / 180) * 60 - 30;
+      return `<div style="position:absolute;left:200px;top:80px;width:200px;height:200px;background:#111"></div><div style="position:absolute;left:${x}px;top:${y}px;width:60px;height:60px;border-radius:30px;background:#f1f3f5"></div>`;
+    };
+    const before = await shoot(piece(200));
+    const after = await shoot(piece(10));
+    const stage = [{ x: 200, y: 80, w: 200, h: 200 }];
+    const dot = `<div style="position:absolute;left:560px;top:340px;width:40px;height:40px;background:#c00"></div>`;
+    const inputs = new Map([
+      ["turned", { before, after, motion: stage, size: { w: 640, h: 400 } }],
+      ["turned-and-dot", { before, after: await shoot(piece(10) + dot), motion: stage, size: { w: 640, h: 400 } }],
+    ]);
+    const report = await reportVisualChange({ context, inputs, comments: [], outDir: dir, canvasSlug: "t", log: () => undefined });
+    const by = Object.fromEntries(report.map((frame) => [frame.id, frame]));
+    assert.equal(by.turned.status, "identical");
+    assert.equal(by.turned.motionOnly, true);
+    assert.equal(by["turned-and-dot"].status, "changed", "a change outside what moves counts");
   } finally {
     await browser.close();
   }
@@ -837,8 +1088,14 @@ test("settings: one run's address, session, browser and login route come from th
   const { runSettings } = await import(path.join(TOOL, "project-settings.mjs"));
   const file = { appUrl: "http://localhost:3042", storageState: "/p/auth.json", browserChannel: "chrome", loginRoute: "/welcome" };
   assert.deepEqual(runSettings([], file), file);
-  assert.equal(runSettings(["--url", "http://127.0.0.1:9/"], file).appUrl, "http://127.0.0.1:9");
+  assert.equal(runSettings(["--url", "http://127.0.0.1:9/"], file).appUrl, "http://127.0.0.1:9", "another port, a production build, as given");
+  /* The file's own server under another loopback name is the file's address: a saved login belongs to that exact address. */
+  assert.equal(runSettings(["--url", "http://127.0.0.1:3042"], file).appUrl, "http://localhost:3042");
+  assert.equal(runSettings(["--url", "http://[::1]:3042/"], file).appUrl, "http://localhost:3042");
+  assert.equal(runSettings(["--url", "http://localhost:3042"], { ...file, appUrl: "http://127.0.0.1:3042" }).appUrl, "http://127.0.0.1:3042");
+  assert.equal(runSettings(["--url", "http://192.168.1.5:3042"], file).appUrl, "http://192.168.1.5:3042", "another machine, as given");
   assert.equal(runSettings([], { ...file, appUrl: null }).appUrl, null);
+  assert.equal(runSettings(["--url", "http://127.0.0.1:3042"], { ...file, appUrl: null }).appUrl, "http://127.0.0.1:3042");
   const saved = process.env.CANVAS_BROWSER_CHANNEL;
   process.env.CANVAS_BROWSER_CHANNEL = "msedge";
   try {
@@ -892,7 +1149,7 @@ test("in a browser: a retried round compares with the pictures it started from, 
     const saved = JSON.parse(readFileSync(path.join(dir, "delta.json"), "utf8"));
     assert.deepEqual(saved.frames.map((frame) => frame.id).sort(), ["added", "edited", "moved", "steady"], "the first attempt's other frames stay on the round's record");
 
-    /* Without the flag (a capture on its own) the report compares with the picture it replaced, as it always did. */
+    /* Without the flag (a capture on its own) the report compares with the picture it replaced. */
     const plain = scratch();
     const alone = await reportVisualChange({ context, inputs: new Map([["edited", { before: first, after: second, size }]]), comments: [], outDir: plain, canvasSlug: "t", log: () => undefined });
     assert.equal(alone[0].sinceFirstAttempt, undefined);
@@ -1023,7 +1280,7 @@ test("removed controls: per option, what today's screen shows that the option no
     { option: "table", frame: "table", today: "list", removed: [] },
   ]);
   assert.deepEqual(removedLines(list), [
-    "what each option no longer shows of today's screen (its controls and labels):",
+    "what each option no longer shows of the original screen (its controls and labels):",
     `  cards against list: "Sort by date", "Export"`,
     "  cards, cards-empty against list-empty: not compared yet, a picture has no list of its controls (it is recorded at its next capture)",
     "  table against list: nothing removed",
@@ -1076,4 +1333,52 @@ test("in a browser: the controls a page records are its visible buttons, links, 
   } finally {
     await browser.close();
   }
+});
+
+test("a worked note names the frames that show its fix, each photographed after the note, its own frame only once it changed", () => {
+  assert.deepEqual(parseShownOn("c5:tile-hover+tile,c6:menu-open"), { c5: ["tile-hover", "tile"], c6: ["menu-open"] });
+  assert.equal(parseShownOn(""), null);
+  const note = { id: "c5", screenId: "tile", createdAt: "2026-10-22T10:00:00Z", shotHash: "aaa" };
+  const shots = [
+    { screenId: "tile", capturedAt: "2026-10-22T11:00:00Z", hash: "aaa" },
+    { screenId: "tile-hover", capturedAt: "2026-10-22T11:00:00Z", hash: "bbb" },
+    { screenId: "old", capturedAt: "2026-10-22T09:00:00Z", hash: "ccc" },
+  ];
+  assert.match(shownOnProblems(note, undefined, shots)[0], /c5: name the frames that show its fix with --shown-on c5:<frame>/);
+  assert.match(shownOnProblems(note, ["tile"], shots)[0], /tile looks exactly as it did when the note was drawn/);
+  assert.match(shownOnProblems(note, ["old"], shots)[0], /old was photographed before the note was written/);
+  assert.match(shownOnProblems(note, ["nowhere"], shots)[0], /nowhere has no picture on this canvas/);
+  assert.deepEqual(shownOnProblems(note, ["tile-hover"], shots), []);
+  assert.deepEqual(shownOnProblems(note, ["tile"], [{ ...shots[0], hash: "changed" }]), []);
+});
+
+test("a note on the Design System or Cleanup tab has no frame: a part's is worked once its pictures are retaken, an item's needs nothing", () => {
+  const made = Date.parse("2026-10-22T10:00:00Z");
+  const part = { id: "c7", screenId: "system:button", createdAt: "2026-10-22T10:00:00Z" };
+  assert.match(offFrameProblems(part, { takenAt: () => made - 1000 })[0], /c7: the pictures of button .* retake them: node <skill>\/tool\/system-capture\.mjs --only button/);
+  assert.match(offFrameProblems(part, { takenAt: () => null })[0], /retake them/);
+  assert.deepEqual(offFrameProblems(part, { takenAt: () => made + 1000 }), []);
+  assert.deepEqual(offFrameProblems({ id: "c8", screenId: "cleanup:copies-1", createdAt: "2026-10-22T10:00:00Z" }, { takenAt: () => null }), []);
+  assert.equal(offFrameProblems({ id: "c9", screenId: "tile", createdAt: "2026-10-22T10:00:00Z" }, { takenAt: () => null }), null, "a frame's note goes through --shown-on");
+});
+
+test("only a question gets an answer: it quotes the question from the note", () => {
+  const idea = { id: "c2", note: "What if the filters stayed open between visits? Worth trying in the next round." };
+  assert.match(answerProblems(idea, "", "Sent to the planning thread as an idea.").join(" "), /quotes the question it answers/);
+  const asked = { id: "c6", note: "Why is this text grey? Is it disabled on purpose?" };
+  assert.deepEqual(answerProblems(asked, "Is it disabled on purpose?", "Yes: the tile is disabled for a file the tool cannot read, and the gray is the disabled ink."), []);
+  assert.match(answerProblems(asked, "Is it disabled", "Yes.")[0], /neither ends in "\?" nor asks for an explanation/);
+  assert.match(answerProblems(asked, "Is it broken?", "No.")[0], /not in the note word for word/);
+  const explain = { id: "c15", note: "The totals block moved. Please explain why the total sits above the fees" };
+  assert.deepEqual(answerProblems(explain, "Please explain why the total sits above the fees", "The order summary in the code lists the total first."), []);
+  const tell = { id: "c58", note: "The badge reads Pending. Could you tell me where this label comes from" };
+  assert.deepEqual(answerProblems(tell, "Could you tell me where this label comes from", "The badge is the status chip."), []);
+  const wants = { id: "c59", note: "The fee line is new. I want some explanation of it" };
+  assert.deepEqual(answerProblems(wants, "I want some explanation of it", "It is the card processing fee."), []);
+  const change = { id: "c60", note: "Make the badge smaller" };
+  assert.match(answerProblems(change, "Make the badge smaller", "Done.")[0], /not a question/);
+  const addition = { id: "c61", note: "Add an explanation of the fee under the total" };
+  assert.match(answerProblems(addition, "Add an explanation of the fee under the total", "Done.")[0], /not a question/);
+  const written = { id: "c62", note: "Write an explanation of the fee in the footer" };
+  assert.match(answerProblems(written, "Write an explanation of the fee in the footer", "Done.")[0], /not a question/);
 });

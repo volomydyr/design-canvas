@@ -1,0 +1,16 @@
+{
+  "route": "/trips/2",
+  "nodes": [
+    { "id": 0, "parent": null, "identifier": "", "label": "", "value": "", "hint": "", "rect": [0, 0, 402, 874], "flags": [], "actions": [], "role": "none" },
+    { "id": 1, "parent": 0, "identifier": "", "label": "", "value": "", "hint": "", "rect": [0, 0, 402, 874], "flags": ["scopesRoute"], "actions": [], "role": "none", "scope": "page", "route": 3 },
+    { "id": 2, "parent": 1, "identifier": "", "label": "Back", "value": "", "hint": "", "rect": [4, 66, 52, 114], "flags": ["isButton", "hasEnabledState", "isEnabled", "isFocusable"], "actions": ["tap", "focus"], "role": "none" },
+    { "id": 3, "parent": 1, "identifier": "", "label": "Kyoto", "value": "", "hint": "", "rect": [60, 76, 160, 104], "flags": ["isHeader", "namesRoute"], "actions": [], "role": "none" },
+    { "id": 4, "parent": 1, "identifier": "", "label": "Kyoto, Japan", "value": "", "hint": "", "rect": [16, 138, 220, 170], "flags": [], "actions": [], "role": "none" },
+    { "id": 5, "parent": 1, "identifier": "", "label": "Booked", "value": "", "hint": "", "rect": [16, 182, 82, 206], "flags": [], "actions": [], "role": "none" },
+    { "id": 6, "parent": 1, "identifier": "", "label": "Sep 3 to Sep 10", "value": "", "hint": "", "rect": [16, 218, 170, 242], "flags": [], "actions": [], "role": "none" },
+    { "id": 7, "parent": 1, "identifier": "", "label": "7 nights", "value": "", "hint": "", "rect": [16, 242, 90, 266], "flags": [], "actions": [], "role": "none" },
+    { "id": 8, "parent": 1, "identifier": "", "label": "Stay: Gion guesthouse", "value": "", "hint": "", "rect": [16, 266, 220, 290], "flags": [], "actions": [], "role": "none" },
+    { "id": 9, "parent": 1, "identifier": "", "label": "Check in", "value": "", "hint": "", "rect": [16, 314, 386, 362], "flags": ["isButton", "hasEnabledState"], "actions": [], "role": "none" },
+    { "id": 10, "parent": 1, "identifier": "", "label": "Check-in opens 24 hours before departure", "value": "", "hint": "", "rect": [16, 370, 300, 386], "flags": [], "actions": [], "role": "none" }
+  ]
+}

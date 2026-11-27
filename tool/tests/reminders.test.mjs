@@ -1,35 +1,33 @@
 /**
- * Tests for the agent reminders: the words (`reminders.mjs`), the Claude Code hook that says them before a canvas command
- * (the Bash branch of `hook.mjs`), and the installer's entries for that hook.
+ * Tests for the words shared by the canvas's commands and its hook (`reminders.mjs`), the hook's refusal of a canvas command in a
+ * session that never loaded the skill (the Bash branch of `hook.mjs`), and the installer's entries for that hook.
  *
  *   node --test tool/tests/reminders.test.mjs
  *
- * WHAT IS PROVEN HERE:
- *   - Only a command that RUNS a canvas command is recognized: capture, capture-run, round, check-canvas, and a hand-written PATCH
+ * What these tests prove:
+ *   - Only a command that runs a canvas command is recognized: capture, capture-run, round, check-canvas, and a hand-written PATCH
  *     of the comments route. Reading those files, other canvas tools and ordinary commands say nothing.
- *   - The hook prints one PreToolUse `additionalContext` (never a decision) for a canvas command, nothing for anything else, and
- *     exit 0 with nothing on stdout for garbage. The skill line appears only when the end of the transcript shows no load, only
- *     that end is read however long the transcript is, and the reminders themselves never count as a load.
- *   - A capture's `next:` lines name the pictures to open, the comments left unconsumed with the drain command, and the oracle
- *     once; a run that wrote nothing prints none.
- *   - The installer merges the hook's two entries once, keeps other hooks, replaces an older install's reminder entry, and skips
+ *   - The hook refuses a canvas command when the transcript shows no load of the skill, finds a load anywhere in a long transcript,
+ *     and otherwise prints nothing for it; it prints nothing for anything else, and exits 0 with nothing on stdout for garbage.
+ *   - The installer merges the hook's entries once, keeps other hooks, replaces an older install's reminder entry, and skips
  *     them with one line (exit 0) when git tracks the file or does not ignore it.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { afterCapture, afterRound, afterTurn, beforeAction, canvasCommandsIn, skillLoadedIn, slugIn, undrainedIn } from "../reminders.mjs";
+import { canvasCommandsIn, isRouteFile, SKILL_LINE, skillLoadedIn, undrainedIn } from "../reminders.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL = path.join(HERE, "..", "..");
 const HOOK = path.join(SKILL, "tool", "hook.mjs");
 const INSTALLER = path.join(SKILL, "scripts", "install-canvas.mjs");
-const MARK = "design-canvas/hook.mjs";
+/* Every entry this version writes ends with this tag and runs the skill's own tool/hook.mjs (`hookCommand` in seams.mjs). */
+const { HOOK_TAG: MARK, hookFileOf } = await import(path.join(SKILL, "scripts", "seams.mjs"));
 
 const made = [];
 after(() => {
@@ -67,35 +65,15 @@ test("only commands that run a canvas command are recognized", () => {
     assert.deepEqual(canvasCommandsIn(quiet), [], quiet);
 });
 
-test("the slug comes from --canvas or the route's canvas parameter, with a placeholder when there is none", () => {
-  assert.equal(slugIn("node design-canvas/capture.mjs --canvas library"), "library");
-  assert.equal(slugIn("node design-canvas/capture.mjs --canvas=tasks"), "tasks");
-  assert.equal(slugIn("node design-canvas/capture.mjs"), "<slug>");
-  assert.equal(slugIn(`curl -X PATCH "http://localhost:3000/api/design-canvas/comments?canvas=trips" -d '{}'`), "trips");
-});
-
-test("beforeAction gives the rules for the command, once per text, and the skill line only when it was not loaded", () => {
-  assert.equal(beforeAction({ tool_name: "Edit", tool_input: { file_path: "x" } }), null);
-  assert.equal(beforeAction(bash("ls -la")), null);
-  const capture = beforeAction(bash("node design-canvas/capture.mjs --canvas library --only a"));
-  assert.match(capture, /--only <ids>/);
-  assert.match(capture, /drain\.mjs --canvas library/);
-  assert.match(capture, /check-canvas\.mjs once/);
-  assert.doesNotMatch(capture, /not been loaded/);
-  const both = beforeAction(bash("node design-canvas/capture-run.mjs --canvas s; node design-canvas/capture.mjs --canvas s"));
-  assert.equal(both.split("\n").length, 1, "capture and capture-run share one text");
-  const oracle = beforeAction(bash("node design-canvas/check-canvas.mjs --canvas s"), { skillLoaded: false });
-  const lines = oracle.split("\n");
-  assert.equal(lines.length, 2);
-  assert.match(lines[0], /design-canvas skill has not been loaded/);
-  assert.match(lines[1], /once per round/);
-});
-
-test("a load is recognized in each form, and the reminders themselves never count as one", () => {
-  assert.ok(skillLoadedIn(`{"type":"text","text":"Base directory for this skill: /Users/x/.claude/skills/design-canvas\\n\\n# Design canvas"}`));
-  assert.ok(skillLoadedIn("Base directory for this skill: /p/plugins/cache/kit/skills/design-canvas"));
-  assert.ok(skillLoadedIn(`{"input":{"file_path":"/Users/x/.claude/skills/design-canvas/SKILL.md"}}`));
-  assert.ok(!skillLoadedIn("Base directory for this skill: /Users/x/.claude/skills/design-canvas-extra"), "another skill");
+test("a load is recognized in each form, and the refusal itself never counts as one", () => {
+  /* A load counts for the skill folder it names (this one here, or the one given), never by the folder's name. */
+  const own = path.resolve(SKILL);
+  assert.ok(skillLoadedIn(`{"type":"text","text":"Base directory for this skill: ${own}\\n\\n# Design canvas"}`));
+  assert.ok(skillLoadedIn("Base directory for this skill: /p/plugins/cache/kit/skills/design-canvas", "/p/plugins/cache/kit/skills/design-canvas"));
+  /* A Read of SKILL.md counts by the lines its results show, across the transcript (skill-read-rule.test.mjs), never by its input. */
+  assert.ok(!skillLoadedIn(`{"input":{"file_path":"${own}/SKILL.md"}}`));
+  assert.ok(!skillLoadedIn("Base directory for this skill: /Users/x/.claude/skills/design-canvas"), "another copy, though named design-canvas");
+  assert.ok(!skillLoadedIn(`Base directory for this skill: ${own}-extra`), "another skill");
   assert.ok(
     !skillLoadedIn(`{"text":"Base directory for this skill: /Users/x/.claude/skills/other\\n\\nSee /x/design-canvas for more"}`),
     "another skill whose text mentions the canvas",
@@ -104,26 +82,11 @@ test("a load is recognized in each form, and the reminders themselves never coun
     !skillLoadedIn(`{"name":"Skill","input":{"skill":"design-canvas"}} {"type":"tool_result","content":"Unknown skill: design-canvas"}`),
     "a call that failed is not a load",
   );
-  const all = ["capture", "round", "check-canvas"]
-    .map((one) => beforeAction(bash(`node design-canvas/${one}.mjs --canvas s`), { skillLoaded: false }))
-    .join("\n");
-  assert.ok(!skillLoadedIn(JSON.stringify(all)), "a reminder in the transcript is not a load");
-  assert.ok(!skillLoadedIn(readFileSync(path.join(SKILL, "stubs", "agents-block.md"), "utf8")), "nor is the agent file's block");
+  assert.ok(!skillLoadedIn(JSON.stringify(SKILL_LINE)), "the refusal in the transcript is not a load");
 });
 
-test("a capture's next lines: pictures, unconsumed comments with the drain command, and the oracle once", () => {
-  assert.deepEqual(afterCapture({ slug: "s", files: [], undrained: ["c1"] }), [], "nothing captured, nothing to say");
-  const files = ["a", "b", "c", "d", "e", "f"].map((one) => `design-canvas/shots/s/${one}.webp`);
-  const lines = afterCapture({ slug: "s", files, undrained: ["c4", "c7"] });
-  assert.equal(lines.length, 3);
-  assert.ok(lines.every((line) => line.startsWith("next: ")));
-  assert.match(lines[0], /open the 6 picture\(s\) this capture wrote.*a\.webp.*d\.webp and 2 more$/);
-  assert.match(lines[1], /^next: c4, c7 sit on a frame whose picture changed.*drain\.mjs --canvas s --ids c4,c7/);
-  assert.match(lines[2], /check-canvas\.mjs --canvas s$/);
-  assert.equal(afterCapture({ slug: "s", files, oracle: false }).length, 1, "no unconsumed comments, no oracle line");
-  assert.match(afterCapture({ slug: "s", files, undrained: ["c9"] })[1], /^next: c9 sits on a frame whose picture changed and is not consumed; if you worked it:/);
-  assert.deepEqual(afterRound({ sheet: null }), []);
-  assert.match(afterRound({ sheet: "design-canvas/rounds/s/x/sheet.png" })[0], /^next: open design-canvas\/rounds\/s\/x\/sheet\.png/);
+test("a route file is a page", () => {
+  assert.ok(isRouteFile("app/tasks/page.tsx") && isRouteFile("app/layout.tsx") && !isRouteFile("components/page-header.tsx"));
 });
 
 test("undrained means a stale note that is not consumed", () => {
@@ -140,9 +103,9 @@ test("undrained means a stale note that is not consumed", () => {
   assert.deepEqual(undrainedIn(undefined), []);
 });
 
-test("the capture, the round and the oracle's drain gate share one list, so none of them asks to drain a verdict", () => {
+test("the round and the oracle's drain gate share one list, so neither asks to drain a verdict", () => {
   /* Draining a verdict deletes it: every tool that names comments to drain must read them through `undrainedIn`. */
-  for (const tool of ["capture.mjs", "round.mjs", "check-canvas.mjs"]) {
+  for (const tool of ["round.mjs", "check-canvas.mjs"]) {
     const source = readFileSync(path.join(SKILL, "tool", tool), "utf8");
     assert.match(source, /undrained(?:In|ByCause)\(/, `${tool} reads the drain list through undrainedIn`);
     assert.doesNotMatch(source, /stale === true && !\w+\.consumedAt/, `${tool} keeps no list of its own`);
@@ -151,9 +114,20 @@ test("the capture, the round and the oracle's drain gate share one list, so none
 
 /* ------------------------------------------------------------------ the hook, as Claude Code runs it */
 
-const runHook = (stdin) => spawnSync(process.execPath, [HOOK], { input: stdin, encoding: "utf8" });
+/* A project with a canvas folder for the hook to work on, as the hook entry names it. */
+const hookProject = (() => {
+  let made = null;
+  return () => {
+    if (!made) {
+      made = scratch();
+      mkdirSync(path.join(made, "design-canvas"), { recursive: true });
+    }
+    return made;
+  };
+})();
+const runHook = (stdin) => spawnSync(process.execPath, [HOOK, "--project", hookProject()], { input: stdin, encoding: "utf8" });
 
-test("the hook adds context for a canvas command and prints nothing for anything else", () => {
+test("the hook refuses a canvas command until the skill is loaded, and prints nothing for anything else", () => {
   const dir = scratch();
   const transcript = path.join(dir, "session.jsonl");
   writeFileSync(transcript, `{"type":"user","message":{"content":"recapture the library canvas"}}\n`);
@@ -161,9 +135,18 @@ test("the hook adds context for a canvas command and prints nothing for anything
   assert.equal(out.status, 0);
   const json = JSON.parse(out.stdout);
   assert.equal(json.hookSpecificOutput.hookEventName, "PreToolUse");
-  assert.equal(json.hookSpecificOutput.permissionDecision, undefined, "never a decision");
-  assert.match(json.hookSpecificOutput.additionalContext, /^The design-canvas skill has not been loaded/);
-  assert.match(json.hookSpecificOutput.additionalContext, /--canvas library/);
+  /* Without the skill in the session the command is refused, never only reminded. */
+  assert.equal(json.hookSpecificOutput.permissionDecision, "deny");
+  assert.match(json.hookSpecificOutput.permissionDecisionReason, /The design-canvas skill has not been loaded/);
+  /* With it, the first attempt of the kind goes through carrying the round's checklist as context (action-checklists.test.mjs),
+     and the same command again goes through with nothing said. */
+  writeFileSync(transcript, `{"type":"user","message":{"content":"Base directory for this skill: ${path.resolve(SKILL)}"}}\n`);
+  const shown = runHook(JSON.stringify(bash("node design-canvas/capture.mjs --canvas library --only a", { transcript_path: transcript })));
+  assert.equal(shown.status, 0);
+  assert.match(JSON.parse(shown.stdout).hookSpecificOutput.additionalContext, /^design-canvas checklist for this action \(references\/actions\/round\.md\)/);
+  const loaded = runHook(JSON.stringify(bash("node design-canvas/capture.mjs --canvas library --only a", { transcript_path: transcript })));
+  assert.equal(loaded.status, 0);
+  assert.equal(loaded.stdout, "", "never a decision once the skill is loaded and the checklist was shown");
 
   for (const input of [bash("git status", { transcript_path: transcript }), { tool_name: "Write", tool_input: { file_path: "a", content: "" } }]) {
     const quiet = runHook(JSON.stringify(input));
@@ -175,23 +158,32 @@ test("the hook adds context for a canvas command and prints nothing for anything
   assert.equal(garbage.stdout, "");
 });
 
-test("the hook reads only the end of the transcript, and says nothing about the skill without a transcript", () => {
+test("the hook finds a load anywhere in a long transcript, quickly, and says nothing about the skill without a transcript", () => {
   const dir = scratch();
   const transcript = path.join(dir, "long.jsonl");
-  const load = "Base directory for this skill: /Users/x/.claude/skills/design-canvas\\n";
-  const round = (input) => JSON.parse(runHook(JSON.stringify(input)).stdout).hookSpecificOutput.additionalContext;
-  /* A load in the last megabyte is seen. */
-  writeFileSync(transcript, `${"x".repeat(3 * 1024 * 1024)}${load}\n${"y".repeat(1000)}\n`);
-  assert.doesNotMatch(round(bash("node design-canvas/round.mjs --canvas s", { transcript_path: transcript })), /not been loaded/);
-  /* One further back than that is not, so the agent is reminded, and a long transcript costs no more than a short one. */
-  writeFileSync(transcript, `${load}\n${"y".repeat(2 * 1024 * 1024)}\n`);
+  const load = `Base directory for this skill: ${path.resolve(SKILL)}\\n`;
+  const answer = (input) => {
+    const out = runHook(JSON.stringify(input)).stdout;
+    return out === "" ? {} : JSON.parse(out).hookSpecificOutput;
+  };
+  /* A load in the last eight megabytes is seen. */
+  writeFileSync(transcript, `${"x".repeat(10 * 1024 * 1024)}${load}\n${"y".repeat(1000)}\n`);
+  const near = answer(bash("node design-canvas/round.mjs --canvas s", { transcript_path: transcript }));
+  assert.equal(near.permissionDecision, undefined);
+  /* One further back than that is found by one search through the whole file (Claude Code never puts an already loaded skill in
+     again), and a transcript with none is refused, both in seconds. */
+  const far = path.join(dir, "far.jsonl");
+  writeFileSync(far, `${load}\n${"y".repeat(9 * 1024 * 1024)}\n`);
   const started = Date.now();
-  const far = round(bash("node design-canvas/round.mjs --canvas s", { transcript_path: transcript }));
-  assert.match(far, /^The design-canvas skill has not been loaded/);
-  assert.match(far, /Canvas round/);
+  assert.equal(answer(bash("node design-canvas/round.mjs --canvas s", { transcript_path: far })).permissionDecision, undefined);
+  const never = path.join(dir, "never.jsonl");
+  writeFileSync(never, `${"y".repeat(9 * 1024 * 1024)}\n`);
+  const refused = answer(bash("node design-canvas/round.mjs --canvas s", { transcript_path: never }));
+  assert.equal(refused.permissionDecision, "deny");
+  assert.match(refused.permissionDecisionReason, /The design-canvas skill has not been loaded/);
   assert.ok(Date.now() - started < 5000);
-  const none = round(bash("node design-canvas/round.mjs --canvas s"));
-  assert.doesNotMatch(none, /not been loaded/);
+  const none = answer(bash("node design-canvas/round.mjs --canvas s"));
+  assert.equal(none.permissionDecision, undefined);
 });
 
 /* ------------------------------------------------------------------ the installer's entry */
@@ -218,7 +210,7 @@ const hookEntries = (repo, event) =>
     (entry.hooks ?? []).some((hook) => String(hook.command).includes(MARK)),
   );
 
-test("the installer merges its hook entries once, beside the hooks already there, replaces an older reminder entry, and ships the files", () => {
+test("the installer merges its hook entries once, beside the hooks already there, replaces an older reminder entry, and copies no tool", () => {
   const dir = scratch();
   const repo = repoIn(dir);
   mkdirSync(path.join(repo, ".claude"));
@@ -231,11 +223,12 @@ test("the installer merges its hook entries once, beside the hooks already there
   assert.equal(install(dir, repo).status, 0);
   const entries = hookEntries(repo, "PreToolUse");
   assert.deepEqual(entries.map((entry) => entry.matcher), ["Bash", "Write|Edit|MultiEdit"], "the same two entries however many installs");
-  assert.equal(hookEntries(repo, "Stop").length, 1, "and one at the end of a turn");
+  assert.equal(hookEntries(repo, "PostToolUse").length, 1, "and one after a tool");
   const all = JSON.parse(readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8")).hooks.PreToolUse;
   assert.equal(all.length, 3, "the older reminder entry is gone");
   assert.equal(all[0].hooks[0].command, "echo mine", "the project's own hook is kept, first");
-  for (const file of ["reminders.mjs", "hook.mjs", "checks-answer.mjs"]) assert.ok(readFileSync(path.join(repo, "design-canvas", file), "utf8").length > 0);
+  for (const file of ["reminders.mjs", "hook.mjs", "checks-answer.mjs"]) assert.ok(!existsSync(path.join(repo, "design-canvas", file)), `${file} stays in the skill`);
+  for (const entry of entries) assert.equal(hookFileOf(entry.hooks[0].command), HOOK, "the entries run the skill's own hook");
 });
 
 test("a local settings file git does not ignore gets the exclude rule and its entries; a tracked one gets no entry and one line; the install exits 0", () => {
@@ -244,7 +237,7 @@ test("a local settings file git does not ignore gets the exclude rule and its en
   const out = install(dir, repo);
   assert.equal(out.status, 0, out.stdout + out.stderr);
   assert.match(out.stdout, /Canvas hooks: \.claude\/settings\.local\.json was not ignored by git, so the rule is now in /);
-  assert.equal(hookEntries(repo, "Stop").length, 1);
+  assert.equal(hookEntries(repo, "PreToolUse").length, 2);
   assert.equal(spawnSync("git", ["-C", repo, "status", "--short"], { encoding: "utf8", env: envFor(dir) }).stdout.includes(".claude"), false);
 
   const dir2 = scratch();
@@ -256,12 +249,6 @@ test("a local settings file git does not ignore gets the exclude rule and its en
   assert.equal(second.status, 0, second.stdout + second.stderr);
   assert.match(second.stdout, /Canvas hooks: not added\. \.claude\/settings\.local\.json is tracked by git/);
   assert.equal(readFileSync(path.join(tracked, ".claude", "settings.local.json"), "utf8"), "{}\n", "byte for byte as it was");
-});
-
-test("the end of a turn names the canvases not open that hold out-of-date frames, in one line, and says nothing otherwise", () => {
-  assert.equal(afterTurn({ elsewhere: [] }), null);
-  assert.equal(afterTurn({ elsewhere: [{ slug: "tablet", count: 4 }, { slug: "phone", count: 3 }] }), "design-canvas: 7 frame(s) on canvases not open now are out of date (tablet 4, phone 3); each canvas refreshes when it is opened");
-  assert.doesNotMatch(afterTurn({ elsewhere: [{ slug: "a", count: 1 }] }), /\.$|[\u2013\u2014]/, "short copy: no final period, no dashes");
 });
 
 test("an undrained note is this work's when its screen was photographed after it was written, and inherited otherwise", async () => {

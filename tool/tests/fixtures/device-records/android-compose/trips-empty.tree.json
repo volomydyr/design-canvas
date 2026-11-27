@@ -1,0 +1,96 @@
+{
+  "ok": true,
+  "density": 2.625,
+  "route": "trips",
+  "pinned": {
+    "state": "empty",
+    "known": true
+  },
+  "windows": [
+    {
+      "key": "r2e2d64a",
+      "kind": "activity",
+      "title": null,
+      "bounds": [
+        0,
+        0,
+        1080,
+        2424
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "id": 35,
+      "window": "r2e2d64a",
+      "tag": null,
+      "role": null,
+      "text": [
+        "No trips yet"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        395,
+        1176,
+        686,
+        1250
+      ]
+    },
+    {
+      "id": 36,
+      "window": "r2e2d64a",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Trips you book or plan show up here"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        241,
+        1271,
+        839,
+        1324
+      ]
+    },
+    {
+      "id": 25,
+      "window": "r2e2d64a",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Trips"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        42,
+        38,
+        797,
+        122
+      ]
+    },
+    {
+      "id": 26,
+      "window": "r2e2d64a",
+      "tag": null,
+      "role": "Button",
+      "text": [
+        "Settings"
+      ],
+      "focused": false,
+      "enabled": true,
+      "actions": [
+        "OnClick",
+        "RequestFocus"
+      ],
+      "bounds": [
+        797,
+        33,
+        1059,
+        128
+      ]
+    }
+  ]
+}

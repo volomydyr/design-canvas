@@ -1,0 +1,519 @@
+/**
+ * design-canvas: the canvas as its last passed round left it, which is what a reviewer's page is served.
+ *
+ * Only a finished round reaches the canvas. While a round is under way, or after one that stopped (its session died, its capture
+ * failed), the pictures, the manifest, the earlier pictures, the screen list and the review file on disk hold a mix of new and
+ * earlier work. So when a round passes, the tool that passed it records what the page reads, here, and the canvas server serves the
+ * reviewer's page from this record (`tool/server/app.mjs`) until the next round passes.
+ *
+ *   where     `design-canvas/rounds/_passed/<slug>/`: `index.json` and `blobs/`. `_passed` can never be a canvas's slug.
+ *   index     `{ at, declaration, files: { <path under design-canvas/>: <sha256> }, comments: { comments, waiting } | null }`:
+ *             the canvas's entry of the screen list as the server would load it; every file under the folders the canvas owns
+ *             (`ownedRoots`), each by the hash of its bytes; the review file's records and queue as they were.
+ *   blobs     one file per hash, never written over: a blob is written under a temporary name and renamed into place.
+ *   crash     a pass writes every blob first, then the index through a temporary name and a rename, then removes the blobs the
+ *             new index does not name. Killed at any moment, the index on disk is the old one or the new one, whole, and every blob
+ *             it names is there: the canvas is the last passed round or the new one, never a mix.
+ *   served    to a person's browser only (`wantsPassed`): a tool reads the live files as before (its own fetches carry no
+ *             `Sec-Fetch-Site`), and the check's browser asks for them with `LIVE_HEADER`. A canvas never passed is left out of
+ *             the list, so a canvas a run declared is never shown before that run passes; one whose files are already finished
+ *             work with pictures is recorded as passed once, the first time the server or a pass sees it (`adoptUnpassed`).
+ *   reviewer  the review file stays live: the reviewer's notes, edits, approvals and answers are written and read as before, and
+ *             the agent's questions in a note's box reach the page at once. Only what the agent's round wrote into it is held back
+ *             until the round passes (`heldComments`).
+ *
+ * A canvas's home page covers (`shots/<slug>/cover-*.png`, canvas-cover.mjs) are no part of a record: a pass takes them again from
+ * the round it just recorded, for the canvases whose screens changed (`passRound`), and they are read as they are on disk.
+ *
+ * The Design System and its Cleanup tab are recorded under `design-system`, with every pass of any canvas, since their pictures
+ * are photographed inside other canvases' rounds and by a standalone Design System capture.
+ *
+ * DELETE WITH: the design-canvas/ folder.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const SYSTEM_SLUG = "design-system";
+/** A browser that sends this header with `live` is served the files as they are now: the check's own look at the canvas page. */
+export const LIVE_HEADER = "x-design-canvas-view";
+const SLUG = /^[a-z0-9][a-z0-9-]*$/;
+/* What a page reads from the folders a canvas owns; a lock, a process id or a half-written temporary file is none of it. */
+const DATA_FILE = /\.(json|webp|png|jpe?g)$/i;
+const TEMPORARY = /\.tmp$|\.tmp\.|^\./;
+/*
+ * A canvas's cover for the home page (`canvas-cover.mjs`): taken from the passed round itself, right after it is recorded, so it is
+ * never part of a record and is always read as it is on disk.
+ */
+const COVER = /^cover-(dark|light)\.png$/;
+/* The files a round's screens are: the pictures under a canvas's own folder, its records (manifest, indexes) left out. */
+const PICTURE = /\.(webp|png|jpe?g)$/i;
+
+export const passedDir = (canvasDir) => path.join(canvasDir, "rounds", "_passed");
+const snapshotDir = (canvasDir, slug) => path.join(passedDir(canvasDir), slug);
+const indexOf = (canvasDir, slug) => path.join(snapshotDir(canvasDir, slug), "index.json");
+const blobOf = (canvasDir, slug, hash) => path.join(snapshotDir(canvasDir, slug), "blobs", hash);
+const hashOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 32);
+const toPosix = (rel) => rel.split(path.sep).join("/");
+
+/** The paths under `design-canvas/` a canvas's record holds: its pictures and their records, its evidence; the Design System's own. */
+export function ownedRoots(slug) {
+  const roots = [`shots/${slug}`, `evidence/${slug}`];
+  return slug === SYSTEM_SLUG ? [...roots, "shots/_system", "shots/_system-previous", "shots/_cleanup", "generated/cleanup.json"] : roots;
+}
+
+/** Which canvas's record answers for a path under `design-canvas/` (posix), or null for a path no record holds. */
+export function ownerOf(rel) {
+  if (/^shots\/[a-z0-9][a-z0-9-]*\/cover-(dark|light)\.png$/.test(rel)) return null;
+  if (rel === "generated/cleanup.json" || /^shots\/_(system|system-previous|cleanup)(\/|$)/.test(rel)) return SYSTEM_SLUG;
+  const found = /^(?:shots|evidence)\/([a-z0-9][a-z0-9-]*)\//.exec(rel);
+  return found ? found[1] : null;
+}
+
+/** Every data file under one owned path, as posix paths under `design-canvas/`. */
+function filesUnder(canvasDir, root) {
+  const at = path.join(canvasDir, ...root.split("/"));
+  let stat;
+  try {
+    stat = statSync(at);
+  } catch {
+    return [];
+  }
+  if (stat.isFile()) return DATA_FILE.test(root) ? [root] : [];
+  const out = [];
+  const walk = (dir, rel) => {
+    let entries = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const one of entries) {
+      if (TEMPORARY.test(one.name) || (rel === root && COVER.test(one.name))) continue;
+      if (one.isDirectory()) walk(path.join(dir, one.name), `${rel}/${one.name}`);
+      else if (one.isFile() && DATA_FILE.test(one.name)) out.push(`${rel}/${one.name}`);
+    }
+  };
+  walk(at, root);
+  return out.sort();
+}
+
+/** The review file's records and queue as they are on disk, or null when there is none or it cannot be read. */
+function reviewOf(canvasDir, slug) {
+  try {
+    const parsed = JSON.parse(readFileSync(path.join(canvasDir, "comments", `${slug}.json`), "utf8"));
+    return { comments: Array.isArray(parsed.comments) ? parsed.comments : [], waiting: parsed.waiting && typeof parsed.waiting === "object" ? parsed.waiting : null };
+  } catch {
+    return null;
+  }
+}
+
+function writeAtomically(file, bytes) {
+  const temporary = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+  try {
+    writeFileSync(temporary, bytes);
+    renameSync(temporary, file);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Records one canvas as passed: `declaration` is its entry of the screen list (null when it has none, as the Design System). Returns
+ * the number of files recorded. Throws when it cannot write; the record from before stays whole.
+ */
+export function recordPassed(canvasDir, slug, { declaration = null, at = new Date() } = {}) {
+  if (!SLUG.test(slug)) throw new Error(`"${slug}" is not a canvas slug`);
+  const blobs = path.join(snapshotDir(canvasDir, slug), "blobs");
+  mkdirSync(blobs, { recursive: true });
+  const files = {};
+  for (const root of ownedRoots(slug))
+    for (const rel of filesUnder(canvasDir, root)) {
+      let bytes;
+      try {
+        bytes = readFileSync(path.join(canvasDir, ...rel.split("/")));
+      } catch {
+        /* Gone between the listing and the read: not part of what passed. */
+        continue;
+      }
+      const hash = hashOf(bytes);
+      if (!existsSync(blobOf(canvasDir, slug, hash))) writeAtomically(blobOf(canvasDir, slug, hash), bytes);
+      files[rel] = hash;
+    }
+  const index = {
+    contract: "The canvas as its last passed round left it, served to the reviewer's page until the next round passes. Scratch: written by the round tools.",
+    at: at.toISOString(),
+    declaration: declaration ?? null,
+    files,
+    comments: reviewOf(canvasDir, slug),
+  };
+  writeAtomically(indexOf(canvasDir, slug), `${JSON.stringify(index)}\n`);
+  /* Only once the new index is in place: a blob the old one named is never removed while the old one could still be read. */
+  const named = new Set(Object.values(files));
+  for (const name of readdirSync(blobs)) if (!named.has(name)) rmSync(path.join(blobs, name), { force: true });
+  return Object.keys(files).length;
+}
+
+/** The record of a canvas, or null when it never passed or its record cannot be read. */
+export function readPassed(canvasDir, slug) {
+  if (!SLUG.test(slug)) return null;
+  try {
+    const index = JSON.parse(readFileSync(indexOf(canvasDir, slug), "utf8"));
+    return index && typeof index.files === "object" && index.files !== null ? index : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why a canvas's work is not a passed round now, or null when it is: its newest round did not pass (`round.mjs` keeps `open` in
+ * it until it does), its last snap run never ended ready, or a frame's last capture failed (no ready line is given while one did).
+ */
+export function unfinishedRound(canvasDir, slug, { declared = null } = {}) {
+  const rounds = path.join(canvasDir, "rounds", slug);
+  try {
+    const newest = readdirSync(rounds, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^\d{8}-\d{6}$/.test(entry.name))
+      .map((entry) => entry.name)
+      .sort()
+      .at(-1);
+    if (newest && existsSync(path.join(rounds, newest, "open"))) return `its round ${newest} did not pass`;
+  } catch {
+    /* No round yet. */
+  }
+  try {
+    const snap = JSON.parse(readFileSync(path.join(canvasDir, "generated", `${slug}.snap.json`), "utf8"));
+    if (snap && snap.ready !== true) return "its last snap run did not end ready";
+  } catch {
+    /* Never built by snap. */
+  }
+  try {
+    const run = JSON.parse(readFileSync(path.join(rounds, "last-run.json"), "utf8"));
+    const failed = Array.isArray(run?.failed) ? run.failed.filter((id) => !declared || declared.has(id)) : [];
+    if (failed.length > 0) return "a frame's last capture failed";
+  } catch {
+    /* Never captured. */
+  }
+  return null;
+}
+
+/**
+ * Records every canvas `slugs` names as passed, and the Design System with them: the tool that gives the ready line calls it just
+ * before. `load` reads the screen list (`loadDeclarations`); a list that cannot be read records nothing, so the canvas stays as its
+ * last passed round left it. `ifFinished` (the waiter, which ends the work without a ready line of its own) records a canvas only
+ * when its work is a passed round (`unfinishedRound`). Once recorded, the canvases whose screens changed (`screensChanged`) get
+ * their home page covers taken again from the running canvas server (`coversOf`); `covers: false` takes none, and a function
+ * stands in for `takeCovers` in a test. A round that is not recorded takes no cover. Never throws: returns the lines to print when
+ * something was not recorded or a cover was not taken; neither ever fails the round.
+ */
+export async function passRound({ canvasDir, slugs, load = null, ifFinished = false, covers = true }) {
+  const lines = [];
+  let registry = null;
+  try {
+    const loader = load ?? (await import("./declarations.mjs")).loadDeclarations;
+    const { registryOf } = await import("./server/declaration.mjs");
+    registry = registryOf(await loader(canvasDir));
+  } catch (error) {
+    return [`the passed round could not be recorded for the reviewer's page (the screen list did not load: ${String(error?.message ?? error).split("\n")[0]}), so it still shows the round before`];
+  }
+  const named = [...new Set(slugs ?? [])].filter((one) => SLUG.test(one));
+  /* The project's other canvases with no passed round are adopted when their files are finished work (`adoptUnpassed`). */
+  adoptUnpassed(canvasDir, Object.fromEntries(Object.entries(registry).filter(([slug]) => !named.includes(slug))));
+  if (ifFinished) {
+    /* A canvas with frames and not one picture (declared by a run that was cut before its capture) is no finished round either. */
+    const unpictured = (slug) => ((frameIds(registry[slug])?.size ?? 0) > 0 && !hasPictures(canvasDir, slug) ? "none of its frames is photographed yet" : null);
+    const open = named.map((slug) => [slug, unfinishedRound(canvasDir, slug, { declared: frameIds(registry[slug]) }) ?? unpictured(slug)]).filter(([, why]) => why);
+    if (open.length > 0) return open.map(([slug, why]) => `the reviewer's page keeps the last passed round of ${slug}: ${why}`);
+  }
+  const changed = [];
+  for (const slug of [...new Set([...named, SYSTEM_SLUG])]) {
+    const before = readPassed(canvasDir, slug);
+    try {
+      recordPassed(canvasDir, slug, { declaration: registry[slug] ?? null });
+    } catch (error) {
+      lines.push(`the passed round of ${slug} could not be recorded for the reviewer's page (${String(error?.message ?? error).split("\n")[0]}), so it still shows the round before`);
+      continue;
+    }
+    if (slug !== SYSTEM_SLUG && screensChanged(before, readPassed(canvasDir, slug), slug)) changed.push(slug);
+  }
+  if (covers && changed.length > 0) lines.push(...(await coversOf(canvasDir, changed, covers === true ? null : covers)));
+  return lines;
+}
+
+/**
+ * Whether a round changed what a canvas's cover shows: its screen list, or a picture under its own folder (added, replaced or
+ * removed). A canvas that passes for the first time has changed. `before` and `after` are records (`readPassed`).
+ */
+export function screensChanged(before, after, slug) {
+  if (!after) return false;
+  if (!before) return true;
+  if (JSON.stringify(before.declaration ?? null) !== JSON.stringify(after.declaration ?? null)) return true;
+  const pictures = (index) =>
+    JSON.stringify(
+      Object.entries(index.files ?? {})
+        .filter(([rel]) => rel.startsWith(`shots/${slug}/`) && PICTURE.test(rel))
+        .sort(([a], [b]) => (a < b ? -1 : 1)),
+    );
+  return pictures(before) !== pictures(after);
+}
+
+/* The folder this file runs from, as the canvas server records it (`tool` in its record, serve.mjs). */
+const TOOL_HERE = (() => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  try {
+    return realpathSync(here);
+  } catch {
+    return here;
+  }
+})();
+
+/**
+ * The address of a canvas server of this build already serving the project, or null. Read from the records serve.mjs keeps
+ * (`rounds/server.json`, `rounds/servers/*.json`), and proved by asking the server; none is ever started here. Only this build's
+ * server is used, since the cover is photographed from its page.
+ */
+async function runningCanvasBase(canvasDir) {
+  const rounds = path.join(canvasDir, "rounds");
+  const files = [path.join(rounds, "server.json")];
+  try {
+    for (const name of readdirSync(path.join(rounds, "servers"))) if (name.endsWith(".json")) files.push(path.join(rounds, "servers", name));
+  } catch {
+    /* No build records. */
+  }
+  const project = path.dirname(path.resolve(canvasDir));
+  for (const file of files) {
+    let record = null;
+    try {
+      record = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      continue;
+    }
+    if (!record || typeof record.port !== "number" || record.tool !== TOOL_HERE) continue;
+    try {
+      const response = await fetch(`http://127.0.0.1:${record.port}/api/design-canvas/server`, { signal: AbortSignal.timeout(2000) });
+      const seen = response.ok ? await response.json() : null;
+      if (seen && seen.pid === record.pid && path.resolve(seen.project) === project) return `http://localhost:${record.port}`;
+    } catch {
+      /* Not answering: not used. */
+    }
+  }
+  return null;
+}
+
+/**
+ * Takes the covers of `slugs`, the canvases whose screens the round that just passed changed, once that round is what the
+ * server serves. `take` stands in for `takeCovers` (canvas-cover.mjs) in a test. Never throws: a cover not taken keeps the one
+ * before, and is said in one line.
+ */
+async function coversOf(canvasDir, slugs, take = null) {
+  try {
+    let run = take;
+    if (!run) {
+      const base = await runningCanvasBase(canvasDir);
+      /* No canvas of this build is open: nothing to photograph from, and the next pass with the canvas running takes the cover. */
+      if (!base) return [];
+      const { takeCovers } = await import("./canvas-cover.mjs");
+      run = (list) => takeCovers({ base, canvasDir, slugs: list });
+    }
+    const result = await run(slugs);
+    return (result?.failed ?? []).map((one) => `cover not taken for ${one.slug} (${one.why}), so the home page keeps the cover from before`);
+  } catch (error) {
+    return [`cover not taken for ${slugs.join(", ")} (${String(error?.message ?? error).split("\n")[0]}), so the home page keeps the cover from before`];
+  }
+}
+
+/** Whether a canvas's own manifest on disk holds a picture. */
+function hasPictures(canvasDir, slug) {
+  try {
+    const shots = JSON.parse(readFileSync(path.join(canvasDir, "shots", slug, "manifest.json"), "utf8"))?.shots;
+    return Array.isArray(shots) && shots.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a canvas with no passed round may be recorded as passed as its files are now (adopted): its newest round is not open,
+ * its last snap run ended ready, no declared frame's last capture failed, and its manifest holds a picture. A canvas a run
+ * declared and did not finish, or never photographed, is not adopted and stays off the reviewer's page until a round of it passes.
+ */
+export function adoptable(canvasDir, slug, declaration, { pictured = (one) => hasPictures(canvasDir, one) } = {}) {
+  return SLUG.test(slug) && slug !== SYSTEM_SLUG && Boolean(declaration) && pictured(slug) && unfinishedRound(canvasDir, slug, { declared: frameIds(declaration) }) === null;
+}
+
+/**
+ * Adopts every canvas of `registry` (slug to screen list entry) with no passed round that is `adoptable`: recorded once with its
+ * screen list and pictures as they are, after which it is held like any passed canvas. `state(slug)` reads a record (`readPassed`
+ * by default) and `pictured(slug)` says whether its manifest holds a picture. Returns the slugs adopted. Never throws: a canvas
+ * that cannot be recorded stays off the page.
+ */
+export function adoptUnpassed(canvasDir, registry, { state = (slug) => readPassed(canvasDir, slug), pictured = (slug) => hasPictures(canvasDir, slug) } = {}) {
+  const adopted = [];
+  for (const [slug, declaration] of Object.entries(registry ?? {})) {
+    if (state(slug)?.declaration || !adoptable(canvasDir, slug, declaration, { pictured })) continue;
+    try {
+      recordPassed(canvasDir, slug, { declaration });
+      adopted.push(slug);
+    } catch {
+      /* Not recorded: left out of the page until a round of it passes. */
+    }
+  }
+  return adopted;
+}
+
+/** Every frame id a canvas's entry of the screen list declares, or null when it has none. */
+function frameIds(declaration) {
+  if (!declaration) return null;
+  return new Set([...(declaration.flows ?? []), ...(declaration.explorations ?? [])].flatMap((group) => (group?.screens ?? []).map((one) => one?.id)).filter((id) => typeof id === "string"));
+}
+
+/* ------------------------------------------------------------------ what the server serves */
+
+/** Whether a request is a person's page, to be served the last passed round: a browser marks every request it sends with `Sec-Fetch-Site`. */
+export function wantsPassed(request) {
+  return request.headers.has("sec-fetch-site") && request.headers.get(LIVE_HEADER) !== "live";
+}
+
+/** The fields a capture writes on a note it moves to another frame. */
+const PIN_FIELDS = ["screenId", "flowId", "label", "route", "state", "shotHash", "movedFrom", "movedFromRoute"];
+/** The fields the agent writes when it marks a note worked or answers it, besides `consumedAt`. */
+const WORK_FIELDS = ["answer", "shownOn", "removedAt", "walkKeptAt"];
+
+/**
+ * The review file as the page is served it: the records as they are now, but what the agent's unfinished round wrote into them as
+ * the last passed round had it. A note marked worked since is shown as it was before (sent, or reopened by the reviewer); a pin the
+ * capture moved, or marked stale, since is shown where and as it was. A screen queued as new or changed since is not queued yet; a
+ * mark the reviewer cleared stays cleared. Everything else (the reviewer's notes, edits, approvals, answers, the agent's questions)
+ * is the file's own. `passed` is the record's `comments`, null for a canvas recorded with no review file.
+ */
+export function heldComments(file, passed) {
+  if (!file || !Array.isArray(file.comments)) return file;
+  const before = new Map((passed?.comments ?? []).map((one) => [one?.id, one]));
+  const comments = file.comments.map((one) => {
+    const was = before.get(one?.id);
+    let out = one;
+    if (one?.consumedAt && one.consumedAt !== (was?.consumedAt ?? null)) {
+      /* Worked since the last pass. A note that was worked then too was reopened by the reviewer in between: shown reopened. */
+      out = { ...out, consumedAt: null };
+      for (const field of WORK_FIELDS) {
+        if (was && !was.consumedAt && was[field] !== undefined) out[field] = was[field];
+        else if (field !== "walkKeptAt") delete out[field];
+      }
+    }
+    if (was && (one.screenId !== was.screenId || (one.movedFrom ?? null) !== (was.movedFrom ?? null))) {
+      out = { ...out };
+      for (const field of PIN_FIELDS) {
+        if (was[field] === undefined) delete out[field];
+        else out[field] = was[field];
+      }
+    }
+    if (was && one.stale && !was.stale) {
+      out = { ...out };
+      delete out.stale;
+    }
+    return out;
+  });
+  const queued = passed?.waiting ?? {};
+  const waiting =
+    file.waiting && typeof file.waiting === "object"
+      ? Object.fromEntries(Object.entries(file.waiting).filter(([id]) => Object.hasOwn(queued, id)).map(([id]) => [id, queued[id]]))
+      : file.waiting;
+  return { ...file, comments, ...(file.waiting !== undefined ? { waiting } : {}) };
+}
+
+/**
+ * The server's reader of the records, each read again only when its index changed. `resolve(file)` maps a file the shots route
+ * reads to the passed copy of it: a blob, a path that does not exist when the round had no such file, or the file itself when no
+ * passed round holds it.
+ */
+export function passedReader(canvasDir) {
+  const cache = new Map();
+  const state = (slug) => {
+    if (!SLUG.test(slug)) return null;
+    let key = null;
+    try {
+      const stat = statSync(indexOf(canvasDir, slug));
+      key = `${stat.mtimeMs}:${stat.size}`;
+    } catch {
+      cache.delete(slug);
+      return null;
+    }
+    const kept = cache.get(slug);
+    if (kept?.key === key) return kept.index;
+    const index = readPassed(canvasDir, slug);
+    cache.set(slug, { key, index });
+    return index;
+  };
+  const missing = path.join(passedDir(canvasDir), "missing");
+  const resolve = (file) => {
+    const rel = toPosix(path.relative(canvasDir, file));
+    if (rel.startsWith("..") || path.isAbsolute(rel)) return file;
+    const owner = ownerOf(rel);
+    const index = owner ? state(owner) : null;
+    if (!index) return file;
+    const hash = index.files[rel];
+    return typeof hash === "string" && /^[0-9a-f]+$/.test(hash) ? blobOf(canvasDir, owner, hash) : missing;
+  };
+  /* Whether a canvas's own manifest holds a picture, read again only when the manifest changes. */
+  const manifests = new Map();
+  const picturedOnDisk = (slug) => {
+    const file = path.join(canvasDir, "shots", slug, "manifest.json");
+    let key = null;
+    try {
+      const stat = statSync(file);
+      key = `${stat.mtimeMs}:${stat.size}`;
+    } catch {
+      manifests.delete(slug);
+      return false;
+    }
+    const kept = manifests.get(slug);
+    if (kept?.key === key) return kept.any;
+    let any = false;
+    try {
+      const shots = JSON.parse(readFileSync(file, "utf8"))?.shots;
+      any = Array.isArray(shots) && shots.length > 0;
+    } catch {
+      any = false;
+    }
+    manifests.set(slug, { key, any });
+    return any;
+  };
+  /**
+   * Records as passed, once, each canvas of `live` with no passed round whose files are finished work with pictures (`adoptable`),
+   * so from then on it is held like any passed canvas. Called before the list is read, so the server's memo sees the new record.
+   */
+  const adopt = (live) => adoptUnpassed(canvasDir, live, { state, pictured: picturedOnDisk });
+  /**
+   * The screen list with each canvas that passed as it passed; a canvas the list no longer has is not brought back, and a canvas
+   * with no passed round is left out until one passes or it is adopted (`adopt`). The Design System is the server's own canvas
+   * and is never left out here.
+   */
+  const canvases = (live) => {
+    adopt(live);
+    const out = { ...(live ?? {}) };
+    for (const slug of Object.keys(out)) {
+      const declaration = state(slug)?.declaration;
+      if (declaration) out[slug] = declaration;
+      else if (slug !== SYSTEM_SLUG) delete out[slug];
+    }
+    return out;
+  };
+  /** The frames the last passed round of a canvas has pictures of, or null. */
+  const pictured = (slug) => {
+    const hash = state(slug)?.files?.[`shots/${slug}/manifest.json`];
+    if (!hash) return null;
+    try {
+      const manifest = JSON.parse(readFileSync(blobOf(canvasDir, slug, hash), "utf8"));
+      return new Set((manifest.shots ?? []).map((one) => one?.screenId).filter((id) => typeof id === "string"));
+    } catch {
+      return null;
+    }
+  };
+  const comments = (slug, file) => {
+    const index = state(slug);
+    return index ? heldComments(file, index.comments) : file;
+  };
+  return { state, resolve, adopt, canvases, pictured, comments };
+}

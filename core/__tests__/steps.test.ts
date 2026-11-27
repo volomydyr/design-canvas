@@ -1,16 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import { shotsRoute } from "../shots-route";
-import { type CanvasDeclaration, NETWORK_HINT, openAddress, openHint, stepsInWords } from "../types";
+import { type CanvasDeclaration, NETWORK_HINT, openAddress, openHint, openHref, setAppBase, setOpenThrough, stepsInWords } from "../types";
 
 /**
- * CLICK STEPS, NETWORK RULES AND SUCCESSORS REACH THE TOOLS ONLY IF THE SERVED DECLARATION CARRIES THEM.
+ * Click steps, network rules and successors reach the tools only if the served declaration carries them.
  *
- * This route PROJECTS the declaration field by field, and the capture and the oracle read their screens from that
- * projection, so a field that is declared and not projected is a field that does nothing at all. It has happened five
- * times (the file's own comments count them: `viewport`, `device`, `origins`, `oneViewport`, `redesigns`), each found by
- * a run that should have worked and did not. `steps`, `network` and `successors` are the newest fields, `flowId` is what
- * lets a comment follow its frame into the right group, and this holds all four in place. `tool/dump-screens.mjs` is the
+ * This route projects the declaration field by field, and the capture and the oracle read their screens from that
+ * projection, so a field that is declared and not projected does nothing at all. These hold `steps`, `network`,
+ * `successors` and `flowId` (which lets a comment follow its frame into the right group) in place. `tool/dump-screens.mjs` is the
  * other path the capture's declaration travels (`--screens-file`, which `capture-run.mjs` and `round.mjs` use), and
  * `tool/tests/capture-network.test.mjs` proves the two paths give the capture the same thing.
  */
@@ -179,5 +177,50 @@ describe("openHint, the words under a frame's Open button", () => {
       expect(hint.endsWith(".")).toBe(false);
       expect(hint).not.toMatch(/[–—]/);
     }
+  });
+});
+
+describe("Open through the canvas server, which replays a frame's state", () => {
+  const onPage = (pathname: string, run: () => void) => {
+    const was = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = { location: { pathname } };
+    setAppBase("http://localhost:3000");
+    setOpenThrough(true);
+    try {
+      run();
+    } finally {
+      setOpenThrough(false);
+      setAppBase(null);
+      (globalThis as { window?: unknown }).window = was;
+    }
+  };
+  const pressed = { id: "plan-open", route: "/plan", steps: [{ click: "Open plan" }] };
+
+  it("sends a frame with presses or data to its route on this server, named by canvas and frame", () => {
+    onPage("/design-canvas/trips", () => {
+      expect(openHref(pressed)).toBe("/plan?design-canvas-open=trips~plan-open");
+      expect(openHref({ id: "empty", route: "/plan?tab=2", network: [{ answer: "Plan", data: {} }] })).toBe("/plan?tab=2&design-canvas-open=trips~empty");
+      expect(openHint(pressed)).toBe("Open /plan in a new tab, in this state");
+    });
+  });
+
+  it("sends every frame through this server, so it opens signed in: a plain page, a pinned one with its pin, an opens on its path", () => {
+    onPage("/design-canvas/trips", () => {
+      expect(openHref({ id: "plan", route: "/plan" })).toBe("/plan?design-canvas-open=trips~plan");
+      expect(openHref({ ...pressed, state: "open" })).toBe("/plan?canvas=open&design-canvas-open=trips~plan-open");
+      expect(openHref({ ...pressed, opens: "/plan/open" })).toBe("/plan/open?design-canvas-open=trips~plan-open");
+      expect(openHint({ ...pressed, opens: "/plan/open" })).toBe("Open /plan/open in a new tab, in this state");
+    });
+  });
+
+  it("leaves an opens on another address to it, and goes to the app directly when no server passes it through", () => {
+    onPage("/design-canvas/trips", () => {
+      expect(openHref({ ...pressed, opens: "https://elsewhere.example/plan" })).toBe("https://elsewhere.example/plan");
+      expect(openHref({ ...pressed, opens: "//elsewhere.example/plan" })).toBe("//elsewhere.example/plan");
+    });
+    setAppBase("http://localhost:3000");
+    expect(openHref(pressed)).toBe("http://localhost:3000/plan");
+    expect(openHref({ id: "plan", route: "/plan" })).toBe("http://localhost:3000/plan");
+    setAppBase(null);
   });
 });

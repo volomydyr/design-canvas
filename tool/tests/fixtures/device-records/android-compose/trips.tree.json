@@ -1,0 +1,268 @@
+{
+  "ok": true,
+  "density": 2.625,
+  "route": "trips",
+  "pinned": null,
+  "windows": [
+    {
+      "key": "rd1bcbe9",
+      "kind": "activity",
+      "title": null,
+      "bounds": [
+        0,
+        0,
+        1080,
+        2424
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "id": 89,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Your trips"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        42,
+        159,
+        231,
+        222
+      ]
+    },
+    {
+      "id": 90,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": null,
+      "text": [
+        "3 upcoming, 2 past"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        42,
+        222,
+        358,
+        275
+      ]
+    },
+    {
+      "id": 110,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": "Tab",
+      "text": [
+        "Upcoming"
+      ],
+      "selected": true,
+      "focused": false,
+      "enabled": true,
+      "actions": [
+        "OnClick",
+        "RequestFocus"
+      ],
+      "bounds": [
+        0,
+        296,
+        540,
+        422
+      ]
+    },
+    {
+      "id": 114,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": "Tab",
+      "text": [
+        "Past"
+      ],
+      "selected": false,
+      "focused": false,
+      "enabled": true,
+      "actions": [
+        "OnClick",
+        "RequestFocus"
+      ],
+      "bounds": [
+        540,
+        296,
+        1080,
+        422
+      ]
+    },
+    {
+      "id": 94,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Search trips"
+      ],
+      "editable": "",
+      "focused": false,
+      "enabled": true,
+      "actions": [
+        "OnClick",
+        "SetText",
+        "RequestFocus",
+        "OnImeAction"
+      ],
+      "bounds": [
+        42,
+        443,
+        821,
+        611
+      ]
+    },
+    {
+      "id": 104,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": "Button",
+      "text": [
+        "Sort"
+      ],
+      "focused": false,
+      "enabled": true,
+      "actions": [
+        "OnClick",
+        "RequestFocus"
+      ],
+      "bounds": [
+        842,
+        481,
+        1038,
+        576
+      ]
+    },
+    {
+      "id": 108,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": null,
+      "text": [],
+      "enabled": true,
+      "actions": [
+        "ScrollBy"
+      ],
+      "bounds": [
+        0,
+        632,
+        1080,
+        2361
+      ]
+    },
+    {
+      "id": 119,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Lisbon, Portugal",
+        "Booked",
+        "Jun 12 to Jun 16"
+      ],
+      "focused": false,
+      "enabled": true,
+      "actions": [
+        "OnClick",
+        "RequestFocus"
+      ],
+      "bounds": [
+        0,
+        632,
+        1080,
+        813
+      ]
+    },
+    {
+      "id": 126,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Kyoto, Japan",
+        "Booked",
+        "Sep 3 to Sep 10"
+      ],
+      "focused": false,
+      "enabled": true,
+      "actions": [
+        "OnClick",
+        "RequestFocus"
+      ],
+      "bounds": [
+        0,
+        816,
+        1080,
+        997
+      ]
+    },
+    {
+      "id": 133,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Chicago, United States",
+        "Planning",
+        "Oct 18 to Oct 20"
+      ],
+      "focused": false,
+      "enabled": true,
+      "actions": [
+        "OnClick",
+        "RequestFocus"
+      ],
+      "bounds": [
+        0,
+        1000,
+        1080,
+        1181
+      ]
+    },
+    {
+      "id": 78,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Trips"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        42,
+        38,
+        797,
+        122
+      ]
+    },
+    {
+      "id": 79,
+      "window": "rd1bcbe9",
+      "tag": null,
+      "role": "Button",
+      "text": [
+        "Settings"
+      ],
+      "focused": false,
+      "enabled": true,
+      "actions": [
+        "OnClick",
+        "RequestFocus"
+      ],
+      "bounds": [
+        797,
+        33,
+        1059,
+        128
+      ]
+    }
+  ]
+}

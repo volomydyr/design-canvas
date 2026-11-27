@@ -1,0 +1,552 @@
+{
+  "type": "application",
+  "frame": {
+    "w": 402,
+    "x": 0,
+    "y": 0,
+    "h": 874
+  },
+  "children": [
+    {
+      "type": "window",
+      "frame": {
+        "y": 0,
+        "w": 402,
+        "h": 874,
+        "x": 0
+      },
+      "focused": false,
+      "selected": false,
+      "children": [
+        {
+          "frame": {
+            "y": 0,
+            "w": 402,
+            "h": 874,
+            "x": 0
+          },
+          "children": [
+            {
+              "enabled": true,
+              "focused": false,
+              "selected": false,
+              "label": "Probe alert",
+              "children": [
+                {
+                  "frame": {
+                    "h": 126,
+                    "w": 320,
+                    "x": 41,
+                    "y": 388
+                  },
+                  "enabled": true,
+                  "focused": false,
+                  "children": [
+                    {
+                      "children": [
+                        {
+                          "type": "other",
+                          "selected": false,
+                          "focused": false,
+                          "frame": {
+                            "x": 41,
+                            "y": 388,
+                            "w": 320,
+                            "h": 126
+                          },
+                          "enabled": true
+                        },
+                        {
+                          "focused": false,
+                          "children": [
+                            {
+                              "type": "scrollView",
+                              "selected": false,
+                              "frame": {
+                                "h": 46,
+                                "x": 41,
+                                "y": 388,
+                                "w": 320
+                              },
+                              "focused": false,
+                              "children": [
+                                {
+                                  "frame": {
+                                    "w": 320,
+                                    "x": 41,
+                                    "y": 388,
+                                    "h": 46
+                                  },
+                                  "enabled": true,
+                                  "selected": false,
+                                  "focused": false,
+                                  "type": "other",
+                                  "children": [
+                                    {
+                                      "frame": {
+                                        "w": 260,
+                                        "x": 71,
+                                        "h": 20.333333333333314,
+                                        "y": 409.6666666666667
+                                      },
+                                      "label": "Probe alert",
+                                      "enabled": true,
+                                      "selected": false,
+                                      "type": "staticText",
+                                      "focused": false
+                                    }
+                                  ]
+                                },
+                                {
+                                  "frame": {
+                                    "w": 320,
+                                    "y": 432,
+                                    "h": 2,
+                                    "x": 41
+                                  },
+                                  "type": "other",
+                                  "selected": false,
+                                  "focused": false,
+                                  "enabled": true
+                                },
+                                {
+                                  "focused": false,
+                                  "value": "0%",
+                                  "selected": false,
+                                  "enabled": true,
+                                  "type": "other",
+                                  "frame": {
+                                    "w": 30,
+                                    "x": 328,
+                                    "y": 388,
+                                    "h": 46
+                                  },
+                                  "children": [
+                                    {
+                                      "type": "other",
+                                      "selected": false,
+                                      "enabled": true,
+                                      "focused": false,
+                                      "frame": {
+                                        "x": 355,
+                                        "w": 3,
+                                        "y": 349,
+                                        "h": 36
+                                      }
+                                    }
+                                  ],
+                                  "label": "Vertical scroll bar, 2 pages"
+                                },
+                                {
+                                  "label": "Horizontal scroll bar, 1 page",
+                                  "children": [
+                                    {
+                                      "focused": false,
+                                      "selected": false,
+                                      "type": "other",
+                                      "frame": {
+                                        "x": 2,
+                                        "h": 3,
+                                        "y": 428,
+                                        "w": 36
+                                      },
+                                      "enabled": true
+                                    }
+                                  ],
+                                  "focused": false,
+                                  "type": "other",
+                                  "selected": false,
+                                  "frame": {
+                                    "x": 41,
+                                    "w": 320,
+                                    "y": 408,
+                                    "h": 23
+                                  },
+                                  "value": "0%",
+                                  "enabled": true
+                                },
+                                {
+                                  "value": "0%",
+                                  "selected": false,
+                                  "children": [
+                                    {
+                                      "enabled": true,
+                                      "selected": false,
+                                      "focused": false,
+                                      "frame": {
+                                        "w": 3,
+                                        "x": 355,
+                                        "h": 36,
+                                        "y": 349
+                                      },
+                                      "type": "other"
+                                    }
+                                  ],
+                                  "focused": false,
+                                  "type": "other",
+                                  "frame": {
+                                    "w": 30,
+                                    "h": 46,
+                                    "y": 388,
+                                    "x": 328
+                                  },
+                                  "label": "Vertical scroll bar, 2 pages",
+                                  "enabled": true
+                                },
+                                {
+                                  "type": "other",
+                                  "children": [
+                                    {
+                                      "selected": false,
+                                      "frame": {
+                                        "w": 36,
+                                        "x": 2,
+                                        "h": 3,
+                                        "y": 428
+                                      },
+                                      "type": "other",
+                                      "enabled": true,
+                                      "focused": false
+                                    }
+                                  ],
+                                  "label": "Horizontal scroll bar, 1 page",
+                                  "focused": false,
+                                  "enabled": true,
+                                  "value": "0%",
+                                  "selected": false,
+                                  "frame": {
+                                    "h": 23,
+                                    "w": 320,
+                                    "x": 41,
+                                    "y": 408
+                                  }
+                                }
+                              ],
+                              "enabled": true
+                            },
+                            {
+                              "children": [
+                                {
+                                  "frame": {
+                                    "x": 41,
+                                    "h": 80,
+                                    "w": 320,
+                                    "y": 434
+                                  },
+                                  "selected": false,
+                                  "children": [
+                                    {
+                                      "type": "other",
+                                      "enabled": true,
+                                      "selected": false,
+                                      "focused": false,
+                                      "children": [
+                                        {
+                                          "frame": {
+                                            "x": 57,
+                                            "w": 288,
+                                            "h": 48,
+                                            "y": 450
+                                          },
+                                          "selected": false,
+                                          "type": "button",
+                                          "focused": false,
+                                          "enabled": true,
+                                          "label": "OK"
+                                        }
+                                      ],
+                                      "frame": {
+                                        "w": 288,
+                                        "x": 57,
+                                        "y": 450,
+                                        "h": 48
+                                      }
+                                    }
+                                  ],
+                                  "enabled": true,
+                                  "type": "other",
+                                  "focused": false
+                                },
+                                {
+                                  "type": "other",
+                                  "enabled": true,
+                                  "value": "0%",
+                                  "children": [
+                                    {
+                                      "focused": false,
+                                      "type": "other",
+                                      "selected": false,
+                                      "frame": {
+                                        "x": 355,
+                                        "y": 524,
+                                        "h": 7,
+                                        "w": 3
+                                      },
+                                      "enabled": true
+                                    }
+                                  ],
+                                  "focused": false,
+                                  "label": "Vertical scroll bar, 1 page",
+                                  "selected": false,
+                                  "frame": {
+                                    "h": 80,
+                                    "w": 30,
+                                    "y": 434,
+                                    "x": 328
+                                  }
+                                },
+                                {
+                                  "selected": false,
+                                  "children": [
+                                    {
+                                      "focused": false,
+                                      "type": "other",
+                                      "selected": false,
+                                      "frame": {
+                                        "h": 3,
+                                        "w": 7,
+                                        "x": 131,
+                                        "y": 508
+                                      },
+                                      "enabled": true
+                                    }
+                                  ],
+                                  "label": "Horizontal scroll bar, 1 page",
+                                  "focused": false,
+                                  "frame": {
+                                    "x": 41,
+                                    "h": 30,
+                                    "y": 481,
+                                    "w": 320
+                                  },
+                                  "value": "0%",
+                                  "type": "other",
+                                  "enabled": true
+                                },
+                                {
+                                  "selected": false,
+                                  "frame": {
+                                    "y": 434,
+                                    "h": 80,
+                                    "w": 30,
+                                    "x": 328
+                                  },
+                                  "enabled": true,
+                                  "value": "0%",
+                                  "label": "Vertical scroll bar, 1 page",
+                                  "type": "other",
+                                  "children": [
+                                    {
+                                      "focused": false,
+                                      "enabled": true,
+                                      "selected": false,
+                                      "frame": {
+                                        "w": 3,
+                                        "x": 355,
+                                        "y": 524,
+                                        "h": 7
+                                      },
+                                      "type": "other"
+                                    }
+                                  ],
+                                  "focused": false
+                                },
+                                {
+                                  "children": [
+                                    {
+                                      "type": "other",
+                                      "enabled": true,
+                                      "focused": false,
+                                      "selected": false,
+                                      "frame": {
+                                        "w": 7,
+                                        "h": 3,
+                                        "x": 131,
+                                        "y": 508
+                                      }
+                                    }
+                                  ],
+                                  "value": "0%",
+                                  "label": "Horizontal scroll bar, 1 page",
+                                  "frame": {
+                                    "w": 320,
+                                    "x": 41,
+                                    "y": 481,
+                                    "h": 30
+                                  },
+                                  "type": "other",
+                                  "selected": false,
+                                  "enabled": true,
+                                  "focused": false
+                                }
+                              ],
+                              "frame": {
+                                "h": 80,
+                                "y": 434,
+                                "x": 41,
+                                "w": 320
+                              },
+                              "type": "scrollView",
+                              "enabled": true,
+                              "focused": false,
+                              "selected": false
+                            }
+                          ],
+                          "enabled": true,
+                          "type": "other",
+                          "selected": false,
+                          "frame": {
+                            "w": 320,
+                            "x": 41,
+                            "y": 388,
+                            "h": 126
+                          }
+                        }
+                      ],
+                      "selected": false,
+                      "type": "other",
+                      "focused": false,
+                      "frame": {
+                        "y": 388,
+                        "h": 126,
+                        "w": 320,
+                        "x": 41
+                      },
+                      "enabled": true
+                    }
+                  ],
+                  "type": "other",
+                  "selected": false
+                },
+                {
+                  "selected": false,
+                  "children": [
+                    {
+                      "enabled": true,
+                      "type": "other",
+                      "selected": false,
+                      "focused": false,
+                      "frame": {
+                        "y": 388,
+                        "w": 320,
+                        "x": 41,
+                        "h": 126
+                      },
+                      "children": [
+                        {
+                          "selected": false,
+                          "focused": false,
+                          "children": [
+                            {
+                              "frame": {
+                                "h": 126,
+                                "x": 41,
+                                "y": 388,
+                                "w": 320
+                              },
+                              "enabled": true,
+                              "selected": false,
+                              "focused": false,
+                              "type": "other",
+                              "children": [
+                                {
+                                  "selected": false,
+                                  "focused": false,
+                                  "children": [
+                                    {
+                                      "type": "other",
+                                      "enabled": true,
+                                      "frame": {
+                                        "w": 402,
+                                        "h": 874,
+                                        "y": 388,
+                                        "x": 41
+                                      },
+                                      "selected": false,
+                                      "focused": false
+                                    }
+                                  ],
+                                  "type": "other",
+                                  "frame": {
+                                    "y": 388,
+                                    "w": 320,
+                                    "h": 126,
+                                    "x": 41
+                                  },
+                                  "enabled": true
+                                }
+                              ]
+                            },
+                            {
+                              "enabled": true,
+                              "children": [
+                                {
+                                  "focused": false,
+                                  "type": "other",
+                                  "frame": {
+                                    "x": 41,
+                                    "w": 402,
+                                    "y": 388,
+                                    "h": 874
+                                  },
+                                  "enabled": true,
+                                  "selected": false
+                                }
+                              ],
+                              "focused": false,
+                              "selected": false,
+                              "type": "other",
+                              "frame": {
+                                "h": 126,
+                                "y": 388,
+                                "x": 41,
+                                "w": 320
+                              }
+                            }
+                          ],
+                          "type": "other",
+                          "frame": {
+                            "w": 320,
+                            "y": 388,
+                            "x": 41,
+                            "h": 126
+                          },
+                          "enabled": true
+                        }
+                      ]
+                    }
+                  ],
+                  "type": "other",
+                  "focused": false,
+                  "enabled": true,
+                  "frame": {
+                    "h": 126,
+                    "y": 388,
+                    "w": 320,
+                    "x": 41
+                  }
+                }
+              ],
+              "type": "alert",
+              "frame": {
+                "h": 126,
+                "w": 320,
+                "x": 41,
+                "y": 388
+              }
+            }
+          ],
+          "selected": false,
+          "type": "other",
+          "enabled": true,
+          "focused": false
+        }
+      ],
+      "enabled": true
+    }
+  ],
+  "selected": false,
+  "focused": false,
+  "enabled": true,
+  "label": "Canvas Probe"
+}

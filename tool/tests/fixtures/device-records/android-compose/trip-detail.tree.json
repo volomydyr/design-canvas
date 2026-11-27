@@ -1,0 +1,142 @@
+{
+  "ok": true,
+  "density": 2.625,
+  "route": "trips/{id}",
+  "pinned": null,
+  "windows": [
+    {
+      "key": "rd8f7b39",
+      "kind": "activity",
+      "title": null,
+      "bounds": [
+        0,
+        0,
+        1080,
+        2424
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "id": 82,
+      "window": "rd8f7b39",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Kyoto, Japan"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        42,
+        184,
+        404,
+        268
+      ]
+    },
+    {
+      "id": 83,
+      "window": "rd8f7b39",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Booked"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        68,
+        311,
+        182,
+        353
+      ]
+    },
+    {
+      "id": 84,
+      "window": "rd8f7b39",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Sep 3 to Sep 10"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        42,
+        396,
+        353,
+        459
+      ]
+    },
+    {
+      "id": 85,
+      "window": "rd8f7b39",
+      "tag": null,
+      "role": null,
+      "text": [
+        "7 nights"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        42,
+        491,
+        203,
+        554
+      ]
+    },
+    {
+      "id": 86,
+      "window": "rd8f7b39",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Stay: Gion guesthouse"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        42,
+        586,
+        486,
+        649
+      ]
+    },
+    {
+      "id": 87,
+      "window": "rd8f7b39",
+      "tag": null,
+      "role": "Button",
+      "text": [
+        "Check in"
+      ],
+      "enabled": false,
+      "actions": [
+        "OnClick"
+      ],
+      "bounds": [
+        42,
+        681,
+        1038,
+        807
+      ]
+    },
+    {
+      "id": 91,
+      "window": "rd8f7b39",
+      "tag": null,
+      "role": null,
+      "text": [
+        "Check-in opens 24 hours before departure"
+      ],
+      "enabled": true,
+      "actions": [],
+      "bounds": [
+        42,
+        839,
+        661,
+        881
+      ]
+    }
+  ]
+}

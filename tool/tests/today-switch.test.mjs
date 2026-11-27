@@ -4,8 +4,6 @@
  * `todaySwitchProblems` (what the preflight and the oracle refuse).
  *
  *   node --test tool/tests/today-switch.test.mjs
- *
- * NOT INSTALLED into a project: the installer copies only the files it lists.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -33,19 +31,11 @@ const panel = (links) => [
 ];
 const shot = (screenId, extra = {}) => ({ screenId, hash: screenId, ...extra });
 
-test("a declaration that links every frame passes, and a null frame is listed as having no switch", () => {
+test("a declaration that links every frame passes, and a null frame is listed as linked to nothing", () => {
   const explorations = panel({ "opt-a": { redesigns: "list" }, "opt-a-empty": { redesigns: "list-empty" }, "opt-b": { redesigns: null } });
   const { problems, without } = todaySwitchProblems({ explorations, screens, shots: [] });
   assert.deepEqual(problems, []);
   assert.deepEqual(without, ["opt-b"]);
-});
-
-test("a reference hung under an option with redesigns: null is listed too, as every null frame is", () => {
-  const explorations = panel({ "opt-a": { redesigns: "list" }, "opt-a-empty": { redesigns: "list-empty" }, "opt-b": { redesigns: "list" } });
-  explorations[0].screens.push({ id: "ref", reference: true, suggests: "opt-a", redesigns: null });
-  const { problems, without } = todaySwitchProblems({ explorations, screens: [...screens, { id: "ref", view: "exploration" }], shots: [] });
-  assert.deepEqual(problems, []);
-  assert.deepEqual(without, ["ref"]);
 });
 
 test("a frame that says nothing, names no screen, or names an exploration frame is refused", () => {
@@ -75,7 +65,7 @@ test("REPRODUCTION: a later round rewrites the declaration with null, and the sw
   const roundTwo = panel({ "opt-a": { redesigns: "list" }, "opt-a-empty": { redesigns: null }, "opt-b": {} });
   const { problems, without } = todaySwitchProblems({ explorations: roundTwo, screens, shots: manifest });
   assert.equal(problems.length, 2, problems.join("\n"));
-  assert.ok(problems[0].includes('"opt-a-empty" switched to today\'s "list-empty" when it was last captured and now declares redesigns: null'));
+  assert.ok(problems[0].includes('"opt-a-empty" switched to the original "list-empty" when it was last captured and now declares redesigns: null'));
   assert.ok(problems[0].includes('put redesigns: "list-empty" back'));
   /* opt-b never had a link, so it is refused for saying nothing, not for losing one. */
   assert.ok(problems[1].includes('"opt-b" does not say what it redesigns'));
@@ -91,7 +81,7 @@ test("the link survives a capture that ran on the forgetful declaration, so the 
   assert.equal(second.find((one) => one.screenId === "opt-a-empty").today, "list-empty");
   const { problems } = todaySwitchProblems({ explorations: forgetful, screens, shots: second });
   assert.equal(problems.length, 1);
-  assert.ok(problems[0].includes('"opt-a-empty" switched to today\'s "list-empty"'));
+  assert.ok(problems[0].includes('"opt-a-empty" switched to the original "list-empty"'));
 });
 
 test("a changed link is followed, not refused", () => {
@@ -123,7 +113,7 @@ test("a frame that replaces a removed one (successors) takes over its link", () 
     shots: after,
   });
   assert.equal(problems.length, 1);
-  assert.ok(problems[0].includes('"opt-a-empty-2" switched to today\'s "list-empty"'));
+  assert.ok(problems[0].includes('"opt-a-empty-2" switched to the original "list-empty"'));
 });
 
 test("a manifest written before links were remembered refuses nothing", () => {

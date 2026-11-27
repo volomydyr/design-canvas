@@ -1,22 +1,24 @@
 /**
- * Tests for the seams the installer and `check-install.mjs` read outside the canvas's folder: where the routes go and what they
- * export, a project without Tailwind, and a project that cannot load Playwright.
+ * Tests for what the installer puts outside the canvas's data and what `check-install.mjs` reads there: the two pieces the app
+ * compiles (the state pin, the Design System specimen page), each only once it is needed, the kit of three core files, an older
+ * install's root `app/` beside `src/app`, and the skill's own packages.
  *
  *   node --test tool/tests/install-seams.test.mjs
  *
- * Every project here is a throwaway folder with a package.json and, where a case needs one, a stand-in package under node_modules
- * (a package.json only). The stylesheet test needs CANVAS_TEST_PROJECT pointing at a project with the same Tailwind 3 that built
- * `tool/canvas.css`; without one it is skipped.
+ * Every project here is a throwaway folder with a package.json. The packages tests run the installer of a scratch copy of the skill
+ * with no node_modules, against npm's cache only (offline); the one that needs the cache to hold the packages skips without them.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildCanvasCss, CANVAS_CSS } from "../../scripts/build-canvas-css.mjs";
+import { KIT } from "../../scripts/in-project.mjs";
+import { skillDepsCommand, skillDepsOff } from "../../scripts/seams.mjs";
+import { scratchSkill } from "./skill-tools.mjs";
 
 const SKILL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const INSTALLER = path.join(SKILL, "scripts", "install-canvas.mjs");
@@ -37,158 +39,162 @@ function project(files = {}) {
   }
   return root;
 }
-const env = (root) => ({ ...process.env, CANVAS_ANSWERS_FILE: path.join(root, ".answers.json"), GIT_CONFIG_GLOBAL: "/dev/null" });
-const install = (root) => spawnSync(process.execPath, [INSTALLER, "--target", root], { cwd: root, env: env(root), encoding: "utf8" });
+const env = (root, extra = {}) => ({ ...process.env, CANVAS_ANSWERS_FILE: path.join(root, ".answers.json"), GIT_CONFIG_GLOBAL: "/dev/null", ...extra });
+const install = (root, installer = INSTALLER, extra = {}) => spawnSync(process.execPath, [installer, "--target", root], { cwd: root, env: env(root, extra), encoding: "utf8" });
 const check = (root) => spawnSync(process.execPath, [CHECKER, "--target", root], { cwd: root, env: env(root), encoding: "utf8" });
 const read = (root, rel) => readFileSync(path.join(root, rel), "utf8");
-/** A stand-in installed package: only its package.json. */
-const fakePackage = (root, name, version) => {
-  mkdirSync(path.join(root, "node_modules", name), { recursive: true });
-  writeFileSync(path.join(root, "node_modules", name, "package.json"), JSON.stringify({ name, version }));
-};
-const TAILWIND = `{ "devDependencies": { "tailwindcss": "^3.4.0" } }\n`;
+const LAYOUT = "export default function Layout({ children }) {\n  return (\n    <html>\n      <body>\n        {children}\n      </body>\n    </html>\n  );\n}\n";
+const SET = `import type { SystemDeclaration } from "../core/system";\n\nexport const SYSTEM: SystemDeclaration = {\n  sets: [{ id: "button", name: "Button", level: "atoms", group: "Actions", source: "x.tsx", blocks: [] }],\n};\n`;
+/** A declaration with one screen that names a state. */
+const withState = (root) =>
+  writeFileSync(
+    path.join(root, "design-canvas/project/flows.ts"),
+    read(root, "design-canvas/project/flows.ts").replace('route: "/second",', 'route: "/second",\n          state: "empty",'),
+  );
 
-/* ------------------------------------------------------------------ the routes */
+/* ------------------------------------------------------------------ the kit */
 
-test("the endpoint stubs write runtime and dynamic themselves, with the core's values, and re-export only the handlers", () => {
-  for (const [stub, core] of [
-    ["app-api-canvas-comments-route.ts", "comments-route.ts"],
-    ["app-api-canvas-shots-route.ts", "shots-route.ts"],
-  ]) {
+test("the kit is three core files whose imports stay inside it, React and Next, and the starters name the core's state parameter", () => {
+  const core = readFileSync(path.join(SKILL, "core", "types.ts"), "utf8");
+  const param = /export const CANVAS_STATE_PARAM = ("[^"]+")/.exec(core)?.[1];
+  assert.ok(param);
+  for (const file of KIT) {
+    const text = readFileSync(path.join(SKILL, "core", file), "utf8");
+    for (const match of text.matchAll(/^\s*(?:import|export)[^"';]*?from\s*["']([^"']+)["']/gm))
+      assert.match(match[1], /^(?:\.\/(?:types|system)|react|react-dom|next\/[\w/-]+)$/, `${file} imports ${match[1]}`);
+  }
+  for (const stub of ["project-states.starter.ts", "project-canvas-state-pin.tsx"]) {
     const text = readFileSync(path.join(SKILL, "stubs", stub), "utf8");
-    assert.doesNotMatch(text, /export\s*\{[^}]*\b(?:dynamic|runtime)\b[^}]*\}\s*from/, `${stub} re-exports route config`);
-    const coreText = readFileSync(path.join(SKILL, "core", core), "utf8");
-    for (const name of ["runtime", "dynamic"]) {
-      const value = (source) => source.match(new RegExp(`^export const ${name} = ("[^"]+");$`, "m"))?.[1];
-      assert.ok(value(text), `${stub} writes ${name}`);
-      assert.equal(value(text), value(coreText), `${stub} and core/${core} agree on ${name}`);
-    }
+    assert.doesNotMatch(text, /^import \{[^}]*\} from "\.\.\/core\//m, `${stub} imports a value from the core`);
+    assert.equal(/const CANVAS_STATE_PARAM = ("[^"]+")/.exec(text)?.[1], param, `${stub} names the core's parameter`);
   }
 });
 
-test("check-install fails an endpoint that re-exports its config on Next 16, and only notes it on an older Next", () => {
-  const root = project({ "package.json": TAILWIND });
+test("a fresh install writes the kit byte for byte and nothing else of the core, and check-install names a kit file that drifted", () => {
+  const root = project({ "app/layout.tsx": LAYOUT });
   assert.equal(install(root).status, 0);
-  writeFileSync(
-    path.join(root, "app/api/design-canvas/shots/route.ts"),
-    `export { dynamic, runtime } from "../../../../design-canvas/core/shots-route";\nexport const GET = () => null;\n`,
-  );
-  const line = /app\/api\/design-canvas\/shots\/route\.ts re-exports dynamic and runtime, which Next 16 refuses/;
-  fakePackage(root, "next", "16.3.4");
-  const failing = check(root).stdout;
-  assert.match(failing.slice(failing.indexOf("FAILURE")), line);
-  fakePackage(root, "next", "14.2.18");
-  const noted = check(root).stdout;
-  assert.match(noted.slice(0, noted.indexOf("FAILURE")), line);
-  assert.doesNotMatch(noted.slice(noted.indexOf("FAILURE")), line);
-  assert.doesNotMatch(check(root).stdout, /comments\/route\.ts re-exports/, "the shipped comments stub passes");
+  assert.deepEqual(readdirSync(path.join(root, "design-canvas/core")).sort(), [...KIT].sort());
+  for (const file of KIT) assert.equal(read(root, `design-canvas/core/${file}`), readFileSync(path.join(SKILL, "core", file), "utf8"));
+  writeFileSync(path.join(root, "design-canvas/core/types.ts"), `${read(root, "design-canvas/core/types.ts")}\n// edited\n`);
+  assert.match(check(root).stdout, /- design-canvas\/core\/types\.ts differs from the skill's/);
+  install(root);
+  assert.doesNotMatch(check(root).stdout, /differs from the skill's/);
 });
 
-test("a root app holding only the canvas's routes beside src/app gets the routes in src/app and the line to delete it", () => {
-  const leftover = project({
-    "src/app/layout.tsx": "export default function Layout({ children }) {\n  return children;\n}\n",
-    "app/design-canvas/page.tsx": "old\n",
-    "app/api/design-canvas/comments/route.ts": "old\n",
-  });
-  const result = install(leftover);
-  assert.equal(result.status, 0, result.stderr);
-  assert.ok(existsSync(path.join(leftover, "src/app/design-canvas/[canvas]/page.tsx")));
-  assert.match(result.stdout, /Routes: app\/ holds only the canvas's routes, from an older install/);
-  assert.match(check(leftover).stdout, /- app\/ holds only the canvas's routes[^\n]*delete the app\/ folder/);
+/* ------------------------------------------------------------------ the state pin */
 
-  /* A root app with pages of its own is the project's App Router: the routes go there and nothing is said. */
-  const own = project({ "src/app/layout.tsx": "x\n", "app/page.tsx": "export default function Page() { return null; }\n" });
-  const ownResult = install(own);
-  assert.ok(existsSync(path.join(own, "app/design-canvas/page.tsx")));
-  assert.doesNotMatch(ownResult.stdout, /Routes:/);
-  assert.doesNotMatch(check(own).stdout, /holds only the canvas's routes/);
+test("the state pin goes into the root layout only once a screen declares a state, and check-install asks for it then", () => {
+  const root = project({ "app/layout.tsx": LAYOUT });
+  assert.equal(install(root).status, 0);
+  assert.doesNotMatch(read(root, "app/layout.tsx"), /CanvasStatePin/, "no state declared, no pin");
+  assert.ok(!existsSync(path.join(root, "design-canvas/project/canvas-state-pin.tsx")));
+  withState(root);
+  assert.match(check(root).stdout, /- a screen declares a state, and app\/layout\.tsx does not render the state pin/);
+  const again = install(root);
+  assert.equal(again.status, 0, again.stdout);
+  assert.match(read(root, "app/layout.tsx"), /^import \{ CanvasStatePin \} from "\.\.\/design-canvas\/project\/canvas-state-pin"; \/\/ design-canvas:local$/m);
+  assert.match(read(root, "app/layout.tsx"), /<CanvasStatePin \/> \{\/\* design-canvas:local \*\/\}/);
+  assert.ok(existsSync(path.join(root, "design-canvas/project/canvas-state-pin.tsx")));
+  assert.doesNotMatch(check(root).stdout, /does not render the state pin/);
 });
 
-/* ------------------------------------------------------------------ no Tailwind */
+/* ------------------------------------------------------------------ the specimen page */
 
-test("the two canvas pages import the prebuilt stylesheet at their own depth, and check-install accepts it", () => {
+test("the specimen page lands only once a set exists, in src/app one folder deeper and in app byte for byte, and check-install asks for it", () => {
+  const stub = readFileSync(path.join(SKILL, "stubs", "app-design-canvas-system-page.tsx"), "utf8");
   for (const [files, app] of [
     [{}, "app"],
     [{ "src/app/layout.tsx": "x\n" }, "src/app"],
   ]) {
     const root = project(files);
-    const result = install(root);
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /The canvas pages import design-canvas\/canvas\.css, the canvas's classes prebuilt, so no Tailwind config needs the canvas folder/);
-    const up = app === "app" ? "../.." : "../../..";
-    assert.match(read(root, `${app}/design-canvas/page.tsx`), new RegExp(`^import "${up}/design-canvas/canvas\\.css";\\nimport \\{ CanvasIndex \\}`, "m"));
-    assert.match(read(root, `${app}/design-canvas/[canvas]/page.tsx`), new RegExp(`^import "${up}/../design-canvas/canvas\\.css";\\nimport \\{ CanvasPage \\}`, "m"));
-    assert.doesNotMatch(read(root, `${app}/design-canvas/system/[set]/page.tsx`), /canvas\.css/, "the specimen page renders with the app's CSS alone");
-    assert.equal(read(root, "design-canvas/canvas.css"), readFileSync(CANVAS_CSS, "utf8"));
-    const checked = check(root).stdout;
-    assert.doesNotMatch(checked, /Tailwind|canvas renders unstyled|stylesheet/);
-
-    writeFileSync(path.join(root, `${app}/design-canvas/[canvas]/page.tsx`), read(root, `${app}/design-canvas/[canvas]/page.tsx`).replace(/^import "[^"]+canvas\.css";\n/m, ""));
-    assert.match(
-      check(root).stdout,
-      new RegExp(`- ${app}/design-canvas/\\[canvas\\]/page\\.tsx does not import the canvas's stylesheet[^\\n]*add import "${up}/../design-canvas/canvas\\.css"; as its first import`),
-    );
+    assert.equal(install(root).status, 0);
+    const page = `${app}/design-canvas/system/[set]/page.tsx`;
+    assert.ok(!existsSync(path.join(root, page)), "no set, no specimen page");
+    assert.ok(!existsSync(path.join(root, app, "design-canvas")) && !existsSync(path.join(root, app, "api")), "no canvas pages or routes in the app");
+    writeFileSync(path.join(root, "design-canvas/project/system.tsx"), SET);
+    assert.match(check(root).stdout, new RegExp(`- project/system\\.tsx declares a set, and ${page.replace(/[[\]/.]/g, "\\$&")} is missing`));
+    assert.equal(install(root).status, 0);
+    assert.equal(read(root, page), app === "app" ? stub : stub.replace(/from "\.\.\//g, 'from "../../'));
+    const up = app === "app" ? "../../../../" : "../../../../../";
+    assert.ok(read(root, page).includes(`from "${up}design-canvas/core/system-specimen"`));
+    assert.doesNotMatch(check(root).stdout, /declares a set, and/);
   }
 });
 
-test("with Tailwind the pages still import the prebuilt stylesheet, no content glob is asked for, and an older page styled by a glob passes", () => {
-  const root = project({ "package.json": TAILWIND, "tailwind.config.js": "module.exports = { content: ['./app/**/*.tsx'] };\n" });
-  const result = install(root);
-  assert.doesNotMatch(result.stdout, /TAILWIND\. Add/);
-  assert.match(read(root, "app/design-canvas/page.tsx"), /^import "\.\.\/\.\.\/design-canvas\/canvas\.css";$/m);
-  assert.doesNotMatch(check(root).stdout, /content globs|canvas renders unstyled/);
-  /* A page from an older install, without the import: fine while the Tailwind config scans the canvas folder, a failure otherwise. */
-  const page = path.join(root, "app/design-canvas/page.tsx");
-  writeFileSync(page, read(root, "app/design-canvas/page.tsx").replace(/^import "[^"]+canvas\.css";\n/m, ""));
-  assert.match(check(root).stdout, /app\/design-canvas\/page\.tsx does not import the canvas's stylesheet, so the canvas renders unstyled/);
-  writeFileSync(path.join(root, "tailwind.config.js"), "module.exports = { content: ['./app/**/*.tsx', './design-canvas/**/*.{ts,tsx}'] };\n");
-  assert.doesNotMatch(check(root).stdout, /does not import the canvas's stylesheet/);
-  /* A reinstall adds the import to the older page itself. */
-  assert.match(install(root).stdout, /wrote {2}app\/design-canvas\/page\.tsx \(the canvas's stylesheet import\)/);
-  assert.match(read(root, "app/design-canvas/page.tsx"), /^import "\.\.\/\.\.\/design-canvas\/canvas\.css";$/m);
+test("a root app holding only an older install's canvas routes beside src/app is moved out, and the project's src/app is served again", () => {
+  const leftover = project({
+    "src/app/layout.tsx": "export default function Layout({ children }) {\n  return children;\n}\n",
+    "app/design-canvas/page.tsx": 'import { CanvasIndex } from "../../design-canvas/canvas-page";\n',
+    "app/api/design-canvas/comments/route.ts": 'export { GET } from "../../../../design-canvas/core/comments-route";\n',
+  });
+  const result = install(leftover);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!existsSync(path.join(leftover, "app")));
+  assert.equal(read(leftover, "design-canvas/rounds/older-install/app/design-canvas/page.tsx.kept"), 'import { CanvasIndex } from "../../design-canvas/canvas-page";\n');
+  assert.match(result.stdout, /Older install: \d+ cop(?:y|ies) of the canvas moved out/);
+  assert.doesNotMatch(check(leftover).stdout, /holds only the canvas's routes|older install's copies/);
+
+  /* A root app with pages of its own is the project's App Router: nothing in it is moved. */
+  const own = project({ "src/app/layout.tsx": "x\n", "app/page.tsx": "export default function Page() { return null; }\n" });
+  install(own);
+  assert.ok(existsSync(path.join(own, "app/page.tsx")));
+  assert.ok(!existsSync(path.join(own, "design-canvas/rounds/older-install")));
 });
 
-test("the shipped stylesheet is what the build makes of today's classes", async (t) => {
-  const project = process.env.CANVAS_TEST_PROJECT;
-  const shippedWith = readFileSync(CANVAS_CSS, "utf8").match(/built with tailwindcss (\S+)/)?.[1];
-  let installed;
-  try {
-    installed = JSON.parse(readFileSync(path.join(project ?? "", "node_modules", "tailwindcss", "package.json"), "utf8")).version;
-  } catch {
-    installed = undefined;
-  }
-  if (installed !== shippedWith) {
-    t.skip(`needs CANVAS_TEST_PROJECT with tailwindcss ${shippedWith} (has ${installed ?? "none"})`);
+/* ------------------------------------------------------------------ the skill's own packages */
+
+test("a package missing or at another version than package.json names is reported, with the one command", () => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "canvas-deps-")));
+  made.push(dir);
+  writeFileSync(path.join(dir, "package.json"), JSON.stringify({ dependencies: { esbuild: "1.0.0", playwright: "2.0.0" } }));
+  mkdirSync(path.join(dir, "node_modules", "esbuild"), { recursive: true });
+  writeFileSync(path.join(dir, "node_modules", "esbuild", "package.json"), JSON.stringify({ version: "0.9.0" }));
+  assert.deepEqual(skillDepsOff(dir), ["esbuild 0.9.0 where 1.0.0 is named", "playwright is not installed"]);
+  assert.equal(skillDepsCommand("/a/skill"), "npm ci --omit=dev --prefix /a/skill");
+  assert.equal(skillDepsCommand("/a b/skill"), 'npm ci --omit=dev --prefix "/a b/skill"');
+  assert.deepEqual(skillDepsOff(SKILL), [], "the skill's own packages are in place for this suite");
+});
+
+/** A scratch copy of the skill with its package files and no node_modules. */
+function bareSkill() {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "canvas-bare-skill-")));
+  made.push(dir);
+  const skill = path.dirname(scratchSkill(dir, { installer: true }));
+  if (existsSync(path.join(skill, "node_modules"))) unlinkSync(path.join(skill, "node_modules"));
+  for (const file of ["package.json", "package-lock.json"]) copyFileSync(path.join(SKILL, file), path.join(skill, file));
+  return skill;
+}
+
+test("without npm reaching its packages, the install prints the one command and exits 1 before writing anything", () => {
+  const skill = bareSkill();
+  const root = project({ "app/layout.tsx": LAYOUT });
+  const emptyCache = realpathSync(mkdtempSync(path.join(tmpdir(), "canvas-npm-cache-")));
+  made.push(emptyCache);
+  const result = install(root, path.join(skill, "scripts", "install-canvas.mjs"), { npm_config_cache: emptyCache, npm_config_offline: "true" });
+  assert.equal(result.status, 1);
+  const lines = result.stderr.trim().split("\n");
+  assert.equal(lines.length, 1, result.stderr);
+  assert.ok(lines[0].startsWith("install-canvas: the canvas's tools need their packages and npm could not install them ("), lines[0]);
+  assert.ok(lines[0].endsWith(`Run npm ci --omit=dev --prefix ${skill}, then this installer again.`), lines[0]);
+  assert.ok(!existsSync(path.join(root, "design-canvas")), "nothing written");
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /--prefix design-canvas/);
+});
+
+test("with the packages missing from the skill, the install puts them there once, with a line before and one after, from npm's cache", (t) => {
+  const skill = bareSkill();
+  const probe = spawnSync("npm", ["ci", "--dry-run", "--offline", "--no-audit", "--no-fund"], { cwd: skill, encoding: "utf8" });
+  if (probe.status !== 0) {
+    t.skip("npm's cache does not hold the skill's packages");
     return;
   }
-  assert.equal(await buildCanvasCss(project), readFileSync(CANVAS_CSS, "utf8"), "rebuild it: node scripts/build-canvas-css.mjs --with <project>");
-});
-
-/* ------------------------------------------------------------------ Playwright */
-
-test("a project that cannot load playwright is told the one command, with its package manager and its @playwright/test version", () => {
-  const pnpm = project({ "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" });
-  fakePackage(pnpm, "@playwright/test", "1.63.0");
-  const installed = install(pnpm);
-  assert.match(installed.stdout, /Playwright: the capture needs it[^\n]*\n\n  pnpm add -D playwright@1\.63\.0\n/);
-  assert.match(check(pnpm).stdout, /- playwright does not load from design-canvas\/, and every capture needs it: run pnpm add -D playwright@1\.63\.0/);
-
-  const npm = project();
-  install(npm);
-  assert.match(check(npm).stdout, /run npm install -D playwright$/m);
-
-  fakePackage(pnpm, "playwright", "1.63.0");
-  assert.doesNotMatch(install(pnpm).stdout, /Playwright:/);
-  assert.doesNotMatch(check(pnpm).stdout, /playwright does not load/);
-});
-
-/* ------------------------------------------------------------------ esbuild */
-
-test("a project that cannot load esbuild is told the one command, and nothing once it loads", () => {
-  const pnpm = project({ "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" });
-  install(pnpm);
-  assert.match(check(pnpm).stdout, /- esbuild does not load from design-canvas\/, and every tool that reads the screen list needs it: run pnpm add -D esbuild$/m);
-
-  fakePackage(pnpm, "esbuild", "0.25.0");
-  assert.doesNotMatch(check(pnpm).stdout, /esbuild does not load/);
+  const root = project({ "app/layout.tsx": LAYOUT });
+  const result = install(root, path.join(skill, "scripts", "install-canvas.mjs"), { npm_config_offline: "true" });
+  assert.equal(result.status, 0, result.stderr);
+  /* The line before, the one after, and the download again as the output's last line (install-download-recap.test.mjs). */
+  assert.equal(result.stdout.split("\n").filter((line) => /^Canvas tools: /.test(line)).length, 3);
+  assert.match(result.stdout.trimEnd().split("\n").at(-1), /^Canvas tools: this install downloaded their packages into the skill, about \d+ MB \(about \d+ MB on disk\), in \d+ seconds?\.$/);
+  assert.match(result.stdout, /^Canvas tools: downloading their packages into the skill, about \d+ MB \(about \d+ MB on disk\), this takes under a minute$/m);
+  assert.match(result.stdout, /^Canvas tools: their packages are installed once, inside the skill \(.+node_modules\)\.$/m);
+  assert.deepEqual(skillDepsOff(skill), []);
+  assert.doesNotMatch(install(root, path.join(skill, "scripts", "install-canvas.mjs")).stdout, /Canvas tools:/, "a second install installs nothing");
 });

@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { DELETE, GET, PATCH, POST, refusal, withVerdict } from "../comments-route";
+import { DELETE, GET, MAX_IMAGE, PATCH, POST, refusal, withVerdict } from "../comments-route";
+
+/** Requests come from the canvas page, which a browser marks same-origin; a test that means another sender says so. */
+const Request = class extends globalThis.Request {
+  constructor(input: RequestInfo | URL, init: RequestInit = {}) {
+    const headers = new Headers(init.headers);
+    if (!headers.has("sec-fetch-site")) headers.set("sec-fetch-site", "same-origin");
+    super(input, { ...init, headers });
+  }
+};
+
 
 /**
- * DELETE TAKES `?id=` INTO A FILESYSTEM PATH, so an id must match the `c<digits>` shape the route mints, or the request is
+ * DELETE takes `?id=` into a filesystem path, so an id must match the `c<digits>` shape the route mints, or the request is
  * refused before anything is read, written or removed.
  *
  * Only the rejections are tested: each is refused before the filesystem is touched, so this file has no side effects. The
@@ -36,7 +46,7 @@ describe("the canvas comments route's DELETE", () => {
     await expect(response.json()).resolves.toEqual({ error: "malformed id" });
   });
 
-  it("still refuses an empty id, which is the check that was already there", async () => {
+  it("refuses an empty id", async () => {
     const response = await DELETE(
       new Request("http://localhost/api/design-canvas/comments?id="),
     );
@@ -72,7 +82,7 @@ describe("the canvas comments route's ?canvas= guard", () => {
 });
 
 /**
- * ONE REQUEST CARRIES A WHOLE BATCH (`?ids=`), so Approve All is one read-modify-write and cannot race itself. Checked
+ * One request carries a whole batch (`?ids=`), so Approve All is one read-modify-write and cannot race itself. Checked
  * without touching the filesystem: the route accepts `?ids=` and refuses a batch that holds a bad id.
  */
 describe("the canvas comments route's batch DELETE", () => {
@@ -95,7 +105,7 @@ describe("the canvas comments route's batch DELETE", () => {
 });
 
 /**
- * AN ID THE FILE DOES NOT HOLD IS A 404 NAMING IT, never a 200: a drain sent to the wrong canvas must not report success.
+ * An id the file does not hold is a 404 naming it, never a 200: a drain sent to the wrong canvas must not report success.
  * Side-effect free: the refusal is thrown inside the mutation, before the write, and this canvas has no file.
  */
 describe("the canvas comments route's PATCH", () => {
@@ -118,7 +128,7 @@ describe("the canvas comments route's PATCH", () => {
   });
 
   /**
-   * AN ANSWER IS ONE COMMENT'S, AND IT HAS WORDS. Both refusals happen before the file is touched: an empty
+   * An answer belongs to one comment and has words. Both refusals happen before the file is touched: an empty
    * answer would consume a question with nothing drawn under it, and one text on several ids would pin the same
    * sentence to different questions.
    */
@@ -147,7 +157,7 @@ describe("the canvas comments route's PATCH", () => {
     expect(error).toContain("c9999");
   });
 
-  it("still refuses a request with no id at all, which is the check that was already there", async () => {
+  it("refuses a request with no id at all", async () => {
     const response = await patch({ consumed: true });
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({
@@ -157,8 +167,8 @@ describe("the canvas comments route's PATCH", () => {
 });
 
 /**
- * A VERDICT IS A COMMENT with a `kind`, so draining and the hand-off cover it with no second list. Tested through the pure
- * `withVerdict`, so the reviewer's real file is never written.
+ * A verdict is a comment with a `kind`, so draining and the hand-off cover it with no second list. Tested through the pure
+ * `withVerdict`, so no real review file is written.
  */
 describe("applying a verdict to a comment list", () => {
   const note = {
@@ -189,7 +199,8 @@ describe("applying a verdict to a comment list", () => {
     const [written] = withVerdict([], press("like"));
     expect(written.kind).toBe("like");
     expect(written.region).toEqual({ xPct: 0, yPct: 0, wPct: 100, hPct: 100 });
-    expect(written.note).toContain("three variations");
+    expect(written.note).toContain("This is the pick");
+    expect(written.note).not.toContain("variations");
     /* Denormalised, so the file reads without the declaration beside it. */
     expect(written.label).toBe("Inside the sync card");
     expect(written.image).toContain("run-in-card");
@@ -236,7 +247,7 @@ describe("applying a verdict to a comment list", () => {
 });
 
 /**
- * ANOTHER SITE CANNOT WRITE: a page the reviewer visits while the dev server runs could otherwise post a comment into the agent's
+ * Another site cannot write: a page visited while the dev server runs could otherwise post a comment into the agent's
  * queue (a `no-cors` fetch with a `text/plain` body needs no preflight). Every refusal happens before the filesystem is touched.
  */
 describe("the canvas comments route refuses writes from another site", () => {
@@ -296,8 +307,33 @@ describe("the canvas comments route refuses writes from another site", () => {
     expect(response.status).toBe(400);
   });
 
+  /* Base64 for one byte over the cap: every 4 characters decode to 3 bytes. */
+  const oversized = `data:image/png;base64,${"A".repeat(Math.ceil(((MAX_IMAGE + 1) / 3) * 4))}`;
+
+  it("refuses a comment whose picture decodes past the cap, before anything is read or written", async () => {
+    const response = await POST(new Request(url, { method: "POST", headers: json, body: JSON.stringify({ ...comment, image: oversized }) }));
+    expect(response.status).toBe(413);
+    await expect(response.json()).resolves.toEqual({ error: "the picture is too large" });
+  });
+
+  it.each([
+    ["a reopen", { id: "c1", reopen: true, image: oversized }],
+    ["a verdict", { verdict: { screenId: "home", value: "like", image: oversized } }],
+  ])("refuses %s whose picture decodes past the cap", async (_what, body) => {
+    const response = await PATCH(new Request(url, { method: "PATCH", headers: json, body: JSON.stringify(body) }));
+    expect(response.status).toBe(413);
+  });
+
   it("refuses an answer that is not text", async () => {
     const response = await PATCH(new Request(url, { method: "PATCH", headers: json, body: JSON.stringify({ id: "c1", answer: 7 }) }));
     expect(response.status).toBe(400);
+  });
+});
+
+describe("a verdict on a cleanup item", () => {
+  const press = (value: "like" | "dislike") => ({ screenId: "cleanup:copies-1", value, id: "c1", at: "2026-01-01T00:00:00.000Z" });
+  it("says what a like and a dislike ask of the agent there, not what an option's do", () => {
+    expect(withVerdict([], press("like"))[0].note).toBe("Liked. Apply this item's suggestion, then run components.mjs audit so it leaves the Cleanup tab.");
+    expect(withVerdict([], press("dislike"))[0].note).toContain("Keep it as it is: record that with components.mjs audit --keep");
   });
 });

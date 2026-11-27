@@ -1,15 +1,14 @@
 /**
- * design-canvas CORE — the browser half of persistence.
+ * design-canvas core: the browser half of persistence.
  *
  * Comments go to a JSON file in the repo through a dev-only route, so the agent that has to act on them
- * reads the repo and the designer copies nothing out of a browser. That handoff is the whole point of the
- * comment layer, and it is why the annotated picture travels with the note: the agent opens one file and
- * SEES the region being complained about.
+ * reads the repo and nothing is copied out of a browser. The annotated picture travels with the note, so the
+ * agent opens one file and sees the region the note is about.
  *
- * EVERY CALL NAMES ITS CANVAS. One project can hold several canvases, addressed as `/design-canvas/<slug>`,
- * and the slug is what keeps their shots and their reviews apart. It is the first argument of every function
- * here rather than a module-level variable, because a module-level one would be set by whichever canvas
- * mounted last — and two canvases open in two tabs is the normal way this gets used.
+ * Every call names its canvas. One project can hold several canvases, addressed as `/design-canvas/<slug>`,
+ * and the slug keeps their shots and their reviews apart. It is the first argument of every function here
+ * rather than a module-level variable, which would be set by whichever canvas mounted last, while two canvases
+ * open in two tabs is normal.
  */
 
 import type {
@@ -19,6 +18,9 @@ import type {
   CanvasVerdict,
 } from "./types";
 import type { SystemManifest } from "./system";
+import type { CleanupFile, CleanupPicture } from "./cleanup";
+import type { CanvasRequest } from "./handoff";
+import { asking } from "./note-state.mjs";
 
 export const CANVAS_COMMENTS_ENDPOINT = "/api/design-canvas/comments";
 export const CANVAS_SHOTS_ENDPOINT = "/api/design-canvas/shots";
@@ -30,10 +32,10 @@ function at(endpoint: string, canvas: string, extra?: string): string {
 }
 
 /**
- * IS THIS PAGE DRIVEN BY A TOOL RATHER THAN READ BY THE REVIEWER? An automated browser says so (`navigator.webdriver`); an agent
+ * Is this page driven by a tool rather than read by a person? An automated browser says so (`navigator.webdriver`); an agent
  * driving a real browser through an extension does not, so its tools open the canvas with `?agent=1`, which this page load and
- * every in-page navigation after it remember. Such a page never reports the canvas open and never counts as the first visit.
- * PURE given its inputs, and exported for the tests.
+ * every in-page navigation after it remember. Such a page never counts as the first visit.
+ * Pure given its inputs, and exported for the tests.
  */
 export function drivenByTool(
   nav: { webdriver?: boolean } | undefined = typeof navigator === "undefined" ? undefined : navigator,
@@ -56,57 +58,6 @@ export function drivenByTool(
   } catch {
     return false;
   }
-}
-
-/** This page's id in the reports that a canvas is open, one per page load, so two tabs count as two viewers. */
-const VIEWER =
-  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `viewer-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
-
-/**
- * Tell the dev server this canvas is open and visible, with the tab, the device and the frames on screen, or, with `null`, that
- * this page no longer shows it. The recapture photographs open canvases first and refreshes one as it opens. A page driven by a
- * tool (`drivenByTool`: an agent checking its work, the oracle) is not a reviewer and never reports. A failed report is dropped: the next
- * one, or the two-minute expiry, corrects it.
- */
-export async function reportViewing(
-  canvas: string,
-  seen: { tab: string; device: string; visible: string[] } | null,
-): Promise<void> {
-  if (drivenByTool()) return;
-  try {
-    await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ viewing: seen ? { viewer: VIEWER, ...seen } : { viewer: VIEWER, gone: true } }),
-      keepalive: true,
-    });
-  } catch {
-    /* Dropped: see above. */
-  }
-}
-
-/**
- * The frames on screen, in reading order (top to bottom, then left to right). `view` is the surface's transform (screen =
- * world * z + x), `width` and `height` the window's size. PURE, and exported for the tests.
- */
-export function framesOnScreen(
-  nodes: { screen: { id: string }; x: number; y: number; w: number; h: number }[],
-  view: { x: number; y: number; z: number },
-  width: number,
-  height: number,
-): string[] {
-  if (!(view.z > 0)) return [];
-  const left = -view.x / view.z;
-  const top = -view.y / view.z;
-  const right = left + width / view.z;
-  const bottom = top + height / view.z;
-  return nodes
-    .filter((node) => node.x < right && node.x + node.w > left && node.y < bottom && node.y + node.h > top)
-    .sort((a, b) => a.y - b.y || a.x - b.x)
-    .map((node) => node.screen.id)
-    .filter((id, index, all) => all.indexOf(id) === index);
 }
 
 /** The screens waiting for the reviewer, by frame id (`CanvasCommentFile.waiting`). */
@@ -133,14 +84,13 @@ export async function loadComments(canvas: string): Promise<{
 const reportedVisits = new Set<string>();
 
 /**
- * Record the reviewer's first visit: the route sets `viewedAt` once and empties the waiting queue. Returns the queue as the
- * file now holds it, or null when the write was refused (a published canvas) or failed, which changes nothing on screen.
+ * Record the first visit: the route sets `viewedAt` once and empties the waiting queue. Returns the queue as the
+ * file now holds it, or null when the write was refused or failed, which changes nothing on screen.
  * Sent at most once per canvas per page load: a review file removed while the page stays open (the oracle clears its probe
  * key at the end of a run) is not written again by a later look.
  */
 export async function markViewed(canvas: string): Promise<Waiting | null> {
-  /* An automated browser or an agent's tools (an agent checking its work, the oracle) is not the reviewer, so it never counts as
-     the visit. */
+  /* An automated browser or an agent's tools (an agent checking its work, the oracle) never count as the visit. */
   if (drivenByTool()) return null;
   if (reportedVisits.has(canvas)) return null;
   reportedVisits.add(canvas);
@@ -158,6 +108,17 @@ export async function markViewed(canvas: string): Promise<Waiting | null> {
 }
 
 /** Approve screens, new or changed: they leave the waiting queue. Returns the queue as the file now holds it. */
+/** Undo Mark Seen: the screens back in the review queue with the mark each had (`waiting`). */
+export async function unmarkReviewed(canvas: string, marks: Waiting): Promise<Waiting> {
+  const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ unreviewed: marks }),
+  });
+  if (!response.ok) throw new Error(`Could not save (${response.status})`);
+  return ((await response.json()) as CanvasCommentFile).waiting ?? {};
+}
+
 export async function markReviewed(canvas: string, ids: string[]): Promise<Waiting> {
   const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
     method: "PATCH",
@@ -168,7 +129,154 @@ export async function markReviewed(canvas: string, ids: string[]): Promise<Waiti
   return ((await response.json()) as CanvasCommentFile).waiting ?? {};
 }
 
-/** Read the verdicts back out of the comments. Derived, never a second list — see `CanvasCommentKind`. */
+/**
+ * Tell the waiting agent that Send was pressed: the route writes a marker (`rounds/<slug>/handoff.json`) and
+ * `tool/wait-handoff.mjs` builds the prompt itself from the review file. No text travels. `ok` is false when the write was
+ * refused or failed; `listening` is whether a wait was there to take it (when none was, the marker waits for the next one).
+ */
+export async function saveHandoff(canvas: string): Promise<{ ok: boolean; status: number | null; listening: boolean }> {
+  try {
+    const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ handoff: true }),
+    });
+    const answer = response.ok ? ((await response.json().catch(() => null)) as { listening?: unknown } | null) : null;
+    return { ok: response.ok, status: response.status, listening: answer?.listening === true };
+  } catch {
+    /* No answer at all: the server is down or unreachable. */
+    return { ok: false, status: null, listening: false };
+  }
+}
+
+/**
+ * Copy in the Hand Off menu hands the same records over through the chat, so it records what it carried as a Send does
+ * (`handedOffAt`), without waking anyone. Best effort: a refused record leaves the clipboard as it is.
+ */
+export async function markCopied(canvas: string): Promise<boolean> {
+  try {
+    const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ handoff: "copy" }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The reviewer's answer in a note's box: which option (its number, 1 for the first) and their own words. The route checks it
+ * against the signed record, keeps the words in the note's record and leaves a marker for the waiting agent; `listening` says
+ * whether one will pick it up now. `error` is the route's reason when it refused.
+ */
+export async function sendReply(
+  canvas: string,
+  id: string,
+  reply: { option: number | null; text: string; attachments?: AttachmentRef[] },
+): Promise<{ ok: boolean; status: number | null; listening: boolean; comments: CanvasComment[] | null; error: string | null }> {
+  try {
+    const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id,
+        reply: {
+          ...(reply.option ? { option: reply.option } : {}),
+          ...(reply.text.trim() ? { text: reply.text } : {}),
+          ...(reply.attachments ? { attachments: reply.attachments } : {}),
+        },
+      }),
+    });
+    const answer = (await response.json().catch(() => null)) as (CanvasCommentFile & { listening?: unknown; error?: unknown }) | null;
+    return {
+      ok: response.ok,
+      status: response.status,
+      listening: answer?.listening === true,
+      comments: response.ok ? (answer?.comments ?? null) : null,
+      error: !response.ok && typeof answer?.error === "string" ? answer.error : null,
+    };
+  } catch {
+    return { ok: false, status: null, listening: false, comments: null, error: null };
+  }
+}
+
+/** Approve a worked note, or take the approval back: it keeps its place until the review ends. Returns the records. */
+export async function setApproved(canvas: string, id: string, approved: boolean): Promise<CanvasComment[]> {
+  const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id, approved }),
+  });
+  if (!response.ok) throw new Error(`Could not save the approval (${response.status})`);
+  return ((await response.json()) as CanvasCommentFile).comments ?? [];
+}
+
+/** The review of the comments ended: the notes sent back during it leave the review row's walk. Returns the records. */
+export async function clearWalk(canvas: string, ids: string[]): Promise<CanvasComment[]> {
+  const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ids, walk: false }),
+  });
+  if (!response.ok) throw new Error(`Could not end the review (${response.status})`);
+  return ((await response.json()) as CanvasCommentFile).comments ?? [];
+}
+
+/** What became of the answers sent in notes' boxes (`taken`, `sent` or `kept`), or null when the server cannot say. */
+export async function loadReplies(canvas: string): Promise<Array<{ id: string; state: "taken" | "sent" | "kept" }> | null> {
+  try {
+    const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas, "replies=1"), { cache: "no-store" });
+    if (!response.ok) return null;
+    const answer = (await response.json().catch(() => null)) as { replies?: unknown } | null;
+    return Array.isArray(answer?.replies) ? (answer.replies as Array<{ id: string; state: "taken" | "sent" | "kept" }>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a note was marked worked by removing its own frame (`drain.mjs --removed`): closed with its frame. The screen's absence
+ * is the result the note asked for, so it is never reviewed, counted or drawn; its record stays, as a worked note's does.
+ */
+export const removedNote = (comment: CanvasComment) => Boolean(comment.removedAt) && Boolean(comment.consumedAt) && (!comment.kind || comment.kind === "note");
+
+/**
+ * A press of an empty view's button, or Add Original: only the request's id, the device in view and, for an original, its frame.
+ * The route checks it against its fixed list and the declaration and writes a marker the waiting agent takes; `listening` says
+ * whether one will pick it up now, as for Send.
+ */
+export async function saveRequest(
+  canvas: string,
+  request: CanvasRequest,
+): Promise<{ ok: boolean; status: number | null; listening: boolean }> {
+  try {
+    const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ request: { id: request.id, device: request.device, ...(request.frame ? { frame: request.frame } : {}) } }),
+    });
+    const answer = response.ok ? ((await response.json().catch(() => null)) as { listening?: unknown } | null) : null;
+    return { ok: response.ok, status: response.status, listening: answer?.listening === true };
+  } catch {
+    return { ok: false, status: null, listening: false };
+  }
+}
+
+/** What became of the requests pressed on a canvas (`sent` or `kept`), or null when the server cannot say. */
+export async function loadRequests(canvas: string): Promise<Array<CanvasRequest & { state: "sent" | "kept" }> | null> {
+  try {
+    const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas, "requests=1"), { cache: "no-store" });
+    if (!response.ok) return null;
+    const answer = (await response.json().catch(() => null)) as { requests?: unknown } | null;
+    return Array.isArray(answer?.requests) ? (answer.requests as Array<CanvasRequest & { state: "sent" | "kept" }>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Read the verdicts back out of the comments. Derived, never a second list: see `CanvasCommentKind`. */
 export function verdictsIn(comments: CanvasComment[]): CanvasVerdict[] {
   return comments
     .filter((one) => one.kind === "like" || one.kind === "dislike")
@@ -181,11 +289,11 @@ export function verdictsIn(comments: CanvasComment[]): CanvasVerdict[] {
 /**
  * Keep an option, drop it, or clear the verdict with `null`.
  *
- * WHAT THE SERVER NEEDS FROM THE CANVAS, and why the caller passes it. A verdict is written as a comment, and a
- * comment in this file reads on its own without the declaration beside it — the label, the route and the pinned
+ * What the server needs from the canvas, and why the caller passes it. A verdict is written as a comment, and a
+ * comment in this file reads on its own without the declaration beside it: the label, the route and the pinned
  * state are denormalised into it. Only the canvas knows those, so they travel with the press. `image` is the
  * screen's already-captured shot rather than a freshly drawn one: the region is the whole frame, so there is no
- * outline to draw, and re-encoding a PNG on every press is exactly what made the button feel slow.
+ * outline to draw, and re-encoding a PNG on every press would make the button slow.
  *
  * Returns the whole file, so one answer settles both the comments and the verdicts read out of them.
  */
@@ -221,30 +329,70 @@ export async function loadShots(canvas: string): Promise<CanvasShot[]> {
   return manifest.shots ?? [];
 }
 
-/** The explorations the capture found in real-code mode (`bases` in the manifest), by id: their Hand Off folds the winner in. */
-export async function loadRealCode(canvas: string): Promise<string[]> {
-  try {
-    const response = await fetch(at(CANVAS_SHOTS_ENDPOINT, canvas), { cache: "no-store" });
-    if (!response.ok) return [];
-    const manifest = (await response.json()) as { bases?: Record<string, { mode?: string; retired?: boolean }> };
-    return Object.entries(manifest.bases ?? {})
-      .filter(([, base]) => base.mode === "real-code" && !base.retired)
-      .map(([id]) => id);
-  } catch {
-    return [];
-  }
+export type HomeCanvasFacts = {
+  shots: Array<Pick<CanvasShot, "screenId" | "w" | "h" | "hash"> & { small?: boolean }>;
+  /** Each theme's cover version (file time), absent before the first cover was taken. */
+  cover?: { dark?: number; light?: number };
+  comments: CanvasComment[];
+  waiting: Waiting;
+};
+
+/** Every canvas's screens (size and version only) and comments, in one request, for the canvases' home page. */
+export async function loadHome(): Promise<Record<string, HomeCanvasFacts>> {
+  const response = await fetch(`${CANVAS_SHOTS_ENDPOINT}?home=1`, { cache: "no-store" });
+  if (!response.ok) return {};
+  const body = (await response.json()) as { canvases?: Record<string, HomeCanvasFacts> };
+  return body.canvases ?? {};
 }
 
-/** The design system tab's manifest, or null when nothing has been photographed (or the request failed). */
-export async function loadSystem(canvas: string): Promise<SystemManifest | null> {
+/**
+ * The design system tab's manifest, null when nothing has been photographed, undefined when the request failed (so an
+ * unanswered request is never read as an empty Design System).
+ */
+export async function loadSystem(canvas: string): Promise<SystemManifest | null | undefined> {
   try {
     const response = await fetch(at(CANVAS_SHOTS_ENDPOINT, canvas, "system=1"), { cache: "no-store" });
-    if (!response.ok) return null;
+    if (!response.ok) return undefined;
     const read = (await response.json()) as SystemManifest | { missing: true };
     return "sets" in read && read.sets.length > 0 ? read : null;
   } catch {
-    return null;
+    return undefined;
   }
+}
+
+/** The Cleanup tab's items (`components.mjs audit`), none when there are none, undefined when the request failed. */
+export async function loadCleanup(canvas: string): Promise<CleanupFile | undefined> {
+  try {
+    const response = await fetch(at(CANVAS_SHOTS_ENDPOINT, canvas, "cleanup=1"), { cache: "no-store" });
+    if (!response.ok) return undefined;
+    const read = (await response.json()) as CleanupFile;
+    return Array.isArray(read.items) ? read : { items: [] };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Calls `load` until it answers (anything but undefined), a few seconds apart, and hands the answer on; `stop` ends it. */
+export function untilAnswered<T>(load: () => Promise<T | undefined>, done: (found: T) => void): () => void {
+  let stopped = false;
+  let timer = 0;
+  const attempt = () =>
+    void load().then((found) => {
+      if (stopped) return;
+      if (found === undefined) timer = window.setTimeout(attempt, 3000);
+      else done(found);
+    });
+  attempt();
+  return () => {
+    stopped = true;
+    window.clearTimeout(timer);
+  };
+}
+
+/** One picture of a cleanup item: a Design System cell by its set, cell and hash, or a copy cut out of a screen. */
+export function cleanupShotUrl(canvas: string, picture: CleanupPicture): string {
+  if (picture.set && picture.cell) return systemShotUrl(canvas, picture.set, picture.cell, picture.hash ?? "");
+  return at(CANVAS_SHOTS_ENDPOINT, canvas, `cleanup=${encodeURIComponent(picture.src.replace(/^_cleanup\//, ""))}`);
 }
 
 /** One picture of the design system tab. The hash makes a reshot cell a new URL rather than new bytes at an old one. */
@@ -262,33 +410,88 @@ export type NewComment = {
   shotHash: string;
   /** Filled in by the canvas from the declaration, so the file reads without it. */
   flowId?: string;
+  /** The tab and the group of the frame it was drawn on (`CanvasComment.writtenOn`). */
+  writtenOn?: { view: string; group: string };
   label?: string;
   route?: string;
   state?: string | null;
+  /** The pictures pasted or dropped into the box, staged first (`stageAttachment`). */
+  attachments?: AttachmentRef[];
 };
+
+/**
+ * A picture as a save names it: one staged from the box by its token and original name, or, in an edit or a changed answer, one
+ * the words already have, by its file.
+ */
+export type AttachmentRef = { token: string; name: string } | { file: string };
+
+/**
+ * Stages one picture for a comment box: its bytes as they are (`application/octet-stream`), streamed from the file by the browser, so
+ * nothing is encoded or copied on the page however large it is. The route reads what it is from its bytes, keeps it until the save
+ * that names its token, and answers its size. `refused` says why it was not taken: `large` (over 50 MB), `kind` (not a PNG, JPEG,
+ * WebP or GIF), or `failed` (no answer, or another refusal).
+ */
+export async function stageAttachment(
+  canvas: string,
+  picture: Blob,
+): Promise<{ token: string; width: number; height: number; bytes: number } | { refused: "large" | "kind" | "failed" }> {
+  try {
+    const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas, "attachment=1"), {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: picture,
+    });
+    if (response.status === 413) return { refused: "large" };
+    if (response.status === 415) return { refused: "kind" };
+    if (!response.ok) return { refused: "failed" };
+    const answer = (await response.json()) as { token?: unknown; width?: unknown; height?: unknown; bytes?: unknown };
+    return typeof answer.token === "string"
+      ? { token: answer.token, width: Number(answer.width), height: Number(answer.height), bytes: Number(answer.bytes) }
+      : { refused: "failed" };
+  } catch {
+    return { refused: "failed" };
+  }
+}
+
+/** Lets go of staged pictures no save will name (a save that failed). Best effort: the route removes them later anyway. */
+export async function discardStaged(canvas: string, tokens: string[]): Promise<void> {
+  if (tokens.length === 0) return;
+  try {
+    await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas, `pending=${tokens.map(encodeURIComponent).join(",")}`), { method: "DELETE" });
+  } catch {
+    /* The route sweeps staged pictures no save named. */
+  }
+}
+
+/** Where the box reads an attached picture: by its plain file name, which the route serves only when a record names it. */
+export function attachmentUrl(canvas: string, file: string): string {
+  return at(CANVAS_COMMENTS_ENDPOINT, canvas, `attachment=${encodeURIComponent(file.split("/").pop() ?? "")}`);
+}
 
 /**
  * Which frame a saved comment is drawn on, when the same screen is drawn once per group. The frame of the group
  * it was drawn in when that group is on the canvas; else the first frame that carries the screen, so a comment
  * never goes homeless: one made on the grouped view (its `flowId` is a flow, not an exploration) still shows
- * on the exploration tab, on the incumbent's first copy, and one made before groups were recorded (no
+ * on the exploration tab, on its first copy there, and one made before groups were recorded (no
  * `flowId`) behaves the same. Drawn on every copy, a comment is duplicated once per group; drawn on none, the
  * review bar counts a comment that leads nowhere.
  */
 export function homeFrameOf<T extends { screenId: string; groupId: string }>(
-  comment: { screenId: string; flowId?: string },
+  comment: { screenId: string; flowId?: string; writtenOn?: { view: string; group: string } },
   frames: T[],
 ): T | undefined {
   const same = frames.filter((frame) => frame.screenId === comment.screenId);
+  /* The group it was written in comes first: on Grouped Screens that is a section, which `flowId` never names. */
   return (
+    same.find((frame) => Boolean(comment.writtenOn) && frame.groupId === comment.writtenOn?.group) ??
     same.find((frame) => Boolean(comment.flowId) && frame.groupId === comment.flowId) ??
     same[0]
   );
 }
 
-/** Whether a saved comment belongs on THIS frame: the frame is its home among `frames`. */
+/** Whether a saved comment belongs on this frame: the frame is its home among `frames`. */
 export function belongsOnFrame<T extends { screenId: string; groupId: string }>(
-  comment: { screenId: string; flowId?: string },
+  comment: { screenId: string; flowId?: string; writtenOn?: { view: string; group: string } },
   frame: T,
   frames: T[],
 ): boolean {
@@ -312,8 +515,9 @@ export async function saveComment(
 }
 
 /** Everything, records and pictures. What the handoff panel offers once the work has been handed over. */
-export async function clearComments(canvas: string): Promise<CanvasComment[]> {
-  const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas, "all=1"), {
+export async function clearComments(canvas: string, keep: string[] = []): Promise<CanvasComment[]> {
+  /* `keep`: the staged pictures of drafts still being written or kept, which stay. */
+  const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas, keep.length > 0 ? `all=1&keep=${keep.join(",")}` : "all=1"), {
     method: "DELETE",
   });
   if (!response.ok)
@@ -323,18 +527,20 @@ export async function clearComments(canvas: string): Promise<CanvasComment[]> {
 }
 
 /**
- * Rewrite a comment's words in place. Everything else about it — the region, the annotated picture, the shot
- * it was drawn on — is deliberately untouched: the sentence was wrong, not the place.
+ * Rewrite a comment's words in place. The region, the annotated picture and the shot it was drawn on stay
+ * untouched: the sentence was wrong, not the place.
  */
 export async function editComment(
   canvas: string,
   id: string,
   note: string,
+  /** The words' pictures after the edit, when they changed: the ones kept by file, the new ones by token. */
+  attachments?: AttachmentRef[],
 ): Promise<CanvasComment[]> {
   const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
     method: "PATCH",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id, note }),
+    body: JSON.stringify({ id, note, ...(attachments ? { attachments } : {}) }),
   });
   if (!response.ok)
     throw new Error(`Could not save the edit (${response.status})`);
@@ -343,10 +549,10 @@ export async function editComment(
 }
 
 /**
- * Dismiss with another round of feedback. The comment stays ONE comment on one rectangle: the new words
- * replace the old, the old join `history`, and it goes back to being unconsumed — which is what puts it in
- * the agent's queue again and out of the reviewer's. The picture is redrawn from the current screenshot,
- * because that is the one the reviewer is objecting to.
+ * Dismiss with another round of feedback. The comment stays one comment on one rectangle: the new words
+ * replace the old, the old join `history`, and it goes back to being unconsumed, which puts it back in the
+ * agent's queue. The picture is redrawn from the current screenshot, because that is the one the new words
+ * are about.
  */
 export async function addFeedback(
   canvas: string,
@@ -354,11 +560,13 @@ export async function addFeedback(
   note: string,
   image: string,
   shotHash: string,
+  /** The new round's own pictures; the earlier round keeps its. */
+  attachments?: AttachmentRef[],
 ): Promise<CanvasComment[]> {
   const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
     method: "PATCH",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id, note, image, shotHash, reopen: true }),
+    body: JSON.stringify({ id, note, image, shotHash, reopen: true, ...(attachments ? { attachments } : {}) }),
   });
   if (!response.ok)
     throw new Error(`Could not send the feedback (${response.status})`);
@@ -374,12 +582,9 @@ export async function deleteComment(
 }
 
 /**
- * ONE REQUEST FOR THE WHOLE BATCH, which is what Approve All needs.
- *
- * It used to call `deleteComment` once per comment inside a `Promise.all`. Every one of those requests
- * rewrites the entire records file, so they all read the same list and the last write won: one approval
- * stuck and the rest came back, and the next comment was numbered as though nothing had been approved.
- * Sending the ids together makes it a single read-modify-write, so there is nothing to race.
+ * One request for the whole batch, which is what Approve All needs: each request rewrites the whole records
+ * file, so parallel deletes would race and only the last would stick. Sending the ids together makes it a
+ * single read-modify-write.
  */
 export async function deleteComments(
   canvas: string,
@@ -399,48 +604,36 @@ export async function deleteComments(
 }
 
 /**
- * A NOTE THE REVIEWER REOPENED WITH NEW FEEDBACK AFTER AN AGENT WORKED IT, and that no agent has worked since.
- *
- * Read from the record, no field of its own. A dismissal with new feedback appends to `history` (its `at` is the moment
- * of the dismissal) and clears `consumedAt`, so the note is "reopened" while that dismissal is later than the last
- * `consumedAt`, and stops being so the moment an agent consumes it again. A plain edit of the words (`editedAt`) is not
- * a reopening and does not count. ISO timestamps compare as strings.
- */
-export function reopenedAfterWork(
-  comment: Pick<CanvasComment, "consumedAt" | "history">,
-): boolean {
-  const consumed = comment.consumedAt ?? null;
-  const history = comment.history ?? [];
-  const reopened = history.length > 0 ? history[history.length - 1].at : null;
-  return Boolean(reopened && (!consumed || consumed < reopened));
-}
-
-/**
- * THE COMMENTS WAITING FOR THE REVIEWER ON THE TAB IN VIEW: worked notes whose home frame is among `frames`,
- * the frames that tab draws. A note drawn on another tab, and every note on a tab with no frames (the design
- * system), is not counted here, because the review bar on this tab cannot walk to it.
+ * The comments waiting for review among `frames`: worked notes whose home frame is one of them. A note on a frame not
+ * among them is not counted, because nothing there leads to it.
  */
 export function reviewQueueOn<T extends { screenId: string; groupId: string }>(
   comments: CanvasComment[],
   frames: T[],
 ): CanvasComment[] {
-  return comments.filter((comment) => reviewable(comment) && homeFrameOf(comment, frames) !== undefined);
+  return comments.filter((comment) => inReview(comment) && homeFrameOf(comment, frames) !== undefined);
 }
 
 /**
- * A NOTE IS THE REVIEWER'S TO CLOSE once the agent has marked it worked (`consumedAt`), whether or not the recapture changed
+ * A note is the reviewer's to close once the agent has marked it worked (`consumedAt`), whether or not the recapture changed
  * the picture and whether or not it was answered: the agent has handed it back. Its pin offers Approve and Dismiss, and the
  * comments queue counts it; one predicate for both, so the count and the pin always agree. Until then it is the agent's
  * instruction: Edit and Delete. A verdict is never a note to close.
  */
-export const reviewable = (comment: CanvasComment) => Boolean(comment.consumedAt) && (!comment.kind || comment.kind === "note");
+export const reviewable = (comment: CanvasComment) => Boolean(comment.consumedAt) && !comment.removedAt && (!comment.kind || comment.kind === "note");
 
 /**
- * WHAT WAITS FOR THE REVIEWER ON ONE CANVAS, by kind. `frames` is every frame the canvas draws (`screenId`, `groupId`),
+ * What the Comments to Review queue holds: worked notes (`reviewable`), and notes whose box holds the agent's unanswered question
+ * (`asking`), which wait on the reviewer too. An asked note offers no Approve or Dismiss, since nothing was fixed.
+ */
+export const inReview = (comment: CanvasComment) => reviewable(comment) || asking(comment);
+
+/**
+ * What waits for review on one canvas, by kind. `frames` is every frame the canvas draws (`screenId`, `groupId`),
  * `shots` its manifest by id, `waiting` the review file's queue, `comments` its records. A waiting frame counts only when
  * it is declared and has a picture. Frames keep the declaration's order.
  *   fresh     the new-screens queue
- *   changed   the changed-screens queue
+ *   changed   the changed-screens queue: seen screens whose code changed, without comments of their own
  *   comments  worked notes whose home frame the canvas draws (the comments queue)
  */
 export function waitingOn<T extends { screenId: string; groupId: string }>({
@@ -455,9 +648,11 @@ export function waitingOn<T extends { screenId: string; groupId: string }>({
   comments: CanvasComment[];
 }): { fresh: string[]; changed: string[]; comments: number } {
   const pictured = [...new Set(frames.map((one) => one.screenId))].filter((id) => Boolean(shots?.[id]));
+  /* A screen with comments of its own is reviewed through them, never through the changed-screens queue as well. */
+  const commented = new Set(comments.filter((one) => !one.kind || one.kind === "note").map((one) => one.screenId));
   return {
     fresh: pictured.filter((id) => waiting[id] === "new"),
-    changed: pictured.filter((id) => waiting[id] === "changed"),
+    changed: pictured.filter((id) => waiting[id] === "changed" && !commented.has(id)),
     comments: reviewQueueOn(comments, frames).length,
   };
 }

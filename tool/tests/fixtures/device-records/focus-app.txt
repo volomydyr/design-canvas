@@ -1,0 +1,1 @@
+  mCurrentFocus=Window{7903046 u0 com.example.tripplanner/com.example.trips.MainActivity}

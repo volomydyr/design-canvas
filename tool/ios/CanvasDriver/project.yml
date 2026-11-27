@@ -1,0 +1,49 @@
+# design-canvas: the canvas driver's Xcode project, as XcodeGen reads it. CanvasDriver.xcodeproj beside it is generated from this
+# file and kept in the skill, so building the driver needs only Xcode. After a change here: `xcodegen generate` in this folder.
+#
+# CanvasDriverUITests is the runner: a UI test bundle with no app of its own, built once per Xcode build by the CanvasDriver
+# scheme. CanvasProbe is a small app for the driver's end-to-end test; the CanvasDriver scheme never builds it.
+name: CanvasDriver
+options:
+  bundleIdPrefix: dev.designcanvas
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  CanvasDriverUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Runner]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.designcanvas.driver
+        GENERATE_INFOPLIST_FILE: YES
+  CanvasProbe:
+    type: application
+    platform: iOS
+    sources: [Probe]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.designcanvas.probe
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Canvas Probe
+schemes:
+  CanvasDriver:
+    build:
+      targets:
+        CanvasDriverUITests: [test]
+    test:
+      targets: [CanvasDriverUITests]
+  CanvasProbe:
+    build:
+      targets:
+        CanvasProbe: all

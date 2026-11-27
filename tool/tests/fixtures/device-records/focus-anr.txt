@@ -1,0 +1,1 @@
+  mCurrentFocus=Window{95bb9cf u0 Application Not Responding: com.google.android.apps.wellbeing}

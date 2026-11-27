@@ -1,0 +1,11 @@
+{
+  "note": "The lines a canvas session writes into the app's own files after the install, each marked design-canvas:local: the slot around the trips header. The e2e test applies them to its copy; the fixture's own files never carry them.",
+  "wrap": [
+    {
+      "file": "app/src/main/java/com/example/trips/screens/TripsScreen.kt",
+      "line": "            TripsHeader(upcoming = upcoming.size, past = past.size)",
+      "before": "            designcanvas.CanvasSlot(\"trips/header\", props = mapOf(\"upcoming\" to upcoming.size, \"past\" to past.size, \"nextTrip\" to upcoming.firstOrNull())) { // design-canvas:local",
+      "after": "            } // design-canvas:local"
+    }
+  ]
+}

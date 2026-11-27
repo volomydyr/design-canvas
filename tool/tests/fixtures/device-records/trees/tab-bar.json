@@ -1,0 +1,13 @@
+{
+  "about": "Hand-made: a phone screen with a heading, a count, a button and a three-tab bar; nothing open over it. Points, 402x874.",
+  "route": "/orders",
+  "surfaces": [],
+  "nodes": [
+    { "id": "h1", "tag": null, "role": "heading", "label": "Orders", "value": null, "hint": null, "box": { "x": 16, "y": 60, "w": 200, "h": 34 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "t1", "tag": null, "role": "text", "label": "3 open orders", "value": null, "hint": null, "box": { "x": 16, "y": 100, "w": 200, "h": 20 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "b1", "tag": "new-order", "role": "button", "label": "New Order", "value": null, "hint": null, "box": { "x": 280.4, "y": 56.2, "w": 106.3, "h": 36 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "tab1", "tag": "tab-home", "role": "tab", "label": "Home", "value": null, "hint": null, "box": { "x": 0, "y": 800, "w": 134, "h": 50 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "tab2", "tag": "tab-orders", "role": "tab", "label": "Orders", "value": null, "hint": null, "box": { "x": 134, "y": 800, "w": 134, "h": 50 }, "actions": ["tap"], "enabled": true, "selected": true, "focused": false, "surface": null },
+    { "id": "tab3", "tag": "tab-settings", "role": "tab", "label": "Settings", "value": null, "hint": null, "box": { "x": 268, "y": 800, "w": 134, "h": 50 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": null }
+  ]
+}

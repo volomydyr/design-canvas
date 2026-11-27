@@ -1,0 +1,228 @@
+{
+  "canvas": "trips",
+  "title": "Trips",
+  "note": "What the top of the trips list leads with, and what a person sees before their first trip",
+  "round": 1,
+  "questions": [
+    {
+      "id": "header",
+      "surface": "The Trips List Header",
+      "title": "What Leads the Trips List?",
+      "note": "Today the header counts upcoming and past trips",
+      "asked": "show two ways the top of the trips list could lead with what matters next",
+      "cases": [],
+      "options": 2,
+      "plan": [
+        {
+          "answers": "The header names the next departure with its dates and status",
+          "differs": "Option 1 is the only one that arranges the section this way; the others keep a different order of parts, so this one is compared on its own placement of the main control",
+          "screen": [
+            {
+              "part": "Heading",
+              "does": "the section title and the one line under it that says what the section holds today, as drawn by option 1"
+            },
+            {
+              "part": "Main control",
+              "does": "the control this option is about, placed where the option puts it, opening the product's own form, as drawn by option 1"
+            },
+            {
+              "part": "List",
+              "does": "every row of the product's data in its usual order, each row showing its name and its status, as drawn by option 1"
+            },
+            {
+              "part": "Footer",
+              "does": "the secondary actions of the section, kept in the product's own buttons and wording, as drawn by option 1"
+            }
+          ],
+          "states": {
+            "default": "option 1 shows the Trips Listed state with the same parts, filled from the product's own data"
+          },
+          "reuse": [
+            {
+              "what": "The product part the option builds from",
+              "file": "app/src/main/java/com/example/trips/ui/StatusBadge.kt"
+            }
+          ],
+          "references": {
+            "none": "no reference was given and none were found: the reviewer was asked once and had none to share"
+          },
+          "look": {
+            "case": "product look",
+            "font": "Inter, the product's own",
+            "icons": "Lucide, the product's own set",
+            "illustrations": "none, this section shows only words and icons"
+          }
+        },
+        {
+          "answers": "The header keeps the counts and shows them as two badges beside the title",
+          "differs": "Option 2 is the only one that arranges the section this way; the others keep a different order of parts, so this one is compared on its own placement of the main control",
+          "screen": [
+            {
+              "part": "Heading",
+              "does": "the section title and the one line under it that says what the section holds today, as drawn by option 2"
+            },
+            {
+              "part": "Main control",
+              "does": "the control this option is about, placed where the option puts it, opening the product's own form, as drawn by option 2"
+            },
+            {
+              "part": "List",
+              "does": "every row of the product's data in its usual order, each row showing its name and its status, as drawn by option 2"
+            },
+            {
+              "part": "Footer",
+              "does": "the secondary actions of the section, kept in the product's own buttons and wording, as drawn by option 2"
+            }
+          ],
+          "states": {
+            "default": "option 2 shows the Trips Listed state with the same parts, filled from the product's own data"
+          },
+          "reuse": [
+            {
+              "what": "The product part the option builds from",
+              "file": "app/src/main/java/com/example/trips/ui/StatusBadge.kt"
+            }
+          ],
+          "references": {
+            "none": "no reference was given and none were found: the reviewer was asked once and had none to share"
+          },
+          "look": {
+            "case": "product look",
+            "font": "Inter, the product's own",
+            "icons": "Lucide, the product's own set",
+            "illustrations": "none, this section shows only words and icons"
+          }
+        }
+      ],
+      "today": {
+        "route": "/trips",
+        "steps": []
+      },
+      "slot": "app/src/main/java/com/example/trips/screens/TripsScreen.kt:71",
+      "context": [],
+      "reuse": [
+        {
+          "what": "The status badge",
+          "file": "app/src/main/java/com/example/trips/ui/StatusBadge.kt"
+        }
+      ],
+      "states": [
+        {
+          "id": "default",
+          "label": "Trips Listed",
+          "source": "app/src/main/java/com/example/trips/screens/TripsScreen.kt:50"
+        }
+      ]
+    },
+    {
+      "id": "first-trip",
+      "surface": "The First Trip Page",
+      "title": "What Does a First-Time Traveler See?",
+      "note": "Today a person with no trips sees an empty list",
+      "asked": "show two pages that help a person with no trips plan their first one",
+      "cases": [],
+      "options": 2,
+      "plan": [
+        {
+          "answers": "A short checklist of the three things a trip needs, and one button to start",
+          "differs": "Option 1 is the only one that arranges the section this way; the others keep a different order of parts, so this one is compared on its own placement of the main control",
+          "screen": [
+            {
+              "part": "Heading",
+              "does": "the section title and the one line under it that says what the section holds today, as drawn by option 1"
+            },
+            {
+              "part": "Main control",
+              "does": "the control this option is about, placed where the option puts it, opening the product's own form, as drawn by option 1"
+            },
+            {
+              "part": "List",
+              "does": "every row of the product's data in its usual order, each row showing its name and its status, as drawn by option 1"
+            },
+            {
+              "part": "Footer",
+              "does": "the secondary actions of the section, kept in the product's own buttons and wording, as drawn by option 1"
+            }
+          ],
+          "states": {
+            "default": "option 1 shows the No Trips Yet state with the same parts, filled from the product's own data"
+          },
+          "reuse": [
+            {
+              "what": "The product part the option builds from",
+              "file": "app/src/main/java/com/example/trips/ui/AppButton.kt"
+            }
+          ],
+          "references": {
+            "none": "no reference was given and none were found: the reviewer was asked once and had none to share"
+          },
+          "look": {
+            "case": "product look",
+            "font": "Inter, the product's own",
+            "icons": "Lucide, the product's own set",
+            "illustrations": "none, this section shows only words and icons"
+          }
+        },
+        {
+          "answers": "A city field that starts planning as soon as a city is typed",
+          "differs": "Option 2 is the only one that arranges the section this way; the others keep a different order of parts, so this one is compared on its own placement of the main control",
+          "screen": [
+            {
+              "part": "Heading",
+              "does": "the section title and the one line under it that says what the section holds today, as drawn by option 2"
+            },
+            {
+              "part": "Main control",
+              "does": "the control this option is about, placed where the option puts it, opening the product's own form, as drawn by option 2"
+            },
+            {
+              "part": "List",
+              "does": "every row of the product's data in its usual order, each row showing its name and its status, as drawn by option 2"
+            },
+            {
+              "part": "Footer",
+              "does": "the secondary actions of the section, kept in the product's own buttons and wording, as drawn by option 2"
+            }
+          ],
+          "states": {
+            "default": "option 2 shows the No Trips Yet state with the same parts, filled from the product's own data"
+          },
+          "reuse": [
+            {
+              "what": "The product part the option builds from",
+              "file": "app/src/main/java/com/example/trips/ui/AppButton.kt"
+            }
+          ],
+          "references": {
+            "none": "no reference was given and none were found: the reviewer was asked once and had none to share"
+          },
+          "look": {
+            "case": "product look",
+            "font": "Inter, the product's own",
+            "icons": "Lucide, the product's own set",
+            "illustrations": "none, this section shows only words and icons"
+          }
+        }
+      ],
+      "today": null,
+      "context": [],
+      "reuse": [
+        {
+          "what": "The app's button",
+          "file": "app/src/main/java/com/example/trips/ui/AppButton.kt"
+        },
+        {
+          "what": "The app's text field",
+          "file": "app/src/main/java/com/example/trips/ui/AppTextField.kt"
+        }
+      ],
+      "states": [
+        {
+          "id": "default",
+          "label": "No Trips Yet",
+          "new": true
+        }
+      ]
+    }
+  ]
+}

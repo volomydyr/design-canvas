@@ -1,5 +1,5 @@
 /**
- * design-canvas CORE — the `#anchor` a link to one section ends in.
+ * design-canvas core: the `#anchor` a link to one section ends in.
  *
  * Made from the section ids the declaration already has, so a link needs no new field. An id can hold spaces,
  * capitals or punctuation (a by-kind section's id is `kind-` plus the kind's own words), and a URL fragment would

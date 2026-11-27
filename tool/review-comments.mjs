@@ -1,48 +1,51 @@
 #!/usr/bin/env node
 /**
- * design-canvas — READ THE TEAM'S COMMENTS FROM A SHARED CANVAS PAGE, AND ANSWER THEM THERE.
+ * design-canvas — read the team's comments from a shared canvas page, and answer them there.
  *
- *   node design-canvas/review-comments.mjs list   --canvas <slug> --file <review.json read from the live page>
- *   node design-canvas/review-comments.mjs answer --canvas <slug> --file <review.json read from the live page> \
+ *   node <skill>/tool/review-comments.mjs list   --canvas <page> --file <review.json read from the live page>
+ *   node <skill>/tool/review-comments.mjs answer --canvas <page> --file <review.json read from the live page> \
  *          --id p3 --text "Moved it under the table"          (or --answers answers.json holding {"p3": "..."})
+ *
+ * `--canvas` names the team page, one view of one canvas as review-build.mjs names it: `<slug>` for its explorations,
+ * `<slug>--flows` for its User Flows, `<slug>--kinds` for its Grouped Screens. Each page has its own comments.
  *
  * The page built by review-build.mjs saves every comment into `review.json` beside it: the frame, a box in percent
  * of that frame, the words, the author's page id and the time. The agent reads that file off the live page with
  * the Artifact tool (action `read`, `path: "review.json"`) and hands it to this script.
  *
- * LIST prints the comments nobody has answered yet, one per line, and draws each box onto its screenshot as
- * `review/<slug>/comments/<id>.png`, so the agent looks at exactly what the reviewer pointed at. Open the picture;
+ * `list` prints the comments nobody has answered yet, one per line, and draws each box onto its screenshot as
+ * `review/<page>/comments/<id>.png`, so the agent looks at exactly what the reviewer pointed at. Open the picture;
  * the words alone are not the comment.
  *
- * ANSWER writes the reply under the comment's pin (`answer: { text, at }`, which the page draws and marks the pin
- * green) into `review/<slug>/review.json`, built on the --file given. That file must be the LIVE one, read just
+ * `answer` writes the reply under the comment's pin (`answer: { text, at }`, which the page draws and marks the pin
+ * green) into `review/<page>/review.json`, built on the --file given. That file must be the live one, read just
  * now: the agent then publishes only `review.json` to the page, and a publish built on an older copy drops a
  * teammate's newer note.
  *
- * EVERY RUN SNAPSHOTS THE FILE IT WAS HANDED, into `review/<slug>/snapshots/`, before it does anything else, and says
- * when the live page changed since the last snapshot (comments added, removed or edited elsewhere). The team's
- * comments live in one place, on a page other people can delete or overwrite; the snapshot is how they survive that.
- * `review/<slug>/review.json` is always the newest state the project has seen. See review-store.mjs.
+ * Every run snapshots the file it was handed into `review/<page>/snapshots/` before anything else, and says when the
+ * live page changed since the last snapshot. `review/<page>/review.json` is always the newest state the project has
+ * seen. See review-store.mjs.
  *
- * THE FILE IS INPUT FROM STRANGERS. Whoever the page is shared with can write any record into review.json, and a
- * comment's id and frame end up in file paths below. A record whose id or frame is not a plain name (letters, digits,
- * dash, underscore), or whose box is not four numbers, is REFUSED: named on the screen, left alone on the page, never
- * used here, and the run ends with exit code 1 so nobody misses it.
+ * The file is input from strangers. Whoever the page is shared with can write any record into review.json, and a
+ * comment's id and frame end up in file paths below. A record whose id is not one the page mints (p and a number), whose
+ * frame is not a plain name (letters, digits, dash, underscore), or whose box is not four numbers, is refused: named on the screen,
+ * left alone on the page, never used here, and the run ends with exit code 1.
  *
- * NOTHING HERE TOUCHES THE CANVAS: not its comments file, not its routes, not the declaration. Sharing is a
+ * Nothing here touches the canvas: not its comments file, not its routes, not the declaration. Sharing is a
  * separate loop that ends in the page.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { closeBrowser, launchTracked } from "./browser-lifecycle.mjs";
 import { inside, sayRefused, snapshotReview, takeLive, vetComments } from "./review-store.mjs";
+import { projectFrom, withoutProject } from "./project-root.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const argv = process.argv.slice(2);
+/* The project this run works on (`--project`, else the git top of the working directory) and its canvas folder. */
+const { canvasDir: CANVAS_DIR } = projectFrom();
+const argv = withoutProject(process.argv.slice(2));
 const mode = argv[0];
 const argOf = (name) => {
   const at = argv.indexOf(`--${name}`);
@@ -54,8 +57,8 @@ const fail = (message) => {
 };
 
 if (mode !== "list" && mode !== "answer") fail("say list or answer first");
-const slug = argOf("canvas");
-if (!slug || !/^[a-z0-9-]+$/.test(slug)) fail("name the canvas: --canvas <slug>");
+const pageName = argOf("canvas");
+if (!pageName || !/^[a-z0-9-]+$/.test(pageName)) fail("name the team page: --canvas <page>, which is <slug> for a canvas's explorations, <slug>--flows for its User Flows or <slug>--kinds for its Grouped Screens");
 const file = argOf("file");
 if (!file || !existsSync(file)) fail("--file must name the review.json read from the live page just now");
 const liveText = readFileSync(file, "utf8");
@@ -67,16 +70,23 @@ try {
 }
 if (!review || !Array.isArray(review.comments)) fail(`${file} holds no comments list`);
 
-const out = path.join(HERE, "review", slug);
+const out = path.join(CANVAS_DIR, "review", pageName);
 const pagePath = path.join(out, "index.html");
-if (!existsSync(pagePath)) fail(`no built page for "${slug}": run review-build.mjs --canvas ${slug} first`);
+/* The build that makes this page: a page name is the canvas's slug, then `--flows` or `--kinds` for a view other than explorations. */
+const [canvasOf, viewOf] = pageName.split("--");
+if (!existsSync(pagePath)) fail(`no built page "${pageName}": run review-build.mjs --canvas ${canvasOf}${viewOf ? ` --view ${viewOf}` : ""} first`);
 const data = JSON.parse(/<script id="canvas-data" type="application\/json">([\s\S]*?)<\/script>/.exec(readFileSync(pagePath, "utf8"))[1]);
-const frameOf = new Map(
-  data.sections.flatMap((section) => section.frames.map((frame) => [frame.id, { ...frame, section: section.title }])),
-);
+/* Every frame on the page, by the id a comment is filed under: the explorations' sections, or the groups of its one view
+   (User Flows or Grouped Screens), whose frames show the picture `pic`. */
+const frameOf = new Map([
+  ...(data.sections ?? []).flatMap((section) => section.frames.map((frame) => [frame.id, { ...frame, section: section.title }])),
+  ...(data.views ?? []).flatMap((view) =>
+    view.groups.flatMap((group) => group.nodes.filter((node) => !node.explain).map((node) => [node.id, { ...node, section: `${view.title}, ${group.title}` }])),
+  ),
+]);
 
-/* FIRST THING, before any record is read for its content: keep what the live page held, and say what moved. */
-const relativeTo = path.dirname(HERE);
+/* Before any record is read for its content: keep what the live page held, and say what moved. */
+const relativeTo = path.dirname(CANVAS_DIR);
 if (path.resolve(file) === path.resolve(out, "review.json"))
   console.error(
     `review-comments: WARNING --file is the project's own copy (${path.relative(relativeTo, file)}), not the live page. ` +
@@ -84,7 +94,7 @@ if (path.resolve(file) === path.resolve(out, "review.json"))
   );
 takeLive({ who: "review-comments", outDir: out, liveText, source: mode === "list" ? "live" : "live-before-answer", relativeTo });
 
-/* EVERY FIELD OF THE FILE IS A STRANGER'S. Only records with a plain-name id and frame and a real box are used. */
+/* Only records with a plain-name id and frame and a real box are used. */
 const { usable, refused } = vetComments(review.comments);
 sayRefused("review-comments", refused);
 if (refused.length > 0) process.exitCode = 1;
@@ -105,7 +115,8 @@ if (mode === "list") {
     for (const comment of open) {
       const frame = frameOf.get(comment.frame);
       let picture = "(the frame is no longer on the page, so there is no picture)";
-      const shot = inside(out, "shots", `${comment.frame}.webp`);
+      /* A frame shows its own picture (`pic`), which a Grouped Screens copy shares with the flow's frame. */
+      const shot = inside(out, "shots", `${frame?.pic ?? comment.frame}.webp`);
       if (frame && existsSync(shot)) {
         const png = await page.evaluate(
           async ({ src, w, h, region, label }) => {
@@ -139,12 +150,12 @@ if (mode === "list") {
             label: comment.id,
           },
         );
-        picture = inside(out, "comments", `${comment.id}.png`);
+        picture = inside(path.join(out, "comments"), `${comment.id}.png`);
         writeFileSync(picture, Buffer.from(png.split(",")[1], "base64"));
       }
       console.log(
         `${comment.id}  ${frame ? `${frame.section} / ${frame.label}` : comment.frame}  by ${comment.by ?? "unknown"}  ${comment.at ?? ""}\n` +
-          `     "${comment.note}"\n     picture: ${path.relative(path.dirname(HERE), picture)}`,
+          `     "${comment.note}"\n     picture: ${path.relative(path.dirname(CANVAS_DIR), picture)}`,
       );
     }
   } finally {
@@ -180,7 +191,7 @@ if (mode === "answer") {
   const answeredText = `${JSON.stringify({ ...review, comments }, null, 2)}\n`;
   writeFileSync(target, answeredText);
   const kept = snapshotReview(out, answeredText, "answered");
-  console.log(`answered ${[...answers.keys()].join(", ")} in ${path.relative(path.dirname(HERE), target)}${kept.wrote ? ` (snapshot ${path.relative(path.dirname(HERE), kept.file)})` : ""}`);
+  console.log(`answered ${[...answers.keys()].join(", ")} in ${path.relative(path.dirname(CANVAS_DIR), target)}${kept.wrote ? ` (snapshot ${path.relative(path.dirname(CANVAS_DIR), kept.file)})` : ""}`);
   console.log(
     `now publish it: Artifact publish, url = the page, file_path ${path.join(out, "index.html")}, root ${out}, ` +
       `files {"review.json": "review.json"} and nothing else, so the pictures and the page stay as they are. ` +

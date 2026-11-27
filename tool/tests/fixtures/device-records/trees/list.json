@@ -1,0 +1,17 @@
+{
+  "about": "Hand-made: a scrolling list with two rows, each with its own Edit button, an exploration option's mark and the pin mark. Order 1040 is below the fold and not in the tree.",
+  "route": "/orders",
+  "surfaces": [],
+  "nodes": [
+    { "id": "pin", "tag": "canvas-pinned", "role": "group", "label": "", "value": null, "hint": null, "box": { "x": 0, "y": 0, "w": 402, "h": 874 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "h1", "tag": null, "role": "heading", "label": "Orders", "value": null, "hint": null, "box": { "x": 16, "y": 60, "w": 200, "h": 34 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "l1", "tag": "orders-list", "role": "list", "label": "", "value": null, "hint": null, "box": { "x": 0, "y": 100, "w": 402, "h": 690 }, "actions": ["scroll"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "r1", "tag": "row-1001", "role": "cell", "label": "Order 1001", "value": null, "hint": null, "box": { "x": 0, "y": 100, "w": 402, "h": 60 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "e1", "tag": null, "role": "button", "label": "Edit", "value": null, "hint": null, "box": { "x": 320, "y": 115, "w": 60, "h": 30 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "r2", "tag": "row-1002", "role": "cell", "label": "Order 1002", "value": null, "hint": null, "box": { "x": 0, "y": 160, "w": 402, "h": 60 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "e2", "tag": null, "role": "button", "label": "Edit", "value": null, "hint": null, "box": { "x": 320, "y": 175, "w": 60, "h": 30 }, "actions": ["tap"], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "st", "tag": null, "role": "text", "label": "Status: open", "value": null, "hint": null, "box": { "x": 16, "y": 230, "w": 200, "h": 20 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "ex", "tag": "explore-state:shop/orders-row/2-cards:default", "role": "group", "label": "", "value": null, "hint": null, "box": { "x": 0, "y": 100, "w": 402, "h": 120 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": null },
+    { "id": "ex2", "tag": "explore-state:shop/orders-row/3-empty:default", "role": "group", "label": "", "value": null, "hint": null, "box": { "x": 0, "y": 0, "w": 0, "h": 0 }, "actions": [], "enabled": true, "selected": false, "focused": false, "surface": null }
+  ]
+}

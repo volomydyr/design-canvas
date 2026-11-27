@@ -1,22 +1,20 @@
 /**
- * Tests for two changes that share one reader of the declaration (`declarations.mjs`):
+ * Tests for two features that share one reader of the declaration (`declarations.mjs`):
  *
- *   VARIANTS. A screen may declare `variants: ["a", "b"]` (or a count) and the declaration expands into one frame per variant
+ *   Variants. A screen may declare `variants: ["a", "b"]` (or a count) and the declaration expands into one frame per variant
  *   (`core/variants.ts`, which the core's own vitest suite holds). Here: the dump the capture and the preflight read carries
  *   the expanded frames, the lint names what points at the id that was expanded away, and the oracle's check that variants of
  *   one component are different pictures.
  *
- *   THE UPGRADE WARNING. `install-canvas.mjs` runs the NEW version's declaration checks over the declaration a project has
- *   today before it overwrites anything, lists every declaration the new version will fail as a warning, and installs (an upgrade once
- *   failed 33 existing edges without a word).
+ *   The upgrade warning. `install-canvas.mjs` runs the new version's declaration checks over the declaration a project has
+ *   today before it overwrites anything, lists every declaration the new version will fail as a warning, and installs, so an
+ *   upgrade never fails existing edges silently.
  *
  *   node --test tool/tests/variants-and-install.test.mjs
  *
  * Everything that bundles a declaration from source needs esbuild, which a project carries and the skill does not:
  *
  *   CANVAS_TEST_PROJECT=/path/to/project node --test tool/tests/variants-and-install.test.mjs
- *
- * NOT INSTALLED into a project: the installer copies only the files it lists.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -26,7 +24,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { lintDeclaration, variantPictureProblems } from "../preflight-rules.mjs";
+import { bareOpens, lintDeclaration, sameLookProblems, variantPictureProblems } from "../preflight-rules.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL = path.join(HERE, "..", "..");
@@ -96,16 +94,51 @@ test("variants of one component that were captured as the same picture are named
   assert.deepEqual(variantPictureProblems(screens, [{ screenId: "nav-a", hash: "h1" }]), [], "a frame with no picture yet is the capture's to report");
 });
 
+test("frames of one canvas that look the same fail, except variants of one screen and a frame that names what it repeats", () => {
+  const screens = [...decl().screens, frame("fixed-a"), frame("fixed-b"), frame("fixed-c"), frame("back", { repeats: "today" })];
+  const [problem, ...rest] = sameLookProblems([["fixed-a", "fixed-b", "fixed-c"]], screens);
+  assert.equal(rest.length, 0);
+  assert.match(problem, /^fixed-a, fixed-b, fixed-c look the same: 3 frames show one picture, so they are one state/);
+  assert.deepEqual(sameLookProblems([["nav-a", "nav-b"]], screens), [], "two variants of one screen are the variants check's to name");
+  assert.deepEqual(sameLookProblems([["today", "back"]], screens), [], "a frame that names the one it repeats passes");
+  assert.equal(sameLookProblems([["today", "nav-a", "nav-b"]], screens).length, 1, "a variant that looks like another screen still fails");
+});
+
+test("repeats names a declared frame other than itself, and lets a deliberate repeat share its address", () => {
+  const problems = (screens) => lintDeclaration(decl({ screens: [...decl().screens, ...screens] })).join("\n");
+  assert.match(problems([frame("back", { repeats: "gone" })]), /back: repeats "gone", which is not a screen this canvas declares/);
+  assert.match(problems([frame("back", { repeats: "back" })]), /back: repeats "back", which is itself/);
+  assert.doesNotMatch(problems([frame("back", { url: "/today", repeats: "today" })]), /one picture twice/);
+  assert.match(problems([frame("again", { url: "/today" })]), /again and today are both \/today/);
+});
+
+test("the same page at its own size is another picture, and two frames at one size are still one", () => {
+  const problems = (screens) => lintDeclaration(decl({ screens: [...decl().screens, ...screens] })).join("\n");
+  assert.doesNotMatch(problems([frame("today-1024", { url: "/today", viewport: { w: 1024, h: 768 } })]), /one picture twice/);
+  assert.match(
+    problems([frame("wide-a", { url: "/today", viewport: { w: 768, h: 1024 } }), frame("wide-b", { url: "/today", viewport: { w: 768, h: 1024 } })]),
+    /wide-b and wide-a are both \/today at 768x1024, so they are one picture twice/,
+  );
+});
+
+test("a frame reached by steps fails only where nothing replays its Open, pinned or not, and the declaration lint stays out of it", () => {
+  const steps = [{ click: "Open" }];
+  const screens = [frame("menu", { route: "/menu", steps }), frame("pinned", { route: "/menu", steps, state: "menu-open" }), frame("plain", { route: "/plain" })];
+  assert.deepEqual(bareOpens(screens, { replays: true }), []);
+  const failed = bareOpens(screens, { replays: false });
+  assert.equal(failed.length, 2);
+  assert.match(failed[0], /^menu: its Open lands on the bare route \/menu while the picture shows a state reached by steps/);
+  assert.match(failed[1], /^pinned: its Open lands on the pinned state "menu-open" of \/menu without its presses/);
+  assert.doesNotMatch(lintDeclaration(decl({ screens: [...decl().screens, frame("menu", { steps })] })).join("\n"), /pin/);
+});
+
 /* ------------------------------------------------------------------ the dump */
 
-/** A `design-canvas/` folder with the tools, the core's variants module and a declaration, and esbuild reachable from it. */
+/** A project whose `design-canvas/` folder holds only a declaration (the tools and the core are the skill's), and esbuild reachable. */
 function canvasFolder(flows) {
   const root = scratch();
   const canvas = path.join(root, "design-canvas");
   mkdirSync(path.join(canvas, "project"), { recursive: true });
-  mkdirSync(path.join(canvas, "core"), { recursive: true });
-  for (const file of readdirSync(TOOL)) if (file.endsWith(".mjs")) copyFileSync(path.join(TOOL, file), path.join(canvas, file));
-  copyFileSync(path.join(SKILL, "core", "variants.ts"), path.join(canvas, "core", "variants.ts"));
   writeFileSync(path.join(canvas, "project", "flows.ts"), flows);
   if (PROJECT) symlinkSync(path.join(PROJECT, "node_modules"), path.join(root, "node_modules"));
   return { root, canvas };
@@ -126,8 +159,8 @@ export const CANVASES: CanvasRegistry = { lab: LAB, other: OTHER };
 `;
 
 needsProject("dump-screens expands variants, so the capture, the preflight and the round all see the frames the canvas draws", () => {
-  const { canvas } = canvasFolder(FLOWS);
-  const out = spawnSync(process.execPath, [path.join(canvas, "dump-screens.mjs"), "--canvas", "lab"], { cwd: path.dirname(canvas), encoding: "utf8" });
+  const { root, canvas } = canvasFolder(FLOWS);
+  const out = spawnSync(process.execPath, [path.join(TOOL, "dump-screens.mjs"), "--canvas", "lab", "--project", root], { cwd: path.dirname(canvas), encoding: "utf8" });
   assert.equal(out.status, 0, out.stderr);
   const dumped = JSON.parse(out.stdout);
   assert.deepEqual(
@@ -141,19 +174,19 @@ needsProject("dump-screens expands variants, so the capture, the preflight and t
 });
 
 needsProject("dump-screens --list names the canvases, and --dir reads another folder's declaration with this folder's rules", () => {
-  const { canvas } = canvasFolder(FLOWS);
+  const { root, canvas } = canvasFolder(FLOWS);
   const elsewhere = scratch();
-  const list = spawnSync(process.execPath, [path.join(canvas, "dump-screens.mjs"), "--list"], { cwd: elsewhere, encoding: "utf8" });
+  const list = spawnSync(process.execPath, [path.join(TOOL, "dump-screens.mjs"), "--list", "--project", root], { cwd: elsewhere, encoding: "utf8" });
   assert.deepEqual(JSON.parse(list.stdout), ["lab", "other"]);
-  /* The skill's own copy (no core/ beside it) reading a project's folder: the installer's way of judging a declaration. */
+  /* The skill's own copy reading a project's folder by `--dir`: the installer's way of judging a declaration. */
   const viaDir = spawnSync(process.execPath, [path.join(TOOL, "dump-screens.mjs"), "--dir", canvas, "--canvas", "lab"], { cwd: path.dirname(canvas), encoding: "utf8" });
   assert.equal(viaDir.status, 0, viaDir.stderr);
   assert.equal(JSON.parse(viaDir.stdout).screens.length, 3, "expanded by the skill's own core/variants.ts");
 });
 
 needsProject("dump-screens names a variants screen it cannot expand in one line, and stops", () => {
-  const { canvas } = canvasFolder(FLOWS.replace('variants: ["chips", "tabs"]', 'variants: ["solo"]'));
-  const out = spawnSync(process.execPath, [path.join(canvas, "dump-screens.mjs"), "--canvas", "lab"], { cwd: path.dirname(canvas), encoding: "utf8" });
+  const { root, canvas } = canvasFolder(FLOWS.replace('variants: ["chips", "tabs"]', 'variants: ["solo"]'));
+  const out = spawnSync(process.execPath, [path.join(TOOL, "dump-screens.mjs"), "--canvas", "lab", "--project", root], { cwd: path.dirname(canvas), encoding: "utf8" });
   assert.equal(out.status, 1);
   assert.match(out.stderr.trim(), /^1 screen\(s\) declare variants that cannot expand: screen "card": variants must hold from 2 to 12 names/);
   assert.equal(out.stderr.trim().split("\n").length, 1);
@@ -168,13 +201,13 @@ export const PLANNER: CanvasDeclaration = {
     { id: "a", label: "A", note: "A", route: "/a", kind: "K" },
     { id: "b", label: "B", note: "B", route: "/b", kind: "K" },
   ], edges: [
-    { from: "a", to: "b", label: "Goes to it" },
-    { from: "b", to: "a", label: "Flips back" },
+    { from: "a", to: "ghost", label: "Goes to it" },
+    { from: "b", to: "nobody", label: "Flips back" },
   ] }],
 };
 export const CANVASES: CanvasRegistry = { planner: PLANNER };
 `;
-const GOOD = BAD.replace('label: "Goes to it"', 'label: "Opens the second", noOrigin: "plain"').replace('label: "Flips back"', 'label: "Opens the first", noOrigin: "plain"');
+const GOOD = BAD.replace('to: "ghost", label: "Goes to it"', 'to: "b", label: "Opens the second", origin: "Second"').replace('to: "nobody", label: "Flips back"', 'to: "a", label: "Opens the first", origin: "First"');
 
 /** A target project: a package.json, esbuild reachable, and a declaration already in `design-canvas/project/`. */
 function target(flows, { installedRules } = {}) {
@@ -190,8 +223,21 @@ function target(flows, { installedRules } = {}) {
        older set that accepts whatever the declaration says. */
     if (installedRules === "same") {
       for (const file of readdirSync(TOOL)) if (file.endsWith(".mjs")) copyFileSync(path.join(TOOL, file), path.join(root, "design-canvas", file));
+      /* The tool's subfolders the rules import, in the same layout. */
+      for (const folder of ["platforms", "lang", "device", "drivers", "owners", "server", "runtime"]) {
+        if (!existsSync(path.join(TOOL, folder))) continue;
+        for (const one of readdirSync(path.join(TOOL, folder), { recursive: true, withFileTypes: true })) {
+          if (!one.isFile()) continue;
+          const to = path.join(root, "design-canvas", path.relative(TOOL, path.join(one.parentPath, one.name)));
+          mkdirSync(path.dirname(to), { recursive: true });
+          copyFileSync(path.join(one.parentPath, one.name), to);
+        }
+      }
+      /* The core modules the rules import (`../core/...` from the tool folder), one folder up from the copied tools as in the skill. */
+      mkdirSync(path.join(root, "core"), { recursive: true });
+      for (const file of readdirSync(path.join(SKILL, "core"))) if (file.endsWith(".mjs")) copyFileSync(path.join(SKILL, "core", file), path.join(root, "core", file));
     } else {
-      writeFileSync(path.join(root, "design-canvas", "preflight-rules.mjs"), "export const lintCopy = () => [];\nexport const lintDeclaration = () => [];\nexport const lintSteps = () => [];\n");
+      writeFileSync(path.join(root, "design-canvas", "preflight-rules.mjs"), "export const lintDeclaration = () => [];\nexport const lintSteps = () => [];\n");
     }
   }
   return root;
@@ -202,30 +248,32 @@ needsProject("an upgrade that will fail the declaration lists every failure as a
   const root = target(BAD, { installedRules: "lenient" });
   const out = install(root);
   assert.equal(out.status, 0, out.stdout + out.stderr);
-  assert.match(out.stdout, /Warning: the new version's declaration checks fail 4 thing\(s\) in this project's declaration that the installed version accepts/);
-  assert.match(out.stdout, /planner\n\s+- flow "f": edge a → b: "Goes to it" does not start with an action or "When"/);
-  assert.match(out.stdout, /edge b → a: "Flips back"/);
+  assert.match(out.stdout, /Warning: the new version's declaration checks fail 2 thing\(s\) in this project's declaration that the installed version accepts/);
+  assert.match(out.stdout, /planner\n\s+- flow "f": edge a → ghost names "ghost", which is no screen on this canvas/);
+  assert.match(out.stdout, /edge b → nobody names "nobody"/);
   assert.match(out.stdout, /Installing anyway/);
-  assert.ok(existsSync(path.join(root, "design-canvas", "core", "variants.ts")));
-  assert.ok(existsSync(path.join(root, "design-canvas", "browser-lifecycle.mjs")));
+  assert.ok(existsSync(path.join(root, "design-canvas", "core", "types.ts")), "the kit the app compiles is written");
+  assert.ok(!existsSync(path.join(root, "design-canvas", "core", "variants.ts")), "and nothing else of the core");
+  assert.ok(!existsSync(path.join(root, "design-canvas", "preflight-rules.mjs")), "the older rules it compared against are moved out");
 });
 
 needsProject("what the installed version already fails is listed and does not block, because the upgrade did not cause it", () => {
   const root = target(BAD, { installedRules: "same" });
   const out = install(root);
   assert.equal(out.status, 0, out.stderr);
-  assert.match(out.stdout, /4 thing\(s\) in the declaration already fail the installed version's checks, so this upgrade did not cause them/);
+  assert.match(out.stdout, /2 thing\(s\) in the declaration already fail the installed version's checks, so this upgrade did not cause them/);
   /* Never followed by a line that says every canvas passes. */
   assert.doesNotMatch(out.stdout, /pass the new version's rules/);
   assert.match(out.stdout, /declaration checks: the new version's rules add nothing to the list above/);
-  assert.ok(existsSync(path.join(root, "design-canvas", "core", "variants.ts")));
+  assert.ok(existsSync(path.join(root, "design-canvas", "rounds", "older-install", "design-canvas", "preflight-rules.mjs.kept")), "the installed rules are kept where the move puts them, compiled by nothing");
+  assert.ok(!existsSync(path.join(root, "design-canvas", "core", "variants.ts")));
 });
 
 needsProject("with no installed rules to compare against, everything the new ones fail counts as new", () => {
   const root = target(BAD);
   const out = install(root);
   assert.equal(out.status, 0, out.stderr);
-  assert.match(out.stdout, /Warning[^\n]*fail[\s\S]*Goes to it/);
+  assert.match(out.stdout, /Warning[^\n]*fail[\s\S]*ghost/);
 });
 
 needsProject("a variants screen the new core cannot expand is one of the things an upgrade warns about", () => {
@@ -243,11 +291,11 @@ needsProject("a declaration that passes installs without a question, and the rec
   const out = install(fresh);
   assert.equal(out.status, 0, out.stderr);
   assert.doesNotMatch(out.stdout, /declaration checks/);
-  assert.ok(existsSync(path.join(fresh, "design-canvas", "live-pass.mjs")));
+  assert.ok(!existsSync(path.join(fresh, "design-canvas", "live-pass.mjs")), "no tool is copied into the project");
 });
 
-needsProject("the design system's lines for agents land in the project's own agent file, once, and a retired tool goes", () => {
-  /* No agent file: none is created, the block is printed with where it belongs, and check-install notes it without failing on it. */
+needsProject("no agent file is written or printed, an old local block goes from the project's own one, and a retired tool goes", () => {
+  /* No agent file: none is created, nothing is printed for one, and check-install says nothing about agent lines. */
   const fresh = target(null);
   mkdirSync(path.join(fresh, "design-canvas", "core", "__tests__"), { recursive: true });
   writeFileSync(path.join(fresh, "design-canvas", "system-knowledge.mjs"), "// retired\n");
@@ -255,34 +303,27 @@ needsProject("the design system's lines for agents land in the project's own age
   writeFileSync(path.join(fresh, "design-canvas", "core", "__tests__", "old.test.ts"), "// shipped once\n");
   const out = install(fresh);
   assert.equal(out.status, 0);
-  const block = readFileSync(path.join(SKILL, "stubs", "agents-block.md"), "utf8").trim();
   assert.ok(!existsSync(path.join(fresh, "CLAUDE.md")) && !existsSync(path.join(fresh, "AGENTS.md")), "no agent file is created");
-  assert.match(out.stdout, /Agent lines: this project has no CLAUDE\.md or AGENTS\.md, so none was written/);
-  assert.ok(out.stdout.includes(block), "the lines are printed to copy");
+  assert.doesNotMatch(out.stdout, /Agent lines|design-canvas:agents/, "and none is printed");
+  assert.ok(!existsSync(path.join(SKILL, "stubs", "agents-block.md")), "the block is retired from the skill");
   const checked = spawnSync(process.execPath, [path.join(SKILL, "scripts", "check-install.mjs"), "--target", fresh], { encoding: "utf8" });
-  assert.match(checked.stdout, /notes:[\s\S]*neither CLAUDE\.md nor AGENTS\.md carries the design system lines/);
-  assert.doesNotMatch(checked.stdout.split("FAILURE")[1] ?? "", /design system lines/, "a missing block is never a failure");
-  assert.ok(!existsSync(path.join(fresh, "design-canvas", "system-knowledge.mjs")), "a tool the skill no longer ships is removed");
+  assert.doesNotMatch(checked.stdout, /CLAUDE\.md|AGENTS\.md|lines for agents/);
+  assert.ok(!existsSync(path.join(fresh, "design-canvas", "system-knowledge.mjs")), "a tool the skill no longer ships moves out");
   assert.ok(!existsSync(path.join(fresh, "design-canvas", "adopt.mjs")), "the hand-run first-delivery step included");
   assert.ok(!existsSync(path.join(fresh, "design-canvas", "core", "__tests__")), "and so is a copy of the core's own tests");
-  /* The project's own AGENTS.md, with its own words: the block goes there, after them, and a second install changes nothing. */
+  assert.ok(existsSync(path.join(fresh, "design-canvas", "rounds", "older-install", "design-canvas", "adopt.mjs.kept")), "each kept first, compiled by nothing");
+  /* The project's own AGENTS.md with an older install's local block after its own words: the block goes, the words stay. */
   const own = target(null);
-  writeFileSync(path.join(own, "AGENTS.md"), "# Our rules\n\nUse tabs.\n");
+  const words = "# Our rules\n\nUse tabs.\n";
+  writeFileSync(path.join(own, "AGENTS.md"), `${words}<!-- design-canvas:local begin -->\n\n<!-- design-canvas:agents. old -->\n1. old\n<!-- /design-canvas:agents -->\n<!-- design-canvas:local end -->\n`);
   install(own);
+  assert.equal(readFileSync(path.join(own, "AGENTS.md"), "utf8"), words, "the project's own lines, byte for byte");
   install(own);
-  const text = readFileSync(path.join(own, "AGENTS.md"), "utf8");
-  assert.ok(text.startsWith("# Our rules\n\nUse tabs.\n"), "the project's own lines are kept");
-  assert.equal(text.split("<!-- design-canvas:agents").length, 2, "one block, however many installs");
+  assert.equal(readFileSync(path.join(own, "AGENTS.md"), "utf8"), words, "a second install changes nothing");
   assert.ok(!existsSync(path.join(own, "CLAUDE.md")), "no second agent file");
-  assert.match(text, /<!-- design-canvas:local begin -->\n\n<!-- design-canvas:agents/, "a local block: no commit carries it");
-  /* The block stays on this machine by design, so an agent file git ignores is nothing to say. */
-  const checkOwn = () => spawnSync(process.execPath, [path.join(SKILL, "scripts", "check-install.mjs"), "--target", own], { encoding: "utf8" }).stdout;
-  execFileSync("git", ["init", "-q", own]);
-  writeFileSync(path.join(own, ".gitignore"), "AGENTS.md\n");
-  assert.doesNotMatch(checkOwn(), /git ignores AGENTS\.md/);
 });
 
-test("every module a shipped tool imports is a file in tool/, which the installer copies whole, so an install is never half done", () => {
+test("every module a tool imports is a file in tool/, where every tool runs from", () => {
   const missing = [];
   for (const file of readdirSync(TOOL)) {
     if (!file.endsWith(".mjs")) continue;
@@ -295,7 +336,7 @@ test("every module a shipped tool imports is a file in tool/, which the installe
 
 needsProject("the shipped starter declaration passes the version's own checks: the install's declaration checks and the preflight", () => {
   const root = target(readFileSync(path.join(SKILL, "stubs", "project-flows.starter.ts"), "utf8"), { installedRules: "lenient" });
-  const out = install(root, "--checks", "no");
+  const out = install(root);
   assert.equal(out.status, 0, out.stdout + out.stderr);
   assert.match(out.stdout, /declaration checks: 1 canvas\(es\) pass the new version's rules/);
   /* The pages the starter names exist in this project; a missing one is named by the preflight. */
@@ -303,10 +344,10 @@ needsProject("the shipped starter declaration passes the version's own checks: t
     mkdirSync(path.dirname(path.join(root, page)), { recursive: true });
     writeFileSync(path.join(root, page), "export default function Page() { return null; }\n");
   }
-  const preflight = spawnSync(process.execPath, [path.join(root, "design-canvas", "preflight.mjs"), "--canvas", "main"], { cwd: root, encoding: "utf8" });
+  const preflight = spawnSync(process.execPath, [path.join(TOOL, "preflight.mjs"), "--canvas", "main", "--project", root], { cwd: root, encoding: "utf8" });
   assert.match(preflight.stdout, /PREFLIGHT PASS\s*$/, preflight.stdout + preflight.stderr);
   rmSync(path.join(root, "app", "second", "page.tsx"));
-  const missing = spawnSync(process.execPath, [path.join(root, "design-canvas", "preflight.mjs"), "--canvas", "main"], { cwd: root, encoding: "utf8" });
+  const missing = spawnSync(process.execPath, [path.join(TOOL, "preflight.mjs"), "--canvas", "main", "--project", root], { cwd: root, encoding: "utf8" });
   assert.match(missing.stdout, /names the file app\/second\/page\.tsx and there is no such file/, missing.stdout + missing.stderr);
   assert.match(missing.stdout, /PREFLIGHT FAIL/);
   /* And it is still recognized as the starter, so check-install says to replace it. */

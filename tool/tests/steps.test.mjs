@@ -1,24 +1,31 @@
 /**
- * Tests for the three step types and the selector targets added to `steps.mjs` (hover, scroll, waitFor, `css=`, `nth: -1`) and
- * for the typed error a step that cannot be done is thrown as. The five original types are held by `round.test.mjs`.
+ * Tests for the hover, scroll and waitFor steps and the selector targets (`css=`, `nth: -1`) of `steps.mjs`, and for the typed
+ * error a step that cannot be done is thrown as. The other step types are held by `round.test.mjs`.
  *
  *   node --test tool/tests/steps.test.mjs
  *
- * Everything above the last heading needs no browser. The tests under "in a browser" need Playwright, which a project carries
- * and the skill does not: point CANVAS_TEST_PROJECT at a project that has it and they run; without it they are skipped, by name.
+ * The tests named "in a browser" need Playwright, which a project carries and the skill does not: point CANVAS_TEST_PROJECT at
+ * a project that has it and they run; without it they are skipped, by name.
  *
  *   CANVAS_TEST_PROJECT=/path/to/project node --test tool/tests/steps.test.mjs
- *
- * NOT INSTALLED into a project: the installer copies only the files it lists.
  */
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
 
-import { MAX_STEPS, STEP_TYPES, SURFACE_TEXT, StepError, WAIT_FOR_MAX_SECONDS, WAIT_FOR_SECONDS, describeStep, describeSteps, isCssTarget, parseSteps, readSurfaceText, runSteps } from "../steps.mjs";
+import { CANVAS_MARKERS, FIRST_STEP_MS, MARKER_REMEDY, slotlessText, MAX_STEPS, STEP_TYPES, SURFACE_TEXT, StepError, WAIT_FOR_MAX_SECONDS, WAIT_FOR_SECONDS, describeStep, describeSteps, fleetingProblem, isCssTarget, keepsPointer, markerClaim, markersIn, parseSteps, pointerAway, readSurfaceText, runSteps } from "../steps.mjs";
 
 /* ------------------------------------------------------------------ the declaration */
+
+test("fleeting holds the moment after the last step, so a frame with no steps is refused, and only true or nothing is a value", () => {
+  assert.equal(fleetingProblem({ id: "a", steps: [{ click: "Copy" }] }), null);
+  assert.equal(fleetingProblem({ id: "a", fleeting: true, steps: [{ click: "Copy" }] }), null);
+  assert.equal(fleetingProblem({ id: "a", fleeting: false }), null);
+  assert.match(fleetingProblem({ id: "a", fleeting: true }), /^a: fleeting holds the moment right after the last step, and this frame has no steps/);
+  assert.match(fleetingProblem({ id: "a", fleeting: true, steps: [] }), /no steps/);
+  assert.equal(fleetingProblem({ id: "a", fleeting: "yes", steps: [{ click: "Copy" }] }), "a: fleeting is true or left out");
+});
 
 test("there are eight step types, the original five first", () => {
   assert.deepEqual(STEP_TYPES, ["click", "fill", "press", "waitText", "closeWelcome", "hover", "scroll", "waitFor"]);
@@ -88,6 +95,65 @@ test("the cap of twelve counts every type, the new ones included", () => {
   assert.throws(() => parseSteps([...twelve, { hover: "css=#y" }], "s"), /13 steps is a script/);
 });
 
+test("a target with another Playwright engine prefix is refused, since it would be read as a name no control has", () => {
+  assert.throws(
+    () => parseSteps([{ waitFor: "text=Capture" }], "s"),
+    (error) => {
+      assert.equal(
+        error.message,
+        's: steps[0] waitFor "text=Capture" uses Playwright\'s text= engine, which steps do not read: a target is a control\'s exact accessible name or css=<selector>. ' +
+          'To wait for words use { "waitText": "Capture" }; for a control use { "waitFor": "Capture" }',
+      );
+      return true;
+    },
+  );
+  assert.throws(() => parseSteps([{ click: "role=button" }], "s"), /steps\[0\] click "role=button" uses Playwright's role= engine/);
+  assert.throws(() => parseSteps([{ click: "A" }, { press: "Enter", on: "xpath=//x" }], "s"), /steps\[1\] press\.on "xpath=\/\/x" uses Playwright's xpath= engine/);
+  assert.throws(() => parseSteps([{ hover: "id=save" }], "s"), /hover "id=save" uses Playwright's id= engine/);
+  assert.throws(() => parseSteps([{ scroll: "data-testid=list" }], "s"), /data-testid= engine/);
+  assert.throws(() => parseSteps([{ fill: "internal:label=Guests", with: "2" }], "s"), /internal:label= engine/);
+  assert.throws(() => parseSteps([{ closeWelcome: "text=Got it" }], "s"), /closeWelcome "text=Got it" uses Playwright's text= engine/);
+  /* The hint names the words without the quotes Playwright's quoted text= form wraps them in, and an empty one says "the words". */
+  const hint = (target) => {
+    try {
+      parseSteps([{ waitFor: target }], "s");
+    } catch (error) {
+      return error.message.slice(error.message.indexOf("To wait for words"));
+    }
+    return null;
+  };
+  assert.equal(hint('text="Capture"'), 'To wait for words use { "waitText": "Capture" }; for a control use { "waitFor": "Capture" }');
+  assert.equal(hint("text='Save it'"), 'To wait for words use { "waitText": "Save it" }; for a control use { "waitFor": "Save it" }');
+  assert.equal(hint('text=""'), 'To wait for words use { "waitText": "the words" }; for a control use { "waitFor": "the words" }');
+  /* Words to wait for are text, whatever they start with, and a plain name with "=" in it is still a name. */
+  assert.doesNotThrow(() => parseSteps([{ waitText: "text=x" }, { click: "a=b" }, { waitFor: "Width=100%" }, { press: "Enter", on: "x=y" }], "s"));
+});
+
+test("a selector written without css= is refused with the css= hint; names that only look a little like one still pass", () => {
+  assert.throws(
+    () => parseSteps([{ click: "[data-testid=go]" }], "s"),
+    (error) => {
+      assert.equal(
+        error.message,
+        's: steps[0] click "[data-testid=go]" is a selector without css=, so it would be read as a control\'s exact accessible name and never found. ' +
+          'Write it as "css=<selector>" ("nth" picks the n-th match); to wait for words use { "waitText": "<the words>" }',
+      );
+      return true;
+    },
+  );
+  assert.throws(() => parseSteps([{ hover: 'button:has-text("Go")' }], "s"), /hover "button:has-text\("Go"\)" is a selector without css=/);
+  assert.throws(() => parseSteps([{ click: "Capture >> nth=1" }], "s"), /click "Capture >> nth=1" is a selector without css=/);
+  assert.throws(() => parseSteps([{ click: "A" }, { press: "Enter", on: "[name=email]" }], "s"), /steps\[1\] press\.on "\[name=email\]" is a selector without css=/);
+  assert.throws(() => parseSteps([{ waitFor: "[role=dialog] :text-is(\"Done\")" }], "s"), /is a selector without css=/);
+  /* Real names: a leading "#", a bracketed word, an arrow pair, and the same selectors behind css=. */
+  assert.doesNotThrow(() =>
+    parseSteps(
+      [{ click: "#general" }, { click: "#1 Pick" }, { click: "[Beta] Reports" }, { click: "Next >>" }, { click: "Back >> Home" }, { waitText: "[data-testid=go]" }, { click: "css=[data-testid=go]" }, { hover: 'css=button:has-text("Go")' }],
+      "s",
+    ),
+  );
+});
+
 test("describeStep reads the new types as what a person does", () => {
   assert.equal(describeStep({ hover: "Add Photo" }), 'hover "Add Photo"');
   assert.equal(describeStep({ scroll: "css=#panel" }), 'scroll "css=#panel"');
@@ -109,6 +175,53 @@ test("a StepError carries why and where, and is an Error", () => {
 /* ------------------------------------------------------------------ in a browser */
 
 const project = process.env.CANVAS_TEST_PROJECT;
+test("the canvas's own markers are found in a page's text and named in the claim a frame showing them fails", () => {
+  assert.deepEqual(CANVAS_MARKERS, ["design-canvas:local", "design-canvas:bespoke", "design-canvas:handoff", "CanvasSlot"]);
+  assert.deepEqual(markersIn("A card\n/* design-canvas:local */"), ["design-canvas:local"]);
+  assert.deepEqual(markersIn("design canvas, local"), []);
+  assert.match(markerClaim(["design-canvas:local"]), /it shows "design-canvas:local"/);
+  assert.equal(FIRST_STEP_MS, 25_000);
+});
+
+test("a word the frame's own expect names is one the page is declared to show, and the remedy says so", () => {
+  const page = "How the canvas works\nA slot line ends with design-canvas:local\nCanvasSlot wraps the element";
+  assert.deepEqual(markersIn(page), ["design-canvas:local", "CanvasSlot"]);
+  assert.deepEqual(markersIn(page, ["A slot line ends with design-canvas:local"]), ["CanvasSlot"], "only the word the claim names is allowed");
+  assert.deepEqual(markersIn(page, "CanvasSlot wraps the element"), ["design-canvas:local"], "a single expect string counts too");
+  assert.deepEqual(markersIn(page, ["design-canvas:local", "CanvasSlot"]), []);
+  assert.match(MARKER_REMEDY, /names them in the frame's expect/);
+  assert.match(markerClaim(["CanvasSlot"]), /names them in the frame's expect/);
+});
+
+test("a file's text as frames that ask for no option draw it: slot tags and their marker comments go, their props stay", () => {
+  const slot = "Canvas" + "Slot";
+  const local = "design-canvas" + ":local";
+  const plain = ["export const Card = () => (", "  <section>", "    <div>A card</div>", "  </section>", ");"];
+  const slotted = (open, close = `    </${slot}>{/* ${local} */}`) => [
+    `import { ${slot} } from "@/design-canvas/project/canvas-slot"; // ${local}`,
+    plain[0],
+    plain[1],
+    open,
+    `  ${plain[2]}`,
+    close,
+    plain[3],
+    plain[4],
+  ].join("\n");
+  const bare = slotlessText(plain.join("\n"));
+  /* The tags, the name and the marker comments draw nothing on a frame that asks for no option. */
+  assert.equal(slotlessText(slotted(`    <${slot} name="fix/q"> {/* ${local} */}`)), bare);
+  assert.equal(slotlessText(slotted(`    <${slot} name={"fix/other"}>`)), bare, "another name is the same picture");
+  /* Props run on every render: they stay, so a change to them reaches every frame. */
+  const withProps = slotlessText(slotted(`    <${slot} name="fix/q" props={{ first: items[0].id }}> {/* ${local} */}`));
+  assert.notEqual(withProps, bare);
+  assert.match(withProps, /^slot props=\{\{ first: items\[0\]\.id \}\}$/m);
+  assert.notEqual(slotlessText(slotted(`    <${slot} name="fix/q" props={{ first: items.at(-1).id }}> {/* ${local} */}`)), withProps);
+  /* A bare comment after a tag is text the page prints: that line is no slot line and stays. */
+  assert.notEqual(slotlessText(slotted(`    <${slot} name="fix/q"> {/* ${local} */}`, `    </${slot}> /* ${local} */`)), bare);
+  /* A line that only mentions the slot is the app's own line. */
+  assert.match(slotlessText(`const help = "Wrap it in ${slot}";`), new RegExp(`Wrap it in ${slot}`));
+});
+
 let chromium = null;
 if (project) {
   try {
@@ -119,7 +232,7 @@ if (project) {
 }
 const inBrowser = chromium ? {} : { skip: "set CANVAS_TEST_PROJECT to a project that has playwright to run the browser tests" };
 
-/** One page with everything the new steps need: test ids, a hover reveal, a late element, two scrollers. */
+/** One page with everything these steps need: test ids, a hover reveal, a late element, two scrollers. */
 const PAGE = `<body style="margin:0;font:14px sans-serif">
   <style>
     .reveal { display: none } .host:hover .reveal { display: block }
@@ -176,7 +289,7 @@ test("in a browser: a step that cannot be done is a StepError that names the ste
       assert.ok(error instanceof StepError);
       assert.equal(error.kind, "missing");
       assert.equal(error.step, 2);
-      assert.match(error.message, /^step 2 \(click "css=\[data-testid=nothing-here\]"\): no visible element matching css=\[data-testid=nothing-here\]$/);
+      assert.match(error.message, /^step 2 \(click "css=\[data-testid=nothing-here\]"\): no visible element matching css=\[data-testid=nothing-here\]\. Matches: 0 in the page$/);
       return true;
     });
     assert.equal(await page.locator("#out").innerText(), "pressed 0", "the third step was never pressed");
@@ -200,6 +313,29 @@ test("in a browser: hover leaves the pointer on the target, so a hover state is 
     /* By accessible name, with a role: the first-class way. */
     await runSteps(page, parseSteps([{ hover: "Row", nth: 0 }]), {});
     assert.equal(await page.locator("[data-testid=revealed]").isVisible(), false, "the pointer moved off the host");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("only a last hover step keeps the pointer for the picture", () => {
+  assert.equal(keepsPointer(undefined), false);
+  assert.equal(keepsPointer([]), false);
+  assert.equal(keepsPointer([{ click: "Open" }]), false);
+  assert.equal(keepsPointer([{ hover: "Row" }, { click: "Open" }]), false);
+  assert.equal(keepsPointer([{ click: "Open" }, { hover: "Row" }]), true);
+});
+
+test("in a browser: after a press, the pointer leaves the page and the pressed control loses its hover state", inBrowser, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(PAGE);
+    await runSteps(page, parseSteps([{ hover: "css=[data-testid=host]" }]), {});
+    assert.equal(await page.locator("[data-testid=revealed]").isVisible(), true);
+    await pointerAway(page);
+    assert.equal(await page.locator("[data-testid=revealed]").isVisible(), false, "nothing is under the pointer any more");
+    assert.equal(await page.evaluate(() => document.querySelectorAll(":hover").length), 0);
   } finally {
     await browser.close();
   }
@@ -250,7 +386,7 @@ test("in a browser: waitFor waits for an element, and gives up at its own second
     await assert.rejects(runSteps(page, [{ waitFor: "css=[data-testid=never]", seconds: 1 }], {}), (error) => {
       assert.ok(error instanceof StepError);
       assert.equal(error.kind, "missing");
-      assert.match(error.message, /^step 1 \(waitFor "css=\[data-testid=never\]" for up to 1s\): no visible element matching css=\[data-testid=never\] within 1s$/);
+      assert.match(error.message, /^step 1 \(waitFor "css=\[data-testid=never\]" for up to 1s\): no visible element matching css=\[data-testid=never\] within 1s\. Matches: 0 in the page$/);
       return true;
     });
     assert.ok(Date.now() - giveUpAt < 4000, "one second means about one second");
@@ -261,9 +397,42 @@ test("in a browser: waitFor waits for an element, and gives up at its own second
   }
 });
 
+test("in a browser: a target that never shows says what the page had: hidden matches and why, and matches inside an iframe", inBrowser, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(
+      `<body><div data-testid="zero" style="width:0;height:0;overflow:hidden"></div>` +
+        `<button style="display:none">Hidden Save</button><button style="visibility:hidden">Ghost Save</button>` +
+        `<iframe srcdoc="<video></video><p>inside</p>"></iframe></body>`,
+    );
+    await page.frames()[1]?.waitForLoadState();
+    const failure = async (steps) => {
+      let message = "";
+      await assert.rejects(runSteps(page, parseSteps(steps), {}), (error) => {
+        assert.ok(error instanceof StepError);
+        assert.equal(error.kind, "missing");
+        message = error.message;
+        return true;
+      });
+      return message;
+    };
+    assert.match(
+      await failure([{ waitFor: "css=video", seconds: 1 }]),
+      /^step 1 \(waitFor "css=video" for up to 1s\): no visible element matching css=video within 1s\. Matches: 0 in the page, 1 inside an iframe; steps read the main frame only$/,
+    );
+    assert.match(await failure([{ waitFor: "css=[data-testid=zero]", seconds: 1 }]), /\. Matches: 1 in the page, 1 hidden \(zero size 0x0\)$/);
+    /* A name lookup counts what the accessibility tree leaves out, and says why. */
+    assert.match(await failure([{ waitFor: "Hidden Save", seconds: 1 }]), /\. Matches: 1 in the page, 1 hidden \(display none\)$/);
+    assert.match(await failure([{ waitFor: "Ghost Save", seconds: 1 }]), /\. Matches: 1 in the page, 1 hidden \(visibility hidden\)$/);
+  } finally {
+    await browser.close();
+  }
+});
+
 /* ------------------------------------------------------------------ the open surface, with menus portalled beside a dialog */
 
-/** The reader as it was before menus were read, kept here so the no-dialog case can be held to it exactly. */
+/** A reader of open dialogs alone, blind to menus: the reference the no-dialog cases must match exactly. */
 const DIALOGS_ONLY = () => {
   const open = Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"]')).filter((el) => {
     if (el.getAttribute("aria-hidden") === "true") return false;
@@ -286,27 +455,27 @@ test("in a browser: a menu open over a dialog, modal or not, is part of the surf
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
-    /* A NON-MODAL MENU OVER A DIALOG: the dialog stays open, the menu sits beside it in the body. The old reader read the dialog alone. */
+    /* A non-modal menu over a dialog: the dialog stays open, the menu sits beside it in the body. */
     const over = await surfaceOf(page, `${DIALOG()}${MENU}`);
     assert.match(over.now, /Task details/);
     assert.match(over.now, /Archive task/, "the menu's items are on the surface");
     assert.ok(!/Tasks list behind|Viewed/.test(over.now), "the page behind the scrim is still not evidence");
     assert.ok(!/Archive task/.test(over.before), "the reader before this change could not see the menu: every claim on it failed");
     assert.equal(await readSurfaceText(page), `${over.now}\n`, "the steps read through the same function");
-    /* A MODAL MENU OVER A DIALOG (Radix hides everything else, the dialog included, with aria-hidden): the dialog and the menu,
-       not the page behind. The reader before this change fell back to the whole body here. */
+    /* A modal menu over a dialog (Radix hides everything else, the dialog included, with aria-hidden): the dialog and the menu,
+       not the page behind. A dialogs-only reader falls back to the whole body here. */
     const modal = await surfaceOf(page, `${DIALOG('aria-hidden="true"')}${MENU}`);
     assert.match(modal.now, /Task details/, "the dialog the menu hid is still the surface");
     assert.match(modal.now, /Archive task/, "and the menu in front of it");
     assert.ok(!/Tasks list behind|Viewed/.test(modal.now), "the page behind the dialog is not evidence");
-    assert.equal(modal.before, modal.body, "the old reader read the whole body, page behind included");
-    /* A dialog hidden with nothing floating over it reads the body, exactly as before. */
+    assert.equal(modal.before, modal.body, "a dialogs-only reader reads the whole body, page behind included");
+    /* A dialog hidden with nothing floating over it reads the body, as a dialogs-only reader does. */
     const hiddenAlone = await surfaceOf(page, DIALOG('aria-hidden="true"'));
     assert.equal(hiddenAlone.now, hiddenAlone.before);
-    /* A LIST THAT IS PART OF THE PAGE BEHIND (not floating) stays behind the scrim. */
+    /* A list that is part of the page behind (not floating) stays behind the scrim. */
     const behind = await surfaceOf(page, `<ul role="listbox"><li role="option">Filter chip Viewed</li></ul>${DIALOG()}`);
     assert.ok(!/Filter chip Viewed/.test(behind.now), "a list in the page behind is not a layer in front");
-    /* A MENU INSIDE THE DIALOG is in the dialog's text already and is not read twice. */
+    /* A menu inside the dialog is in the dialog's text already and is not read twice. */
     const inside = await surfaceOf(page, DIALOG().replace("</div>", `${MENU.replace("position:fixed", "position:absolute")}</div>`));
     assert.equal(inside.now.match(/Archive task/g)?.length, 1);
     assert.equal(inside.now, inside.before);
@@ -315,16 +484,32 @@ test("in a browser: a menu open over a dialog, modal or not, is part of the surf
   }
 });
 
-test("in a browser: with no dialog open the surface is the body, exactly as before, a menu over the plain page included", inBrowser, async () => {
+test("in a browser: with no dialog open the surface is the body, as a dialogs-only reader reads it, a menu over the plain page included", inBrowser, async () => {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
     const plain = await surfaceOf(page, MENU);
-    assert.equal(plain.now, plain.before, "byte for byte the reader it replaced");
+    assert.equal(plain.now, plain.before, "byte for byte what a dialogs-only reader reads");
     assert.equal(plain.now, plain.body);
     assert.match(plain.now, /Tasks list behind[\s\S]*Archive task/);
     const empty = await surfaceOf(page, "");
     assert.equal(empty.now, empty.before);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("in a browser: the first step waits up to 25 seconds for a page still arriving, a later one keeps 15", { ...inBrowser, timeout: 120_000 }, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const late = (ms) => page.setContent(`<p>Here</p><script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", "<p>Arrived</p>"), ${ms})</script>`);
+    await late(17_000);
+    const started = Date.now();
+    await runSteps(page, [{ waitText: "Arrived" }]);
+    assert.ok(Date.now() - started >= 16_000, "the first step waited past 15 seconds and passed");
+    await late(17_000);
+    await assert.rejects(runSteps(page, [{ waitText: "Here" }, { waitText: "Arrived" }]), /step 2 \(waitText "Arrived"\): "Arrived" never appeared on the open surface within 15s/);
   } finally {
     await browser.close();
   }

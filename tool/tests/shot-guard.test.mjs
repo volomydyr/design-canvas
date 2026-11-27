@@ -4,8 +4,6 @@
  * module), and the capture run with the guard on real pages is in `capture-network.test.mjs`.
  *
  *   node --test tool/tests/shot-guard.test.mjs
- *
- * NOT INSTALLED into a project: the installer copies only the files it lists.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";

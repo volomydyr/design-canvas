@@ -1,0 +1,27 @@
+{
+  "canvas": "settings",
+  "files": [
+    {
+      "from": "explore/settings/map.json",
+      "to": "design-canvas/project/explore/settings/map.json"
+    },
+    {
+      "from": "explore/settings/plan/1-meter.swift",
+      "to": "design-canvas/project/explore/settings/plan/1-meter.swift"
+    },
+    {
+      "from": "explore/settings/plan/2-quiet.swift",
+      "to": "design-canvas/project/explore/settings/plan/2-quiet.swift"
+    }
+  ],
+  "slots": [
+    {
+      "file": "UIKitSettings/Settings/SettingsViewController.swift",
+      "find": "tableView.tableHeaderView = banner",
+      "lines": [
+        "tableView.tableHeaderView = banner",
+        "tableView.tableHeaderView = CanvasSlotView(\"settings/plan\", props: [\"used\": 2, \"limit\": 5], content: banner) // design-canvas:local"
+      ]
+    }
+  ]
+}

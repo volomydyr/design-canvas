@@ -1,0 +1,7 @@
+name: flutter_app
+environment:
+  sdk: ^3.9.0
+dependencies:
+  flutter:
+    sdk: flutter
+  go_router: ^16.0.0

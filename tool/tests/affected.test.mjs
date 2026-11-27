@@ -5,8 +5,6 @@
  *
  * A small graph on disk, walked by the real import walk: a shell every frame draws, two pages with two states each, a row
  * component two of the pages share, a badge three pages share, and a second canvas that draws the badge too.
- *
- * NOT INSTALLED into a project.
  */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -14,7 +12,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { alsoAffected, CAP, closuresOf, filesUsedFrom, formatAffected, framesOf, linesForComments, shellByCanvas, shellFiles } from "../affected.mjs";
+import { alsoAffected, CAP, closuresOf, filesUsedFrom, formatAffected, framesOf, linesForComments, shellByCanvas, shellFiles, slotChangedSince } from "../affected.mjs";
+import { toolCommand } from "../project-root.mjs";
 
 const made = [];
 after(() => {
@@ -62,7 +61,6 @@ const MAIN = {
         { id: "settings-saved", route: "/settings?saved=1", label: "Settings, saved", source: ["app/settings/page.tsx"] },
         { id: "help", route: "/help", label: "Help", source: ["app/help/page.tsx"] },
         { id: "about", route: "/list", label: "About", explain: true, source: ["app/list/page.tsx"] },
-        { id: "old", route: "/list", label: "Old", still: true, source: ["app/list/page.tsx"] },
       ],
     },
   ],
@@ -77,7 +75,7 @@ function graph() {
   return { root, frames, closures, shell: shellFiles(frames, closures) };
 }
 
-test("frames are the screens drawn from code, on every tab, with explanations and stills left out", () => {
+test("frames are the screens drawn from code, on every tab, with explanations left out", () => {
   const { frames } = graph();
   assert.deepEqual(
     frames.map((frame) => frame.key),
@@ -172,13 +170,13 @@ test("the list is capped, and the rest is counted in one line", () => {
   assert.equal(result.groups.length, CAP + 2);
   const lines = formatAffected(result, { canvas: "main", root });
   assert.equal(lines.length, CAP + 1);
-  assert.equal(lines.at(-1), "  2 more shared file group(s), reaching 2 frame(s): node design-canvas/affected.mjs --canvas main --all lists them");
+  assert.equal(lines.at(-1), `  2 more shared file group(s), reaching 2 frame(s): ${toolCommand("affected.mjs")} --canvas main --all lists them`);
   assert.equal(formatAffected(result, { canvas: "main", root, all: true }).length, CAP + 2);
   /* Under a comment (drain.mjs --list prints these lines too) the advice is the exact affected.mjs command for that comment,
      never a bare --all, which drain.mjs reads as "consume every comment". */
   const graph = { root, frames, closures, shell: undefined };
   const forComment = linesForComments([{ id: "c4", screenId: "hub" }], { canvas: "main", graph }).get("c4");
-  assert.equal(forComment.at(-1), "  2 more shared file group(s), reaching 2 frame(s): node design-canvas/affected.mjs --canvas main --ids c4 --all lists them");
+  assert.equal(forComment.at(-1), `  2 more shared file group(s), reaching 2 frame(s): ${toolCommand("affected.mjs")} --canvas main --ids c4 --all lists them`);
   const forScreen = linesForComments([{ id: "hub", screenId: "hub" }], { canvas: "main", graph, screen: true }).get("hub");
   assert.match(forScreen.at(-1), /affected\.mjs --canvas main --screen hub --all lists them$/);
   for (const line of [...forComment, ...forScreen]) assert.doesNotMatch(line, /: --all/);
@@ -246,4 +244,56 @@ test("a file that is shell level on one canvas is an ordinary shared part on ano
   assert.deepEqual(result.shell, { files: ["components/pill.tsx"], frames: 3, of: 7 }, "and said once where it is");
   /* A plain set still means shell level everywhere. */
   assert.deepEqual(alsoAffected({ target: "a/a0", frames, closures, shell: shellFiles(frames, closures) }).groups, []);
+});
+
+test("a note on an exploration option names only the frames drawn from its option file; the page it sits in waits until that page changes", () => {
+  const option = (name) => `design-canvas/project/explore/main/q/${name}.tsx`;
+  const root = project({ ...FILES, [option("1-cards")]: component("Cards", ["@/components/badge"]), [option("2-table")]: component("Table") });
+  const slotted = (id, file, state = "") => ({ id, route: `/list?explore=main/q/${file}${state}`, label: id, source: [option(file), "app/list/page.tsx"] });
+  const decl = {
+    ...MAIN,
+    explorations: [{ id: "q", screens: [slotted("q-1-cards", "1-cards"), slotted("q-1-cards-loading", "1-cards", "&state=loading"), slotted("q-2-table", "2-table")] }],
+  };
+  const frames = framesOf("main", decl);
+  const closures = closuresOf(frames, root);
+  const shell = shellByCanvas(frames, closures);
+  assert.equal(frames.find((frame) => frame.id === "q-1-cards").option, option("1-cards"));
+  assert.equal(frames.find((frame) => frame.id === "q-1-cards").slot, "app/list/page.tsx");
+
+  /* The page file has not changed since the option was photographed: only the option's own other state. */
+  const held = alsoAffected({ target: "main/q-1-cards", frames, closures, shell });
+  assert.deepEqual(held.samePage, []);
+  assert.deepEqual(held.groups, [{ files: [option("1-cards")], frames: ["main/q-1-cards-loading"] }]);
+  assert.equal(held.shell, null);
+  const lines = formatAffected(held, { canvas: "main", root });
+  assert.ok(lines.some((line) => /q-1-cards-loading/.test(line)));
+  assert.ok(lines.at(-1).includes("the page it sits in (app/list/page.tsx) is listed only once that file changes"));
+  assert.ok(!lines.some((line) => /list-empty|detail|report/.test(line)), "no frame of the page or of the parts it shares");
+  const alone = formatAffected(alsoAffected({ target: "main/q-2-table", frames, closures, shell }), { canvas: "main", root });
+  assert.equal(alone[0], "  nothing else: no other frame is drawn from its option file");
+
+  /* Once the page file changed after the picture, its frames are listed as well, after the option's own. */
+  const changed = alsoAffected({ target: "main/q-1-cards", frames, closures, shell, slotChanged: () => true });
+  assert.deepEqual(changed.groups[0], { files: [option("1-cards")], frames: ["main/q-1-cards-loading"] });
+  assert.ok(changed.samePage.includes("main/list") && changed.samePage.includes("main/q-2-table"));
+  assert.equal(changed.slotHeld, undefined);
+});
+
+test("slotChangedSince compares the page file's time with the option frame's last picture", () => {
+  const root = project({ ...FILES, "design-canvas/project/explore/main/q/1-cards.tsx": component("Cards") });
+  const frames = framesOf("main", {
+    flows: [],
+    explorations: [{ id: "q", screens: [{ id: "q-1-cards", route: "/list?explore=main/q/1-cards", source: ["design-canvas/project/explore/main/q/1-cards.tsx", "app/list/page.tsx"] }] }],
+  });
+  const canvasDir = path.join(root, "design-canvas");
+  const manifest = (at) => {
+    mkdirSync(path.join(canvasDir, "shots", "main"), { recursive: true });
+    writeFileSync(path.join(canvasDir, "shots", "main", "manifest.json"), JSON.stringify({ shots: [{ screenId: "q-1-cards", capturedAt: at }] }));
+  };
+  manifest(new Date(Date.now() + 60_000).toISOString());
+  assert.equal(slotChangedSince(canvasDir, root, frames)("main/q-1-cards"), false, "photographed after the page file was written");
+  manifest(new Date(Date.now() - 60_000).toISOString());
+  assert.equal(slotChangedSince(canvasDir, root, frames)("main/q-1-cards"), true, "the page file is newer than the picture");
+  rmSync(path.join(canvasDir, "shots"), { recursive: true });
+  assert.equal(slotChangedSince(canvasDir, root, frames)("main/q-1-cards"), false, "no picture yet");
 });

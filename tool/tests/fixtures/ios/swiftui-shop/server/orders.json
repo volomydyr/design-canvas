@@ -1,0 +1,29 @@
+[
+  {
+    "id": 1,
+    "number": "1001",
+    "placedOn": "March 3",
+    "status": "Delivered",
+    "items": [
+      { "id": 1, "name": "Coffee beans", "quantity": 2, "price": 14 },
+      { "id": 2, "name": "Paper filters", "quantity": 1, "price": 4.5 }
+    ]
+  },
+  {
+    "id": 2,
+    "number": "1002",
+    "placedOn": "March 9",
+    "status": "Shipped",
+    "items": [{ "id": 3, "name": "Ceramic mug", "quantity": 1, "price": 12 }]
+  },
+  {
+    "id": 3,
+    "number": "1003",
+    "placedOn": "March 12",
+    "status": "Processing",
+    "items": [
+      { "id": 4, "name": "Tea sampler", "quantity": 1, "price": 18 },
+      { "id": 5, "name": "Honey jar", "quantity": 2, "price": 7.25 }
+    ]
+  }
+]

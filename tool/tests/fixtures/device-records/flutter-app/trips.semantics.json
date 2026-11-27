@@ -1,0 +1,19 @@
+{
+  "route": "/trips",
+  "nodes": [
+    { "id": 0, "parent": null, "identifier": "", "label": "", "value": "", "hint": "", "rect": [0, 0, 402, 874], "flags": [], "actions": [], "role": "none" },
+    { "id": 1, "parent": 0, "identifier": "", "label": "", "value": "", "hint": "", "rect": [0, 0, 402, 874], "flags": ["scopesRoute"], "actions": [], "role": "none", "scope": "page", "route": 1 },
+    { "id": 2, "parent": 1, "identifier": "", "label": "Trips", "value": "", "hint": "", "rect": [16, 76, 120, 104], "flags": ["isHeader", "namesRoute"], "actions": [], "role": "none" },
+    { "id": 3, "parent": 1, "identifier": "", "label": "Settings", "value": "", "hint": "", "rect": [298, 72, 394, 108], "flags": ["isButton", "hasEnabledState", "isEnabled", "isFocusable"], "actions": ["tap", "focus"], "role": "none" },
+    { "id": 4, "parent": 1, "identifier": "", "label": "Your trips", "value": "", "hint": "", "rect": [16, 124, 386, 148], "flags": [], "actions": [], "role": "none" },
+    { "id": 5, "parent": 1, "identifier": "", "label": "3 upcoming, 2 past", "value": "", "hint": "", "rect": [16, 148, 386, 168], "flags": [], "actions": [], "role": "none" },
+    { "id": 6, "parent": 1, "identifier": "", "label": "Upcoming\nTab 1 of 2", "value": "", "hint": "", "rect": [0, 176, 201, 222], "flags": ["hasSelectedState", "isSelected", "isFocusable"], "actions": ["tap", "focus"], "role": "tab" },
+    { "id": 7, "parent": 1, "identifier": "", "label": "Past\nTab 2 of 2", "value": "", "hint": "", "rect": [201, 176, 402, 222], "flags": ["hasSelectedState", "isFocusable"], "actions": ["tap", "focus"], "role": "tab" },
+    { "id": 8, "parent": 1, "identifier": "", "label": "Search trips", "value": "", "hint": "", "rect": [16, 230, 322, 286], "flags": ["isTextField", "hasEnabledState", "isEnabled", "isFocusable"], "actions": ["tap", "focus"], "role": "none" },
+    { "id": 9, "parent": 1, "identifier": "", "label": "Sort", "value": "", "hint": "", "rect": [330, 240, 394, 276], "flags": ["isButton", "hasEnabledState", "isEnabled", "isFocusable"], "actions": ["tap", "focus"], "role": "none" },
+    { "id": 10, "parent": 1, "identifier": "", "label": "", "value": "", "hint": "", "rect": [0, 294, 402, 874], "flags": ["hasImplicitScrolling"], "actions": [], "role": "none" },
+    { "id": 11, "parent": 10, "identifier": "", "label": "Lisbon, Portugal\nBooked\nJun 12 to Jun 16", "value": "", "hint": "", "rect": [0, 294, 402, 362], "flags": ["isFocusable"], "actions": ["tap", "focus"], "role": "none" },
+    { "id": 12, "parent": 10, "identifier": "", "label": "Kyoto, Japan\nBooked\nSep 3 to Sep 10", "value": "", "hint": "", "rect": [0, 362, 402, 430], "flags": ["isFocusable"], "actions": ["tap", "focus"], "role": "none" },
+    { "id": 13, "parent": 10, "identifier": "", "label": "Chicago, United States\nPlanning\nOct 18 to Oct 20", "value": "", "hint": "", "rect": [0, 430, 402, 498], "flags": ["isFocusable"], "actions": ["tap", "focus"], "role": "none" }
+  ]
+}

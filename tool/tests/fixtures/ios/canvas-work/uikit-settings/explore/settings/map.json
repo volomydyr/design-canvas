@@ -1,0 +1,110 @@
+{
+  "canvas": "settings",
+  "title": "Plan Banner",
+  "note": "How the account's plan shows at the top of Settings",
+  "questions": [
+    {
+      "id": "plan",
+      "surface": "The Plan Banner",
+      "title": "How Loud Is the Plan?",
+      "note": "Today a banner with the plan, the storage used and an Upgrade button heads the settings",
+      "asked": "show the plan and the storage used with less weight",
+      "options": 2,
+      "plan": [
+        {
+          "answers": "The plan with a bar of the storage used",
+          "differs": "Option 1 is the only one that arranges the section this way; the others keep a different order of parts, so this one is compared on its own placement of the main control",
+          "screen": [
+            {
+              "part": "Heading",
+              "does": "the section title and the one line under it that says what the section holds today, as drawn by option 1"
+            },
+            {
+              "part": "Main control",
+              "does": "the control this option is about, placed where the option puts it, opening the product's own form, as drawn by option 1"
+            },
+            {
+              "part": "List",
+              "does": "every row of the product's data in its usual order, each row showing its name and its status, as drawn by option 1"
+            },
+            {
+              "part": "Footer",
+              "does": "the secondary actions of the section, kept in the product's own buttons and wording, as drawn by option 1"
+            }
+          ],
+          "states": {
+            "default": "option 1 shows the Plan Shown state with the same parts, filled from the product's own data"
+          },
+          "reuse": [
+            {
+              "what": "The product part the option builds from",
+              "file": "UIKitSettings/Settings/SettingsViewController.swift"
+            }
+          ],
+          "references": {
+            "none": "no reference was given and none were found: the reviewer was asked once and had none to share"
+          },
+          "look": {
+            "case": "product look",
+            "font": "Inter, the product's own",
+            "icons": "Lucide, the product's own set",
+            "illustrations": "none, this section shows only words and icons"
+          }
+        },
+        {
+          "answers": "One quiet line under the title, no banner",
+          "differs": "Option 2 is the only one that arranges the section this way; the others keep a different order of parts, so this one is compared on its own placement of the main control",
+          "screen": [
+            {
+              "part": "Heading",
+              "does": "the section title and the one line under it that says what the section holds today, as drawn by option 2"
+            },
+            {
+              "part": "Main control",
+              "does": "the control this option is about, placed where the option puts it, opening the product's own form, as drawn by option 2"
+            },
+            {
+              "part": "List",
+              "does": "every row of the product's data in its usual order, each row showing its name and its status, as drawn by option 2"
+            },
+            {
+              "part": "Footer",
+              "does": "the secondary actions of the section, kept in the product's own buttons and wording, as drawn by option 2"
+            }
+          ],
+          "states": {
+            "default": "option 2 shows the Plan Shown state with the same parts, filled from the product's own data"
+          },
+          "reuse": [
+            {
+              "what": "The product part the option builds from",
+              "file": "UIKitSettings/Settings/SettingsViewController.swift"
+            }
+          ],
+          "references": {
+            "none": "no reference was given and none were found: the reviewer was asked once and had none to share"
+          },
+          "look": {
+            "case": "product look",
+            "font": "Inter, the product's own",
+            "icons": "Lucide, the product's own set",
+            "illustrations": "none, this section shows only words and icons"
+          }
+        }
+      ],
+      "reuse": [],
+      "states": [
+        {
+          "id": "default",
+          "label": "Plan Shown",
+          "source": "UIKitSettings/Components/PlanBannerView.swift:4"
+        }
+      ],
+      "cases": [],
+      "today": {
+        "route": "/"
+      },
+      "slot": "UIKitSettings/Settings/SettingsViewController.swift:30"
+    }
+  ]
+}

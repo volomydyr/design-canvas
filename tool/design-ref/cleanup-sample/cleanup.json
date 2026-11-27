@@ -1,0 +1,225 @@
+{
+ "builtAt": "2026-10-30T00:00:00.000Z",
+ "items": [
+  {
+   "id": "copies-sample",
+   "kind": "copies",
+   "title": "4 hand-drawn buttons share one look, in AppNav",
+   "suggestion": "Add their look to Button as a variant, then use Button for them",
+   "pictures": [
+    {
+     "src": "_cleanup/copies-sample-0.png",
+     "w": 220,
+     "h": 50,
+     "caption": "home",
+     "canvas": "sample",
+     "screenId": "home"
+    },
+    {
+     "src": "_cleanup/copies-sample-1.png",
+     "w": 220,
+     "h": 50,
+     "caption": "item-list",
+     "canvas": "sample",
+     "screenId": "item-list"
+    }
+   ],
+   "screens": [
+    {
+     "canvas": "sample",
+     "screenId": "home",
+     "boxes": [
+      {
+       "x": 16,
+       "y": 88,
+       "w": 208,
+       "h": 38
+      },
+      {
+       "x": 16,
+       "y": 136,
+       "w": 208,
+       "h": 38
+      }
+     ]
+    },
+    {
+     "canvas": "sample",
+     "screenId": "item-list",
+     "boxes": [
+      {
+       "x": 16,
+       "y": 88,
+       "w": 208,
+       "h": 38
+      },
+      {
+       "x": 16,
+       "y": 136,
+       "w": 208,
+       "h": 38
+      }
+     ]
+    }
+   ],
+   "files": [
+    "components/app-nav.tsx"
+   ]
+  },
+  {
+   "id": "alike-sample",
+   "kind": "alike",
+   "title": "Button and IconButton look and work alike",
+   "suggestion": "Merge into one Button, with an Icon variant",
+   "pictures": [
+    {
+     "src": "_system/button/states--primary--rest.png",
+     "w": 118,
+     "h": 44,
+     "caption": "Button",
+     "set": "button",
+     "cell": "states/primary/rest",
+     "hash": "790b472785bf"
+    },
+    {
+     "src": "_system/icon-button/states--default--rest.png",
+     "w": 44,
+     "h": 44,
+     "caption": "IconButton",
+     "set": "icon-button",
+     "cell": "states/default/rest",
+     "hash": "074b64e12ef2"
+    }
+   ],
+   "screens": [],
+   "files": [
+    "components/button.tsx",
+    "components/icon-button.tsx"
+   ]
+  },
+  {
+   "id": "names-sample",
+   "kind": "names",
+   "title": "2 parts are called Button",
+   "suggestion": "Rename one of them",
+   "pictures": [
+    {
+     "src": "_system/button/states--secondary--rest.png",
+     "w": 118,
+     "h": 44,
+     "caption": "components/button.tsx",
+     "set": "button",
+     "cell": "states/secondary/rest",
+     "hash": "ff87f7b74312"
+    }
+   ],
+   "screens": [],
+   "files": [
+    "components/button.tsx",
+    "components/legacy/button.tsx"
+   ]
+  },
+  {
+   "id": "unused-sample",
+   "kind": "unused",
+   "title": "IconButton is not used",
+   "suggestion": "Remove it (nothing imports it)",
+   "pictures": [
+    {
+     "src": "_system/icon-button/states--default--rest.png",
+     "w": 44,
+     "h": 44,
+     "caption": "IconButton",
+     "set": "icon-button",
+     "cell": "states/default/rest",
+     "hash": "074b64e12ef2"
+    }
+   ],
+   "screens": [],
+   "files": [
+    "components/icon-button.tsx"
+   ]
+  },
+  {
+   "id": "unused-sample-2",
+   "kind": "unused",
+   "title": "Old Banner is not used",
+   "suggestion": "Remove it (nothing imports it)",
+   "pictures": [],
+   "screens": [],
+   "files": [
+    "components/old-banner.tsx"
+   ]
+  }
+ ],
+ "kept": 0,
+ "uses": {
+  "copies-sample": [
+   {
+    "canvas": "sample",
+    "canvasTitle": "Sample app",
+    "screenId": "home",
+    "label": "Home",
+    "hash": "619a8d027cc8786a",
+    "w": 1440,
+    "h": 900,
+    "boxes": [
+     {
+      "x": 16,
+      "y": 88,
+      "w": 208,
+      "h": 38
+     },
+     {
+      "x": 16,
+      "y": 136,
+      "w": 208,
+      "h": 38
+     }
+    ]
+   },
+   {
+    "canvas": "sample",
+    "canvasTitle": "Sample app",
+    "screenId": "item-list",
+    "label": "Items",
+    "hash": "d93aff91d8d3a2de",
+    "w": 1440,
+    "h": 900,
+    "boxes": [
+     {
+      "x": 16,
+      "y": 88,
+      "w": 208,
+      "h": 38
+     },
+     {
+      "x": 16,
+      "y": 136,
+      "w": 208,
+      "h": 38
+     }
+    ]
+   }
+  ],
+  "alike-sample": [
+   {
+    "canvas": "sample",
+    "canvasTitle": "Sample app",
+    "screenId": "home",
+    "label": "Home",
+    "hash": "619a8d027cc8786a",
+    "w": 1440,
+    "h": 900,
+    "boxes": [
+     {
+      "x": 40,
+      "y": 120,
+      "w": 120,
+      "h": 40
+     }
+    ]
+   }
+  ]
+ }
+}

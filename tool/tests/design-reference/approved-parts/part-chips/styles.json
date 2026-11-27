@@ -1,0 +1,258 @@
+{
+ "reference": "current",
+ "browser": "149.0.7827.55",
+ "states": {
+  "grouped": {
+   "label": "Grouped Screens",
+   "viewport": {
+    "w": 1600,
+    "h": 1000
+   },
+   "elements": {
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div:10 > figure[data-canvas-screen=item-list] > figcaption:2 > button \"button.tsx\"": {
+     "tag": "button",
+     "text": "button.tsx",
+     "label": "button.tsx in the Design System",
+     "part": "part-chips",
+     "margin": "0px",
+     "box": {
+      "x": 539.16,
+      "y": 906.46,
+      "w": 26.77,
+      "h": 7.48
+     },
+     "style": {
+      "fontFamily": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace",
+      "fontSize": "23px",
+      "fontWeight": "400",
+      "lineHeight": "34.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(179, 181, 181)",
+      "backgroundColor": "rgb(63, 69, 70)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "6px 14px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     },
+     "drawnIn": "Menlo"
+    },
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div:10 > figure[data-canvas-screen=item-list] > figcaption:2 > button \"icon-button.tsx\"": {
+     "tag": "button",
+     "text": "icon-button.tsx",
+     "label": "icon-button.tsx in the Design System",
+     "part": "part-chips",
+     "margin": "0px",
+     "box": {
+      "x": 567.86,
+      "y": 906.46,
+      "w": 37.91,
+      "h": 7.48
+     },
+     "style": {
+      "fontFamily": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace",
+      "fontSize": "23px",
+      "fontWeight": "400",
+      "lineHeight": "34.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(179, 181, 181)",
+      "backgroundColor": "rgb(63, 69, 70)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "6px 14px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     },
+     "drawnIn": "Menlo"
+    },
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div:5 > figure[data-canvas-screen=home] > figcaption:2 > button \"button.tsx\"": {
+     "tag": "button",
+     "text": "button.tsx",
+     "label": "button.tsx in the Design System",
+     "part": "part-chips",
+     "margin": "0px",
+     "box": {
+      "x": 738.25,
+      "y": 301.16,
+      "w": 26.77,
+      "h": 7.48
+     },
+     "style": {
+      "fontFamily": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace",
+      "fontSize": "23px",
+      "fontWeight": "400",
+      "lineHeight": "34.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(179, 181, 181)",
+      "backgroundColor": "rgb(63, 69, 70)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "6px 14px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     },
+     "drawnIn": "Menlo"
+    },
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div:5 > figure[data-canvas-screen=home] > figcaption:2 > button \"icon-button.tsx\"": {
+     "tag": "button",
+     "text": "icon-button.tsx",
+     "label": "icon-button.tsx in the Design System",
+     "part": "part-chips",
+     "margin": "0px",
+     "box": {
+      "x": 766.95,
+      "y": 301.16,
+      "w": 37.91,
+      "h": 7.48
+     },
+     "style": {
+      "fontFamily": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace",
+      "fontSize": "23px",
+      "fontWeight": "400",
+      "lineHeight": "34.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(179, 181, 181)",
+      "backgroundColor": "rgb(63, 69, 70)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "6px 14px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     },
+     "drawnIn": "Menlo"
+    }
+   }
+  },
+  "grouped-frame": {
+   "label": "Grouped Screens, one frame up close",
+   "viewport": {
+    "w": 1600,
+    "h": 1000
+   },
+   "elements": {
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div:10 > figure[data-canvas-screen=item-list] > figcaption:2 > button \"button.tsx\"": {
+     "tag": "button",
+     "text": "button.tsx",
+     "label": "button.tsx in the Design System",
+     "part": "part-chips",
+     "margin": "0px",
+     "box": {
+      "x": 480,
+      "y": 892.75,
+      "w": 166.48,
+      "h": 46.5
+     },
+     "style": {
+      "fontFamily": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace",
+      "fontSize": "23px",
+      "fontWeight": "400",
+      "lineHeight": "34.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(179, 181, 181)",
+      "backgroundColor": "rgb(63, 69, 70)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "6px 14px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     },
+     "drawnIn": "Menlo"
+    },
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div:10 > figure[data-canvas-screen=item-list] > figcaption:2 > button \"icon-button.tsx\"": {
+     "tag": "button",
+     "text": "icon-button.tsx",
+     "label": "icon-button.tsx in the Design System",
+     "part": "part-chips",
+     "margin": "0px",
+     "box": {
+      "x": 658.48,
+      "y": 892.75,
+      "w": 235.72,
+      "h": 46.5
+     },
+     "style": {
+      "fontFamily": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace",
+      "fontSize": "23px",
+      "fontWeight": "400",
+      "lineHeight": "34.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(179, 181, 181)",
+      "backgroundColor": "rgb(63, 69, 70)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px",
+      "padding": "6px 14px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     },
+     "drawnIn": "Menlo"
+    }
+   }
+  }
+ }
+}

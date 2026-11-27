@@ -66,9 +66,10 @@ function setup({ files = {}, hooksPath = false, folder = "work", before = () => 
     git(des, "config", "core.hooksPath", ".githooks");
   }
   before(des);
-  write(des, "design-canvas/overlay.mjs", readFileSync(OVERLAY, "utf8"));
+  /* The canvas folder holds only data: the overlay runs from the skill, by the path its install records. */
+  mkdirSync(path.join(des, "design-canvas"), { recursive: true });
   write(des, ".git/info/exclude", "/design-canvas/\n");
-  const installed = run(des, [process.execPath, "design-canvas/overlay.mjs", "install"]);
+  const installed = run(des, [process.execPath, OVERLAY, "install"]);
   assert.equal(installed.status, 0, installed.stderr);
   return { dir, dev, des, remote: path.join(dir, "remote.git"), installed };
 }
@@ -309,14 +310,14 @@ test("file paths reach the agent quoted, a doc that mentions the canvas folder d
   git(des, "commit", "-qm", "slipped");
   const denied = agent(des, "PreToolUse", "git push origin main").deny;
   const lines = denied.split("\n");
-  assert.equal(lines.length, 2, denied);
+  assert.equal(lines.length, 3, denied);
   assert.ok(lines[0].startsWith(`design-canvas: push stopped, ${JSON.stringify(`${sly}:1`)} (commit `), lines[0]);
   assert.doesNotMatch(denied, /docs\/setup\.md/);
 });
 
 /* ------------------------------------------------------------------ projects whose git hooks live in their own folder */
 
-test("without git hooks: the agent hook scans what the push names, whatever is checked out", () => {
+test("without git hooks: the agent hook scans every local branch, whatever the push names or is checked out", () => {
   const { des } = setup({ hooksPath: true });
   git(des, "switch", "-qc", "leak");
   write(des, "lib/data.ts", `${IMPORT}\n${read(des, "lib/data.ts")}`);
@@ -324,7 +325,81 @@ test("without git hooks: the agent hook scans what the push names, whatever is c
   git(des, "switch", "-q", "main");
   for (const command of ["git push origin leak", "git push -u origin leak:main", "git push --all origin", "git -C . push origin +leak"])
     assert.match(agent(des, "PreToolUse", command).deny ?? "", /push stopped, "lib\/data\.ts:1"/, command);
-  assert.equal(agent(des, "PreToolUse", "git push origin main").deny, undefined, "main itself carries nothing");
+  assert.match(agent(des, "PreToolUse", "git push origin main").deny ?? "", /push stopped, "lib\/data\.ts:1"/, "main carries nothing, the leak branch still stops it");
+});
+
+test("without git hooks: a push piped or sent to a file is scanned across every branch like any other", () => {
+  const { des } = setup({ hooksPath: true });
+  git(des, "switch", "-qc", "leak");
+  write(des, "lib/data.ts", `${IMPORT}\n${read(des, "lib/data.ts")}`);
+  git(des, "commit", "-qam", "leak");
+  git(des, "switch", "-q", "main");
+  for (const command of ["git push -u origin main 2>&1 | tail -3", "git push origin main > /tmp/push.log 2>&1", "git push origin main 2>/dev/null", "git push origin main >&2", "git push origin main &>push.log"])
+    assert.match(agent(des, "PreToolUse", command).deny ?? "", /push stopped, "lib\/data\.ts:1"/, command);
+  assert.match(agent(des, "PreToolUse", "git push origin leak 2>&1 | tail -3").deny ?? "", /push stopped, "lib\/data\.ts:1"/, "the branch it names is still scanned");
+  /* Where a redirection could hide what is pushed, the push is scanned as if it named every branch. */
+  for (const command of [
+    "git push 2>x; git push origin leak",
+    "git push 2>; git push origin leak",
+    "git push origin main > $(git push origin leak)",
+    'git push origin main > "$(git push origin leak)"',
+    "git push origin main > `git push origin leak`",
+    "git push origin main > $(echo log)",
+    'git push origin main > "$LOG"',
+    "git push origin main > >(tee push.log)",
+    'git push origin main "2">x',
+    "git push origin main \\2>x",
+    "git $(echo push) origin leak",
+    "git push origin main$(true)",
+    "git `echo push` origin main",
+    'git push origin main "$(echo ")")"',
+    'git push origin "main',
+    "git push origin main '$(",
+    `git push origin main ${"$(".repeat(400)}`,
+    "git push origin main <(true)",
+    "git $(echo push) origin x",
+    "git $(printf p''ush) origin main",
+    'git commit -m "$(git push origin main)"',
+  ])
+    assert.match(agent(des, "PreToolUse", command).deny ?? "", /push stopped, "lib\/data\.ts:1"/, command);
+  /* A commit whose message comes from a heredoc names its own subcommand and pushes nothing: it is not scanned. */
+  assert.equal(agent(des, "PreToolUse", "git commit -m \"$(cat <<'EOF'\nfix the git history page\nEOF\n)\"").deny, undefined);
+  /* The git inside an option or file name is no git command: these read-only lines push nothing and are not scanned. */
+  for (const command of [
+    'git ls-files design-canvas | wc -l; grep -n "design-canvas" "$(git rev-parse --git-common-dir)/info/exclude" .gitignore',
+    "cat $(git rev-parse --git-common-dir)/info/exclude 2>/dev/null | grep -n design-canvas",
+    'echo "staged: $(git diff --cached --name-only | wc -l)"; git config user.email',
+    'printf "%s" "$(git --git-dir=.git log -1 --format=%h)"',
+    /* A backtick the shell never runs (escaped, or inside single quotes) and a heredoc whose delimiter is quoted are text. */
+    'grep -rn "homeChip\\|\\.cause\\.\\`\\|V2_I18N}" lib/data.ts | head; python3 -I - <<\'EOF\'\nimport subprocess\nG="."\ndef show(p): return subprocess.run(["git","-C",G,"show",f"origin/main:{p}"],capture_output=True,text=True).stdout\nprint(show("lib/data.ts"))\nEOF',
+    "grep -n 'a`b' lib/data.ts; git status",
+    "git status; python3 - <<'EOF'\nprint(\"$(date)\")\nEOF",
+  ])
+    assert.equal(agent(des, "PreToolUse", command).deny, undefined, command);
+  /* A push inside a substitution is still found, an unquoted heredoc's included. */
+  for (const command of ["echo $(cd /tmp && git push origin leak)", 'echo "$(git push origin leak)"', "echo $(\\git push origin leak)", "echo $(git>/dev/null push origin leak)", "echo $({git push origin leak;})", "git status; cat <<EOF\n$(git push origin leak)\nEOF", 'git status; echo "a`git push origin leak`"'])
+    assert.match(agent(des, "PreToolUse", command).deny ?? "", /push stopped, "lib\/data\.ts:1"/, command);
+  /* Text handed to another shell runs whatever its quotes hold, and a comment hides no line after it: the branch a
+     substitution names is scanned as every branch. */
+  for (const command of [
+    "bash <<'EOF'\ngit push origin $(echo leak)\nEOF",
+    "bash <<'EOF'\ngit push origin `echo leak`\nEOF",
+    'bash <<"EOF"\ngit push origin $(echo leak)\nEOF',
+    "bash -c 'git push origin $(echo leak)'",
+    "eval 'git push origin $(echo leak)'",
+    "git status # <<'EOF'\ngit push origin $(echo leak)\nEOF",
+    /* A shell named some other way, ANSI-C quoting, and a heredoc word with text after its quotes are read strictly. */
+    "$SHELL <<'EOF'\ngit push origin $(echo leak)\nEOF",
+    "$SHELL -c 'git push origin $(echo leak)'",
+    "b''ash <<'EOF'\ngit push origin $(echo leak)\nEOF",
+    "s=bash; $s <<'EOF'\ngit push origin $(echo leak)\nEOF",
+    "echo $'\\'' && git push origin $(echo leak) # '",
+    "echo $'\\'' && git push origin leak # '",
+    "git status $'\\'' ; git push origin `echo leak` ; echo '",
+    "cat <<'EOF'x\nhello\nEOFx\ngit push origin $(echo leak)\nEOF",
+    'cat <<-"EOF"x\n\thello\n\tEOFx\ngit push origin `echo leak`\nEOF',
+  ])
+    assert.match(agent(des, "PreToolUse", command).deny ?? "", /push stopped, "lib\/data\.ts:1"/, command);
 });
 
 test("without git hooks: a new file's local line is registered before git reads it, so the commit carries none of it", () => {
@@ -406,7 +481,7 @@ test("a project hook that dispatches on its own file name still runs under its n
   git(des, "commit", "-qam", "count");
   assert.equal(read(des, ".git/hook-name"), "pre-commit\n");
   /* An install over its own earlier install leaves the project's hook where it is. */
-  assert.equal(run(des, [process.execPath, "design-canvas/overlay.mjs", "install"]).status, 0);
+  assert.equal(run(des, [process.execPath, OVERLAY, "install"]).status, 0);
   rmSync(path.join(des, ".git/hook-name"));
   write(des, "lib/data.ts", read(des, "lib/data.ts").replace("count = 1", "count = 2"));
   git(des, "commit", "-qam", "count");

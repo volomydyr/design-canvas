@@ -1,0 +1,35 @@
+:root { --ink: #2a1621; --muted: #7a6570; --line: #efe2e7; --accent: #fd3a64; --page: #ffffff; --card: #ffffff; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.4 -apple-system, "Helvetica Neue", Arial, sans-serif; color: var(--ink); background: var(--page); padding-bottom: 96px; }
+[hidden] { display: none !important; }
+.bar { display: flex; align-items: baseline; justify-content: space-between; padding: 16px 20px 8px; }
+.bar-title { margin: 0; font-size: 28px; }
+.bar-month { color: var(--muted); }
+.budget { display: flex; flex-direction: column; gap: 20px; padding: 8px 16px 16px; }
+.hero { padding: 16px 18px; border-radius: 18px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.hero .l { color: var(--muted); }
+.hero .num { font-size: 44px; font-weight: 800; }
+.hero .ft { display: flex; justify-content: space-between; color: var(--muted); }
+.pill { border: 0; border-radius: 10px; padding: 4px 10px; background: #fde3e4; color: #e5383b; font: inherit; }
+.group-head { display: flex; justify-content: space-between; align-items: baseline; }
+.group-head h2 { margin: 0; font-size: 20px; }
+.list { border-radius: 16px; box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.row { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 16px; border: 0; border-top: 1px solid var(--line); background: var(--card); font: inherit; text-align: left; }
+.row:first-child { border-top: 0; }
+.row .name { font-weight: 700; }
+.row .hint { display: block; color: var(--muted); font-size: 14px; }
+.row.over .amt { color: #e5383b; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tile { padding: 14px; border: 0; border-radius: 16px; background: #fff4f6; font: inherit; text-align: left; }
+.link { border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; }
+.link.center { align-self: center; }
+.tabs { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-around; padding: 10px 0 24px; background: #fff; box-shadow: 0 -1px 0 var(--line); }
+.tab { border: 0; background: none; font: inherit; color: var(--muted); }
+.tab.on { color: var(--accent); font-weight: 700; }
+
+/* The sunny look, built into the product: the budget screen in coin yellow with white pill rows. */
+.budget.look-sunny { background: #fff7d6; }
+.budget.look-sunny .hero { background: #fcc23f; box-shadow: none; }
+.budget.look-sunny .list { box-shadow: none; background: transparent; display: flex; flex-direction: column; gap: 8px; }
+.budget.look-sunny .row { border: 0; border-radius: 999px; }
+.budget.look-sunny .tile { background: #ffffff; }

@@ -1,45 +1,49 @@
 #!/usr/bin/env node
 /**
- * design-canvas — WHAT ELSE A COMMENT REACHES: the other frames drawn from the same files as the commented one.
+ * design-canvas — what else a comment reaches: the other frames drawn from the same files as the commented one.
  *
- *   node design-canvas/affected.mjs --canvas <slug>                 every open comment on that canvas
- *   node design-canvas/affected.mjs --canvas <slug> --ids c4,c7     those comments
- *   node design-canvas/affected.mjs --canvas <slug> --screen <id>   one frame, with no comment needed
+ *   node <skill>/tool/affected.mjs --canvas <slug>                 every open comment on that canvas
+ *   node <skill>/tool/affected.mjs --canvas <slug> --ids c4,c7     those comments
+ *   node <skill>/tool/affected.mjs --canvas <slug> --screen <id>   one frame, with no comment needed
  *   add --all to list every shared file and every frame instead of the closest few, --json for the groups themselves
  *
- * WHY. A comment is pinned to one frame, and the fix for it usually lands in a file other frames draw too: a row, a badge, a
- * dialog. An agent that works the comment and recaptures only that frame leaves every other frame drawn from the same file
- * stale, unchecked and unseen by the reviewer. This names them before the edit, so the round covers what really changes.
+ * A comment is pinned to one frame, and the fix for it usually lands in a file other frames draw too: a row, a badge, a
+ * dialog. Recapturing only that frame leaves every other frame drawn from the same file stale. This names them before the
+ * edit, so the round covers what really changes.
  *
- * DERIVED, NEVER DECLARED. Every frame already names its `source`, and `closure.mjs` (the walk the capture stamps frames
+ * Derived, never declared. Every frame already names its `source`, and `closure.mjs` (the walk the capture stamps frames
  * with) turns that into every project file the frame draws. Two frames are connected when their walks share a file. Nothing
  * new is written into a declaration, and a component added or removed in the code changes the answer at once.
  *
- * WHAT IS COMPARED. The commented frame's own files, not only the component under the box: the capture keeps no map from a
- * pixel to the component that drew it, and building one would mean instrumenting every page at capture time, which no
- * project-independent mechanism does reliably. So the answer is per frame, and it is ranked so the likely culprit leads.
+ * What is compared: the commented frame's own files, not only the component under the box, since the capture keeps no map
+ * from a pixel to the component that drew it. So the answer is per frame, ranked so the likely culprit leads.
  *
- * HOW IT READS, closest first:
+ * How it reads, closest first:
  *   1. the same page: frames at the same route, query aside (other states of it, other canvases' widths, options on it);
  *   2. each shared component, fewest frames first: a part used by two screens is a closer tie than one used by thirty, and is
  *      the likelier place for a fix aimed at one screen. Files with exactly the same frames are one line, named by their
  *      components. At most `CAP` lines (`--all` lifts it), each naming at most `FRAME_CAP` frames and the count of the rest;
- *   3. SHELL-LEVEL FILES IN ONE LINE. A file that draws at least three quarters of some canvas's frames (a layout, the app
+ *   3. shell-level files in one line. A file that draws at least three quarters of some canvas's frames (a layout, the app
  *      shell, the global stylesheet) would put every frame in every list. It is said once, with its count, rather than
  *      dropped: on a canvas about one feature the busiest file can be that feature's own table, and a fix there really does
  *      reach nearly everything.
  *
+ * An exploration option's frame reads differently: its fix lands in its option file (of the stack's option extension), so only
+ * the frames drawn from that file are listed. The real page it sits in is listed too only once that page's file changed after
+ * the frame was photographed.
+ *
  * DELETE WITH: the design-canvas/ folder.
  */
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { resolveSpecifier } from "./closure.mjs";
-import { findDefinition, importItems } from "./checks.mjs";
+import { otherReferences, readsImports, resolveSpecifier, stackFacts } from "./closure.mjs";
+import { projectFrom, toolCommand } from "./project-root.mjs";
+import { findDefinition, importItems } from "./imports.mjs";
 import { commentsFileFor } from "./comment-integrity.mjs";
-import { declarationFor, loadDeclarations, slugsOf } from "./declarations.mjs";
-import { exportedComponents, isNeverDesign } from "./registry.mjs";
+import { declarationFor, importCore, loadDeclarations, slugsOf } from "./declarations.mjs";
+import { exportedComponents, isNeverDesign } from "./component-exports.mjs";
 
 /** How many shared-file lines are printed per frame, and how many frames each line names. */
 export const CAP = 5;
@@ -48,40 +52,98 @@ export const FRAME_CAP = 8;
 export const SHELL_SHARE = 0.75;
 export const SHELL_MIN_FRAMES = 4;
 
+/** Where an exploration's option files live (`explore-map.mjs` `optionFiles`), repo-relative. */
+const OPTION_FILE = /^design-canvas\/project\/explore\/[^/]+\/[^/]+\/\d+-[a-z0-9-]+\.tsx$/;
+
+/**
+ * The option file pattern for an option extension (`stackFacts(root).optionExt`): today's for `.tsx`, `<n>-<name><ext>` for the
+ * other stacks, and `<n>_<name>.dart` on Flutter (PLAN 1.6).
+ */
+export function optionFilePattern(optionExt = ".tsx") {
+  if (optionExt === ".tsx") return OPTION_FILE;
+  const name = optionExt === ".dart" ? "\\d+_[a-z0-9_]+" : "\\d+-[a-z0-9-]+";
+  return new RegExp(`^design-canvas/project/explore/[^/]+/[^/]+/${name}${optionExt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+}
+
 /**
  * The frames of one canvas that are drawn from project code: every flow screen and exploration option with a `source`, minus
- * the ones that are pictures of something else (explanations, references, stills, wireframes). Ids are `<canvas>/<screen>`.
+ * the ones that are pictures of something else (explanations, references). Ids are `<canvas>/<screen>`. An exploration option's
+ * frame names its option file first (`explore-map.mjs`) and, when it is drawn inside the real page, the page's file after it:
+ * those are kept as `option` and `slot`.
  */
-export function framesOf(slug, declaration) {
+export function framesOf(slug, declaration, { optionExt = ".tsx", recorded = new Map(), nameOf = null } = {}) {
+  const optionFile = optionFilePattern(optionExt);
   const out = [];
   const groups = [...(declaration.flows ?? []), ...(declaration.explorations ?? [])];
   const seen = new Set();
   for (const group of groups) {
     for (const screen of group.screens ?? []) {
-      if (screen.explain || screen.reference === true || screen.still || screen.wireframe) continue;
-      if (!Array.isArray(screen.source) || screen.source.length === 0) continue;
+      if (screen.explain || screen.reference === true) continue;
       const key = `${slug}/${screen.id}`;
       if (seen.has(key)) continue;
+      /* A frame that names no source (a phone frame declared by route, a state the explorer reached by presses) is drawn by the
+         files its capture recorded (`recorded`, from its manifest entry); with none recorded yet it is declared and draws nothing
+         known (`unknown`). */
+      if (!Array.isArray(screen.source) || screen.source.length === 0) {
+        seen.add(key);
+        const files = recorded.get(screen.id) ?? [];
+        const page = typeof screen.route === "string" ? screen.route.split(/[?#]/)[0] : null;
+        out.push({ key, canvas: slug, id: screen.id, label: nameOf ? nameOf(screen) : (screen.label ?? screen.id), page, source: files, ...(files.length === 0 ? { unknown: true } : {}) });
+        continue;
+      }
       seen.add(key);
       /* The page is the route without its query: the same page in another state, at another width or as an option. */
       const page = typeof screen.route === "string" ? screen.route.split(/[?#]/)[0] : null;
-      out.push({ key, canvas: slug, id: screen.id, label: screen.label ?? screen.id, page, source: [...screen.source] });
+      const option = optionFile.test(screen.source[0]) ? screen.source[0] : null;
+      out.push({
+        key,
+        canvas: slug,
+        id: screen.id,
+        label: nameOf ? nameOf(screen) : (screen.label ?? screen.id),
+        page,
+        source: [...screen.source],
+        ...(option ? { option, slot: screen.source[1] ?? null } : {}),
+      });
     }
   }
   return out;
 }
 
 /**
- * THE FILES A FRAME USES, for this list: the import walk of `closure.mjs`, except that a named import is followed to the file
- * that DEFINES the name (`findDefinition`, the reuse check's barrel rule, references/traps.md 38). So one hook imported from an
- * `index.ts` does not tie a frame to everything that barrel re-exports. A namespace or dynamic import, and a name that cannot
- * be traced, still take the whole module; a module's own `export ... from` lines are walked only when it is taken whole;
- * type-only imports draw nothing. The capture's stamp keeps the plain walk on purpose: importing one name from a barrel still
- * evaluates every module the barrel re-exports, and their side effects (a global stylesheet, a registry) can change a picture.
- * Repo-relative, sorted.
+ * What one run of walks reads, kept for that run: a file's text, its imports, and where a name it imports is defined. Frames
+ * that share files (most of a canvas) then read and parse each file once, not once per frame and per import.
  */
-export function filesUsedFrom(entries, root) {
-  const readText = (at) => readFileSync(at, "utf8");
+function walkCache() {
+  const texts = new Map();
+  const items = new Map();
+  const definitions = new Map();
+  const readText = (at) => {
+    if (!texts.has(at)) texts.set(at, readFileSync(at, "utf8"));
+    return texts.get(at);
+  };
+  const itemsOf = (at, text) => {
+    if (!items.has(at)) items.set(at, importItems(text));
+    return items.get(at);
+  };
+  const definitionOf = (at, name, root) => {
+    const key = `${at}|${name}`;
+    if (!definitions.has(key)) definitions.set(key, findDefinition({ at, name, root, readText }));
+    return definitions.get(key);
+  };
+  return { readText, itemsOf, definitionOf };
+}
+
+/**
+ * The files a frame uses, for this list: the import walk of `closure.mjs` (with its files and references on every stack), except
+ * that a named import is followed to the file that defines the name (`findDefinition` in imports.mjs, references/traps.md 38).
+ * So one hook imported from an `index.ts` does not tie a frame to everything that barrel re-exports. A namespace or dynamic
+ * import, and a name that cannot be traced, still take the whole module; a module's own `export ... from` lines are walked only
+ * when it is taken whole; type-only imports draw nothing. The capture's stamp keeps the plain walk on purpose: importing one
+ * name from a barrel still evaluates every module the barrel re-exports, and their side effects (a global stylesheet, a
+ * registry) can change a picture. Repo-relative, sorted.
+ */
+export function filesUsedFrom(entries, root, cache = walkCache()) {
+  const { readText, itemsOf, definitionOf } = cache;
   const whole = new Set();
   const named = new Set();
   const queue = entries.map((file) => ({ at: path.join(root, file), all: true })).filter((one) => existsSync(one.at));
@@ -89,18 +151,20 @@ export function filesUsedFrom(entries, root) {
     const { at, all } = queue.pop();
     if (whole.has(at) || (!all && named.has(at))) continue;
     (all ? whole : named).add(at);
-    if (!/\.(tsx?|jsx?|mjs)$/.test(at)) continue;
+    if (!/\.(tsx?|jsx?|mjs)$/.test(at) && !readsImports(at, root)) continue;
     let text;
     try {
       text = readText(at);
     } catch {
       continue;
     }
-    for (const item of importItems(text)) {
+    /* A plain page's scripts and styles, an Angular component's template and styles: taken whole, as no name picks from them. */
+    for (const next of otherReferences(at, text, root)) queue.push({ at: next, all: true });
+    for (const item of itemsOf(at, text)) {
       if (item.isType || (item.keyword === "export" && !all)) continue;
       const next = resolveSpecifier(item.specifier, at, root);
       if (!next) continue;
-      const found = item.imported === "*" || item.imported === "dynamic" ? null : findDefinition({ at: next, name: item.imported, root, readText });
+      const found = item.imported === "*" || item.imported === "dynamic" ? null : definitionOf(next, item.imported, root);
       queue.push(found ? { at: found.at, all: false } : { at: next, all: true });
     }
   }
@@ -113,11 +177,12 @@ export function filesUsedFrom(entries, root) {
  * Frames with the same `source` share one walk.
  */
 export function closuresOf(frames, root) {
+  const cache = walkCache();
   const byEntries = new Map();
   const out = new Map();
   for (const frame of frames) {
     const entries = [...frame.source].sort().join("\n");
-    if (!byEntries.has(entries)) byEntries.set(entries, new Set(filesUsedFrom(frame.source, root).filter((rel) => !isNeverDesign(rel))));
+    if (!byEntries.has(entries)) byEntries.set(entries, new Set(filesUsedFrom(frame.source, root, cache).filter((rel) => !isNeverDesign(rel))));
     out.set(frame.key, byEntries.get(entries));
   }
   return out;
@@ -149,18 +214,31 @@ export function shellByCanvas(frames, closures) {
 }
 
 /**
- * THE ANSWER FOR ONE FRAME, as data. `target` is a frame key. Returns
+ * The answer for one frame, as data. `target` is a frame key. Returns
  *   { target, samePage: [keys], groups: [{ files, frames: [keys] }], shell: { files, frames: count, of: count } | null }
  * where `groups` is in reading order and complete (the caller caps what it prints), every key is another frame, and a frame
  * on the same page is not repeated in the groups below it. `shell` is `shellByCanvas` (a file is shell level only on the canvases
  * it names), or a plain set of files that are shell level everywhere.
  */
-export function alsoAffected({ target, frames, closures, shell = shellByCanvas(frames, closures) }) {
+export function alsoAffected({ target, frames, closures, shell = shellByCanvas(frames, closures), slotChanged = () => false }) {
   const isShell = (file, canvas) => (shell instanceof Map ? Boolean(shell.get(file)?.has(canvas)) : shell.has(file));
   const own = frames.find((frame) => frame.key === target);
   const mine = closures.get(target);
   if (!own || !mine) return null;
   const others = frames.filter((frame) => frame.key !== target);
+
+  /* An option's fix lands in its option file: the frames reached are the ones drawn from that file (its other states, the same
+     option in another panel). The real page it sits in reaches every frame of that page and everything the page draws, so it is
+     listed only once its file changed after this frame was photographed (`slotChanged`); until then it is named, not listed. */
+  if (own.option) {
+    const fromOption = others.filter((frame) => frame.source.includes(own.option)).map((frame) => frame.key);
+    const optionGroup = fromOption.length > 0 ? [{ files: [own.option], frames: fromOption }] : [];
+    if (!own.slot || !slotChanged(target)) return { target, samePage: [], groups: optionGroup, shell: null, slotHeld: own.slot ?? null };
+    const whole = alsoAffected({ target, frames: frames.map((frame) => (frame.key === target ? { ...frame, option: null } : frame)), closures, shell });
+    const listed = new Set(fromOption);
+    const rest = whole.groups.map((group) => ({ ...group, frames: group.frames.filter((key) => !listed.has(key)) })).filter((group) => group.frames.length > 0);
+    return { ...whole, samePage: whole.samePage.filter((key) => !listed.has(key)), groups: [...optionGroup, ...rest] };
+  }
 
   /* By route, not by `source`: a `source` often names a shared surface beside the page, and sharing that is a shared part. */
   const samePage = own.page ? others.filter((frame) => frame.page === own.page).map((frame) => frame.key) : [];
@@ -223,7 +301,7 @@ const capped = (items, cap) => (items.length > cap ? `${items.slice(0, cap).join
  * System tab says so. `more` is the exact command that lists everything for this answer: the hidden groups line names it
  * whole, because a bare `--all` means "drain every comment" to `drain.mjs`, where these lines are printed too.
  */
-export function formatAffected(result, { canvas, root, all = false, system = {}, names = new Map(), more = `node design-canvas/affected.mjs --canvas ${canvas} --all` }) {
+export function formatAffected(result, { canvas, root, all = false, system = {}, names = new Map(), more = `${toolCommand("affected.mjs")} --canvas ${canvas} --all` }) {
   if (!result) return ["  its frame draws no project files the canvas knows of, so nothing can be derived"];
   const show = (key) => (key.startsWith(`${canvas}/`) ? key.slice(canvas.length + 1) : key);
   const label = (files) => {
@@ -248,7 +326,10 @@ export function formatAffected(result, { canvas, root, all = false, system = {},
     lines.push(
       `  shell level, not listed: ${label(result.shell.files)} is on ${result.shell.frames} of the other ${result.shell.of} frames`,
     );
-  if (lines.length === 0) lines.push("  nothing else: no other frame is drawn from its files");
+  if (lines.length === 0)
+    lines.push(result.slotHeld === undefined ? "  nothing else: no other frame is drawn from its files" : "  nothing else: no other frame is drawn from its option file");
+  if (result.slotHeld)
+    lines.push(`  the page it sits in (${result.slotHeld}) is listed only once that file changes after this frame is photographed`);
   return lines;
 }
 
@@ -257,13 +338,61 @@ export async function loadGraph(canvasDir) {
   const root = path.dirname(canvasDir);
   const loaded = await loadDeclarations(canvasDir);
   const frames = [];
+  const { optionExt } = stackFacts(root);
+  /* Frames are named as the canvas names them (core/frame-name.ts). */
+  const names = await importCore("frame-name.ts", canvasDir);
   for (const slug of slugsOf(loaded)) {
     const picked = declarationFor(loaded, slug);
     if (picked.error) throw new Error(picked.error);
-    frames.push(...framesOf(slug, picked.declaration));
+    frames.push(...framesOf(slug, picked.declaration, { optionExt, recorded: recordedFiles(canvasDir, slug), nameOf: names ? names.frameNamer(picked.declaration) : null }));
   }
   const closures = closuresOf(frames, root);
-  return { root, frames, closures, shell: shellByCanvas(frames, closures) };
+  return { root, frames, closures, shell: shellByCanvas(frames, closures), slotChanged: slotChangedSince(canvasDir, root, frames) };
+}
+
+/**
+ * The project files each frame of a canvas was made of when it was last photographed, as its manifest entry's code stamp lists them
+ * (`stamp.sources`), the canvas's own files left out: what a frame that names no source draws. Empty without pictures.
+ */
+export function recordedFiles(canvasDir, slug) {
+  const out = new Map();
+  try {
+    const manifest = JSON.parse(readFileSync(path.join(canvasDir, "shots", slug, "manifest.json"), "utf8"));
+    for (const shot of manifest.shots ?? []) {
+      const files = Object.keys(shot?.stamp?.sources ?? shot?.stamp?.product ?? {}).filter((file) => !file.startsWith("design-canvas/"));
+      if (files.length > 0) out.set(shot.screenId, files);
+    }
+  } catch {
+    /* No pictures of this canvas yet. */
+  }
+  return out;
+}
+
+/**
+ * Whether the real page an option frame sits in changed after that frame was last photographed: its file's time against the
+ * frame's `capturedAt` in its canvas's manifest. A frame with no picture yet, or a file that cannot be read, counts as unchanged.
+ */
+export function slotChangedSince(canvasDir, root, frames) {
+  const takenAt = new Map();
+  for (const slug of new Set(frames.map((frame) => frame.canvas))) {
+    try {
+      const manifest = JSON.parse(readFileSync(path.join(canvasDir, "shots", slug, "manifest.json"), "utf8"));
+      for (const shot of manifest.shots ?? []) takenAt.set(`${slug}/${shot.screenId}`, Date.parse(shot.capturedAt ?? "") || 0);
+    } catch {
+      /* No pictures of this canvas yet. */
+    }
+  }
+  const byKey = new Map(frames.map((frame) => [frame.key, frame]));
+  return (key) => {
+    const frame = byKey.get(key);
+    const taken = takenAt.get(key);
+    if (!frame?.slot || !taken) return false;
+    try {
+      return statSync(path.join(root, frame.slot)).mtimeMs > taken;
+    } catch {
+      return false;
+    }
+  };
 }
 
 /**
@@ -276,11 +405,16 @@ export function linesForComments(comments, { canvas, graph, system = {}, all = f
   const out = new Map();
   for (const comment of comments) {
     const key = `${canvas}/${comment.screenId}`;
-    if (!graph.frames.some((frame) => frame.key === key)) continue;
-    const result = alsoAffected({ target: key, frames: graph.frames, closures: graph.closures, shell: graph.shell });
+    const frame = graph.frames.find((one) => one.key === key);
+    if (!frame) continue;
+    if (frame.unknown) {
+      out.set(comment.id, ["  its frame names no source files and has no picture yet, so nothing can be derived: photograph it, then ask again"]);
+      continue;
+    }
+    const result = alsoAffected({ target: key, frames: graph.frames, closures: graph.closures, shell: graph.shell, slotChanged: graph.slotChanged });
     /* Only plain names go into a printed command: a screen id or a comment id from the review file could carry shell syntax. */
     const plainScreen = /^[A-Za-z0-9_.:-]+$/.test(String(comment.screenId));
-    const more = `node design-canvas/affected.mjs --canvas ${canvas} ${screen && plainScreen ? `--screen ${comment.screenId}` : `--ids ${/^c\d+$/.test(String(comment.id)) ? comment.id : "<its id>"}`} --all`;
+    const more = `${toolCommand("affected.mjs")} --canvas ${canvas} ${screen && plainScreen ? `--screen ${comment.screenId}` : `--ids ${/^c\d+$/.test(String(comment.id)) ? comment.id : "<its id>"}`} --all`;
     out.set(comment.id, formatAffected(result, { canvas, root: graph.root, all, system, names, more }));
   }
   return out;
@@ -295,7 +429,8 @@ async function main() {
     return at === -1 ? null : (argv[at + 1] ?? null);
   };
   const has = (name) => argv.includes(`--${name}`);
-  const canvasDir = path.resolve(argOf("canvas-dir") ?? path.dirname(fileURLToPath(import.meta.url)));
+  const canvasDir = argOf("canvas-dir") ? path.resolve(argOf("canvas-dir")) : projectFrom().canvasDir;
+  if (!argOf("canvas-dir")) await (await import("../scripts/catch-up.mjs")).startOfRun({ who: "affected", root: projectFrom().root });
   const canvas = argOf("canvas") ?? "main";
   const all = has("all");
 
@@ -334,7 +469,7 @@ async function main() {
     const answer = asked.map((one) => ({
       id: one.id,
       screenId: one.screenId,
-      ...(alsoAffected({ target: `${canvas}/${one.screenId}`, frames: graph.frames, closures: graph.closures, shell: graph.shell }) ?? { missing: true }),
+      ...(alsoAffected({ target: `${canvas}/${one.screenId}`, frames: graph.frames, closures: graph.closures, shell: graph.shell, slotChanged: graph.slotChanged }) ?? { missing: true }),
     }));
     console.log(JSON.stringify(answer, (key, value) => (value instanceof Set ? [...value] : value), 2));
     return;

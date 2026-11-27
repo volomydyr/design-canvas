@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Trips</string>
+    <string name="notification_settings">Notification settings</string>
+    <string name="notification_settings_note">Choose how Trips reaches you before you leave</string>
+    <string name="notify_email">Email</string>
+    <string name="notify_push">Push notifications</string>
+    <string name="notify_sms">Text messages</string>
+    <string name="save">Save</string>
+</resources>

@@ -1,0 +1,20 @@
+{
+  "name": "design-canvas-design-ref",
+  "private": true,
+  "description": "Renders the reference canvas viewer (skill commit e5c39c8) over the sample fixture and records its pictures and computed styles",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "render": "node render.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "esbuild": "0.27.7",
+    "playwright": "1.61.1",
+    "postcss": "8.5.9",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "tailwindcss": "3.4.18",
+    "tailwindcss-animate": "^1.0.7"
+  }
+}

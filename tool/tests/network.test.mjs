@@ -5,8 +5,6 @@
  *   node --test tool/tests/network.test.mjs
  *
  * The browser half (the same rules on real pages, in lanes, through the capture itself) is `capture-network.test.mjs`.
- *
- * NOT INSTALLED into a project: the installer copies only the files it lists.
  */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -37,6 +35,8 @@ import {
   requestSignature,
   trackRequests,
   unmetClaim,
+  eventStreamOf,
+  wantsEventStream,
 } from "../network.mjs";
 import { lintDeclaration, lintNetwork } from "../preflight-rules.mjs";
 
@@ -329,6 +329,33 @@ test("the route sees GraphQL requests only, and the handler does what the rule s
   assert.equal(describeHits(control), "hold Held x1, fail Failed x1, answer Answered x1");
 });
 
+test("a GraphQL answer comes back as an event stream to a client that accepts only one, and as JSON to every other", async () => {
+  assert.equal(wantsEventStream("text/event-stream"), true);
+  assert.equal(wantsEventStream("application/graphql-response+json, application/json, text/event-stream, multipart/mixed"), false, "a client that also reads JSON gets JSON");
+  assert.equal(wantsEventStream(undefined), false);
+  assert.equal(eventStreamOf({ data: { a: 1 } }), 'event: next\ndata: {"data":{"a":1}}\n\nevent: complete\ndata:\n\n');
+  const page = fakePage();
+  await applyNetwork(page, mergeNetwork(undefined, [{ answer: "Stock", data: { stock: 0 } }, { fail: "Price" }, { answer: "/api/rest", data: [] }]));
+  const [{ handler }] = page.routes;
+  const fulfilled = async (options) => {
+    let said = null;
+    await handler({ request: () => request(options), fulfill: async (one) => (said = one), fallback: async () => undefined });
+    return said;
+  };
+  const ask =(name, accept) => ({ body: { operationName: name, query: `query ${name} { a }` }, headers: accept ? { accept } : {} });
+  const one = await fulfilled(ask("Stock", "text/event-stream"));
+  assert.equal(one.contentType, "text/event-stream");
+  assert.equal(one.body, eventStreamOf({ data: { stock: 0 } }));
+  assert.equal((await fulfilled(ask("Price", "text/event-stream"))).body, eventStreamOf({ data: null, errors: [{ message: DEFAULT_FAIL_MESSAGE }] }));
+  assert.equal((await fulfilled(ask("Stock", "application/json, text/event-stream"))).contentType, "application/json");
+  assert.equal((await fulfilled(ask("Stock"))).contentType, "application/json");
+  assert.equal(
+    (await fulfilled({ method: "GET", url: "http://app.test/api/rest", headers: { accept: "text/event-stream" } })).contentType,
+    "application/json",
+    "an address rule answers its body as it is, whatever the request accepts",
+  );
+});
+
 test("the route sees the addresses its rules name, and answers them with their own status and body", async () => {
   const page = fakePage();
   const control = await applyNetwork(page, mergeNetwork(undefined, [{ fail: "/api/trips", message: "Offline" }, { answer: "/api/user", data: { name: "A" } }]));
@@ -577,15 +604,18 @@ test("lintNetwork refuses what the capture refuses, and a rule on a frame that a
     [
       frame("bad-rule", { network: [{ wait: "A" }] }),
       frame("writes-here", { network: [{ writes: "abort" }] }),
-      frame("a-wireframe", { wireframe: true, network: [{ hold: "A" }] }),
-      frame("a-still", { still: true, network: [{ hold: "A" }] }),
       frame("an-explanation", { url: null, explain: "Outside the app.", network: [{ hold: "A" }] }),
     ],
     [{ writes: "block" }],
   );
-  assert.equal(problems.length, 6, problems.join("\n"));
+  assert.equal(problems.length, 4, problems.join("\n"));
   assert.match(problems[0], /^the canvas: network\[0\] writes takes "abort" \(the default/);
   assert.match(problems[1], /^bad-rule: network\[0\] has an unknown rule "wait"/);
   assert.match(problems[2], /^writes-here: network\[0\] writes is declared once, on the canvas/);
-  for (const line of problems.slice(3)) assert.match(line, /network rules on a frame that is not a page of the app \(an explanation, a wireframe or a still\) have nothing to act on/);
+  assert.match(problems[3], /^an-explanation: network rules on a frame that is not a page of the app \(an explanation\) have nothing to act on: it asks for no data$/);
+});
+
+test("two flows under one id are refused: the canvas would draw them as one and keep frames on a view switch", () => {
+  const twice = { screens: [frame("a"), frame("b", { url: "/tasks/2" })], groups: [{ id: "f", edges: [] }, { id: "f", edges: [] }], explorations: [], kinds: [] };
+  assert.ok(lintDeclaration(twice).includes('the flow id "f" is declared twice: each flow and exploration needs its own id'));
 });

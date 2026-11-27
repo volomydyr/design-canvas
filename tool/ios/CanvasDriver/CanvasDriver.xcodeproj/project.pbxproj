@@ -1,0 +1,390 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		78D2B548C14406C3AF87126D /* CanvasServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A8584DB8FB405D7BD77E41F /* CanvasServer.swift */; };
+		B9D77805011425CCC3304F24 /* CanvasSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FD433029A38EA6C86DAAA8 /* CanvasSnapshot.swift */; };
+		DAD49422B9910E97DB7EEF61 /* CanvasProbeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E44C8B9378045E9F64C0DC7 /* CanvasProbeApp.swift */; };
+		EA8D59BA70CA51CABA4612A9 /* CanvasDriverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A9E9ECD000485CD37783764 /* CanvasDriverTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		0E44C8B9378045E9F64C0DC7 /* CanvasProbeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasProbeApp.swift; sourceTree = "<group>"; };
+		14FD433029A38EA6C86DAAA8 /* CanvasSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasSnapshot.swift; sourceTree = "<group>"; };
+		41394F7EF50DEB424E5C37B4 /* CanvasProbe.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CanvasProbe.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A8584DB8FB405D7BD77E41F /* CanvasServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasServer.swift; sourceTree = "<group>"; };
+		7A9E9ECD000485CD37783764 /* CanvasDriverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasDriverTests.swift; sourceTree = "<group>"; };
+		FECAD53ECFF38C570EADD5E1 /* CanvasDriverUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CanvasDriverUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		9949A42A7E58E1050766F071 /* Probe */ = {
+			isa = PBXGroup;
+			children = (
+				0E44C8B9378045E9F64C0DC7 /* CanvasProbeApp.swift */,
+			);
+			path = Probe;
+			sourceTree = "<group>";
+		};
+		B1A841029F42C796052DCD23 /* Runner */ = {
+			isa = PBXGroup;
+			children = (
+				7A9E9ECD000485CD37783764 /* CanvasDriverTests.swift */,
+				7A8584DB8FB405D7BD77E41F /* CanvasServer.swift */,
+				14FD433029A38EA6C86DAAA8 /* CanvasSnapshot.swift */,
+			);
+			path = Runner;
+			sourceTree = "<group>";
+		};
+		D708DB2471A6CB39A341B6CD /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				FECAD53ECFF38C570EADD5E1 /* CanvasDriverUITests.xctest */,
+				41394F7EF50DEB424E5C37B4 /* CanvasProbe.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		EC7AE1EAC30D0DCF56766A74 = {
+			isa = PBXGroup;
+			children = (
+				9949A42A7E58E1050766F071 /* Probe */,
+				B1A841029F42C796052DCD23 /* Runner */,
+				D708DB2471A6CB39A341B6CD /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		86746F6205F9995E0AB055A9 /* CanvasDriverUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 57CB492AD1AD28FD4C0C0C05 /* Build configuration list for PBXNativeTarget "CanvasDriverUITests" */;
+			buildPhases = (
+				0744FA20274D008A48151290 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CanvasDriverUITests;
+			packageProductDependencies = (
+			);
+			productName = CanvasDriverUITests;
+			productReference = FECAD53ECFF38C570EADD5E1 /* CanvasDriverUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		D18FE21D939A866A01D0CA73 /* CanvasProbe */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 73417EFF9EAF97760295B9E7 /* Build configuration list for PBXNativeTarget "CanvasProbe" */;
+			buildPhases = (
+				AF2699B796EE408823DBF30E /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CanvasProbe;
+			packageProductDependencies = (
+			);
+			productName = CanvasProbe;
+			productReference = 41394F7EF50DEB424E5C37B4 /* CanvasProbe.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		E46F3B7BEF352A9C23C25E9A /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					86746F6205F9995E0AB055A9 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					D18FE21D939A866A01D0CA73 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = C511D72846D02D2D29B5704D /* Build configuration list for PBXProject "CanvasDriver" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = EC7AE1EAC30D0DCF56766A74;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = D708DB2471A6CB39A341B6CD /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				86746F6205F9995E0AB055A9 /* CanvasDriverUITests */,
+				D18FE21D939A866A01D0CA73 /* CanvasProbe */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0744FA20274D008A48151290 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA8D59BA70CA51CABA4612A9 /* CanvasDriverTests.swift in Sources */,
+				78D2B548C14406C3AF87126D /* CanvasServer.swift in Sources */,
+				B9D77805011425CCC3304F24 /* CanvasSnapshot.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AF2699B796EE408823DBF30E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DAD49422B9910E97DB7EEF61 /* CanvasProbeApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0AD50F321E6D5EAF5F01FC26 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Canvas Probe";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.designcanvas.probe;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		6DC1F3D24A6E3C3E00C55FD9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		8B293FDD3F86FF2FDED412A5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.designcanvas.driver;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A66728C44C272AA5A9425980 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.designcanvas.driver;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C59CBF30768D681288CFAB02 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		C7C44C70498B2AD3ABC66C10 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Canvas Probe";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.designcanvas.probe;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		57CB492AD1AD28FD4C0C0C05 /* Build configuration list for PBXNativeTarget "CanvasDriverUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A66728C44C272AA5A9425980 /* Debug */,
+				8B293FDD3F86FF2FDED412A5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		73417EFF9EAF97760295B9E7 /* Build configuration list for PBXNativeTarget "CanvasProbe" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C7C44C70498B2AD3ABC66C10 /* Debug */,
+				0AD50F321E6D5EAF5F01FC26 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C511D72846D02D2D29B5704D /* Build configuration list for PBXProject "CanvasDriver" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6DC1F3D24A6E3C3E00C55FD9 /* Debug */,
+				C59CBF30768D681288CFAB02 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = E46F3B7BEF352A9C23C25E9A /* Project object */;
+}

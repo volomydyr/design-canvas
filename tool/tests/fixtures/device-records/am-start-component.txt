@@ -1,0 +1,8 @@
+Stopping: com.example.tripplanner
+Starting: Intent { cmp=com.example.tripplanner/com.example.trips.MainActivity (has extras) }
+Status: ok
+LaunchState: COLD
+Activity: com.example.tripplanner/com.example.trips.MainActivity
+TotalTime: 9272
+WaitTime: 9578
+Complete

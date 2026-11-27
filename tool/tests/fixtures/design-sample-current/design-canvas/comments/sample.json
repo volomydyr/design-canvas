@@ -1,0 +1,148 @@
+{
+  "contract": "Design comments from /design-canvas. Each comment names the screen, its real route, the pinned state, and a rectangle in percentages of that screen. `image` is the screenshot with that rectangle drawn on it: open it and look inside the outline, because that is what the note is about. Start with `node <skill>/tool/drain.mjs --canvas <this file's name> --list` (`<skill>` is the folder of the design-canvas skill): it lists the open notes and, under each, the other frames drawn from the same files, which a fix in a shared file reaches too. After acting on comments, mark them consumed with `node <skill>/tool/drain.mjs --canvas <this file's name> --ids <ids>` so they are never read twice. Consumed is not resolved: it only means an agent has ingested it. `stale: true` means that screen has been captured again since the comment was made, so what is under the outline may have changed: reconcile it, do not drop it. A comment you have consumed on a screen you have recaptured is the reviewer's to answer: they either approve it, which deletes it, so a comment that has vanished since you recaptured was accepted, or they dismiss it with another round of feedback, which puts the new words in `note`, the words you already answered in `history`, and clears `consumedAt`, so it arrives back in your queue with its picture redrawn from the current screenshot. On any comment that has a `history`, read it before the `note`: a dismissal is the next message in a thread, not a new remark, and it is usually written as one, a short reply that only says the fix missed, which says nothing without the round it is answering. The whole thread is what makes the problem legible. `editedAt` means they rewrote the words before you acted; the region and the picture are unchanged by an edit. A comment that asks a question is answered in the record, not in chat: PATCH { id, answer: \"<the answer>\" } (or `node <skill>/tool/drain.mjs --canvas <slug> --ids cN --answer \"…\"`). The answer is drawn under the reviewer's words in the open pin, the write marks the comment consumed, and a dismissal carries the pair into `history` together. A record is never kept where nobody can reach it. Marking a verdict consumed deletes it, because a like is not a question and no press on the canvas could ever answer one; marking a note consumed hands it to the reviewer, who approves or reopens it. A capture removes any answered comment whose screen has left the declaration. Every one of those deletions is a commit in design-canvas/comments/.history, a git repository of its own: `git -C design-canvas/comments/.history log -p` is where you read what a comment said before it went, and it is the only place, so do not keep a spent record alive in this file to preserve it. `waiting` is the reviewer's queue of screens to look at (\"new\" or \"changed\"), written by the capture. `viewedAt` is when the reviewer first opened this canvas: until then nothing is queued, and that visit empties `waiting`.",
+  "updatedAt": "2026-09-23T12:00:00.000Z",
+  "comments": [
+    {
+      "id": "c1",
+      "flowId": "sign-in",
+      "screenId": "sign-in",
+      "label": "Sign in",
+      "route": "http://localhost:4100/sign-in",
+      "state": null,
+      "region": {
+        "xPct": 35,
+        "yPct": 35,
+        "wPct": 30,
+        "hPct": 12
+      },
+      "image": "design-canvas/comments/sample/c1.png",
+      "note": "Should the error show under the password field?",
+      "createdAt": "2026-09-22T09:00:00.000Z",
+      "consumedAt": "2026-09-22T10:00:00.000Z",
+      "answer": {
+        "text": "Yes. The error now sits right under the field it is about, and the field turns red",
+        "at": "2026-09-22T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "c2",
+      "flowId": "items",
+      "screenId": "item-list",
+      "label": "Items",
+      "route": "http://localhost:4100/items",
+      "state": null,
+      "region": {
+        "xPct": 19,
+        "yPct": 22,
+        "wPct": 60,
+        "hPct": 20
+      },
+      "image": "design-canvas/comments/sample/c2.png",
+      "note": "The rows feel cramped, give them more room",
+      "createdAt": "2026-09-22T09:05:00.000Z",
+      "consumedAt": "2026-09-22T10:05:00.000Z",
+      "stale": true
+    },
+    {
+      "id": "c3",
+      "flowId": "items",
+      "screenId": "item-detail",
+      "label": "Item",
+      "route": "http://localhost:4100/items/1",
+      "state": null,
+      "region": {
+        "xPct": 88,
+        "yPct": 7,
+        "wPct": 9,
+        "hPct": 5
+      },
+      "image": "design-canvas/comments/sample/c3.png",
+      "note": "Move Edit next to the title",
+      "createdAt": "2026-09-22T09:10:00.000Z",
+      "consumedAt": "2026-09-22T10:10:00.000Z"
+    },
+    {
+      "id": "c4",
+      "flowId": "sign-in",
+      "screenId": "home",
+      "label": "Home",
+      "route": "http://localhost:4100/home",
+      "state": null,
+      "region": {
+        "xPct": 19,
+        "yPct": 21,
+        "wPct": 75,
+        "hPct": 15
+      },
+      "image": "design-canvas/comments/sample/c4.png",
+      "note": "These three numbers compete with the list below, make them quieter",
+      "createdAt": "2026-09-23T08:00:00.000Z"
+    },
+    {
+      "id": "c5",
+      "flowId": "items",
+      "screenId": "item-edit",
+      "label": "Edit item",
+      "route": "http://localhost:4100/items/1/edit",
+      "state": null,
+      "region": {
+        "xPct": 21,
+        "yPct": 70,
+        "wPct": 26,
+        "hPct": 8
+      },
+      "image": "design-canvas/comments/sample/c5.png",
+      "note": "Still too close to the field above",
+      "createdAt": "2026-09-23T08:10:00.000Z",
+      "editedAt": "2026-09-23T08:10:00.000Z",
+      "history": [
+        {
+          "note": "Give the buttons some space from the form",
+          "at": "2026-09-22T09:15:00.000Z",
+          "answer": "Added a gap above the buttons"
+        }
+      ]
+    },
+    {
+      "id": "c6",
+      "kind": "like",
+      "flowId": "list-layout",
+      "screenId": "list-cards",
+      "label": "Cards",
+      "route": "http://localhost:4100/items?canvas=cards",
+      "state": "cards",
+      "region": {
+        "xPct": 0,
+        "yPct": 0,
+        "wPct": 100,
+        "hPct": 100
+      },
+      "image": "design-canvas/shots/sample/list-cards.webp",
+      "note": "Liked.",
+      "createdAt": "2026-09-23T08:20:00.000Z"
+    },
+    {
+      "id": "c7",
+      "kind": "dislike",
+      "flowId": "list-layout",
+      "screenId": "list-compact",
+      "label": "Compact rows",
+      "route": "http://localhost:4100/items?canvas=compact",
+      "state": "compact",
+      "region": {
+        "xPct": 0,
+        "yPct": 0,
+        "wPct": 100,
+        "hPct": 100
+      },
+      "image": "design-canvas/shots/sample/list-compact.webp",
+      "note": "Disliked.",
+      "createdAt": "2026-09-23T08:21:00.000Z"
+    }
+  ],
+  "waiting": {
+    "sign-in-error": "new"
+  },
+  "viewedAt": "2026-09-23T12:00:00.000Z",
+  "maxId": 7
+}

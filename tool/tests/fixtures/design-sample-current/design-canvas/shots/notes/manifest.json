@@ -1,0 +1,46 @@
+{
+  "contract": "design-canvas/shots@1",
+  "capturedAt": "2026-09-23T12:00:00.000Z",
+  "viewport": {
+    "w": 1440,
+    "h": 900
+  },
+  "shots": [
+    {
+      "screenId": "note-list",
+      "url": "http://localhost:4100/notes",
+      "file": "design-canvas/shots/notes/note-list.webp",
+      "w": 1440,
+      "h": 900,
+      "bytes": 8628,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "083602407b97a8ae"
+    },
+    {
+      "screenId": "note-new",
+      "url": "http://localhost:4100/notes/new",
+      "file": "design-canvas/shots/notes/note-new.webp",
+      "w": 1440,
+      "h": 900,
+      "bytes": 8628,
+      "capturedAt": "2026-09-23T12:00:00.000Z",
+      "claims": [
+        {
+          "claim": "the page drew",
+          "met": true
+        }
+      ],
+      "stable": true,
+      "tries": 1,
+      "hash": "083602407b97a8ae"
+    }
+  ]
+}

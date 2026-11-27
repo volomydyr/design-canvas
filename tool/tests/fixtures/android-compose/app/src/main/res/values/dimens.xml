@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="pill_corner_radius">24dp</dimen>
+    <dimen name="pill_min_height">48dp</dimen>
+    <dimen name="screen_padding">16dp</dimen>
+</resources>

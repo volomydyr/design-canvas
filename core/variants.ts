@@ -1,36 +1,34 @@
 /**
- * design-canvas CORE — VARIANTS OF ONE COMPONENT, declared once and expanded into one frame each.
+ * design-canvas core: variants of one component, declared once and expanded into one frame each.
  *
- * WHY THIS EXISTS. Comparing four, five or six variants of one component means one in-app route that reads `?variant=` and one
- * frame per value. An agent hand-built that URL switch three times in one session (4, 5 and 6 variants), declaring every frame
- * by hand with a route, an id, a label and a claim each, and keeping them in step by hand when a variant was added. The
- * declaration can say it once:
+ * Comparing several variants of one component means one in-app route that reads `?variant=` and one frame per value. Rather
+ * than declaring every frame by hand, the declaration can say it once:
  *
  *   { id: "filter", label: "Filter Bar", note: "...", route: "/lab/filter", variants: ["chips", "tabs", "menu"] }
  *   { id: "filter", label: "Filter Bar", note: "...", route: "/lab/filter", variants: 4 }          // 1, 2, 3, 4
  *
- * and the declaration EXPANDS, in place, into one real screen per variant, each a route of the app like any other:
+ * and the declaration expands, in place, into one real screen per variant, each a route of the app like any other:
  *
  *   id       `filter-chips`, `filter-tabs`, `filter-menu` (or `filter-1` to `filter-4`)
  *   route    `/lab/filter?variant=chips`
- *   label    `Filter Bar Chips` (Title Case, so it obeys the copy rules an author would have written by hand)
+ *   label    `Filter Bar Chips` (Title Case, as an author would write it by hand)
  *   kind, note, source, state, steps, expect and everything else: inherited from the declaration that named the variants
  *
  * Because each variant is an ordinary screen after the expansion, it is captured, stamped, claimed, commented on and opened
  * exactly like one, and the frames sit together in whichever group the declaration was in: the exploration's panel (side by side,
- * numbered), a flow, or the grouped screens' section. Every consumer reads the EXPANDED declaration (the route, the viewer, the
+ * numbered), a flow, or the grouped screens' section. Every consumer reads the expanded declaration (the route, the viewer, the
  * dump the capture and the preflight read, the share page), through this one function, so none of them can disagree about what
  * a variants screen means.
  *
- * `{variant}` IN A CLAIM: `expect`, `expectMissing` and `expectSelector` may contain it, and each frame gets its own variant's
- * name there, so one declaration can prove every frame shows ITS variant (`expect: ["Variant {variant}"]`).
+ * `{variant}` in a claim: `expect`, `expectMissing` and `expectSelector` may contain it, and each frame gets its own variant's
+ * name there, so one declaration can prove every frame shows its own variant (`expect: ["Variant {variant}"]`).
  *
- * WHAT IT REFUSES, all named in one line: a count under two or over `MAX_VARIANTS`, a name that is not a lowercase URL-safe word,
- * a duplicate, a screen with no route of the app (a wireframe, an explanation, a still), a route that already carries
+ * What it refuses, all named in one line: a count under two or over `MAX_VARIANTS`, a name that is not a lowercase URL-safe word,
+ * a duplicate, a screen with no route of the app (an explanation), a route that already carries
  * `?variant=`, and a `twin` (one twin cannot answer several frames). Everything else the declaration says is a screen's own
  * business and is checked by the rules that check every screen.
  *
- * NOTHING HERE IMPORTS FROM THE PROJECT, and the only import is a type: this file is bundled bare by the tools that read the
+ * Nothing here imports from the project, and the only import is a type: this file is bundled bare by the tools that read the
  * declaration from source (`dump-screens.mjs`), which run under plain node.
  */
 import type { CanvasDeclaration, CanvasScreen } from "./types";
@@ -87,8 +85,8 @@ const fill = (text: string, name: string) => text.split("{variant}").join(name);
 function expandScreen(screen: CanvasScreen): CanvasScreen[] {
   const id = screen.id;
   const names = variantNames(screen.variants, id);
-  if (!screen.route || screen.wireframe || screen.explain)
-    throw new Error(`screen "${id}": variants need a route of the app (a wireframe, a still or an explanation frame has nothing to pass ?${CANVAS_VARIANT_PARAM}= to)`);
+  if (!screen.route || screen.explain)
+    throw new Error(`screen "${id}": variants need a route of the app (an explanation frame has nothing to pass ?${CANVAS_VARIANT_PARAM}= to)`);
   if (new RegExp(`[?&]${CANVAS_VARIANT_PARAM}=`).test(screen.route))
     throw new Error(`screen "${id}": its route already carries ?${CANVAS_VARIANT_PARAM}=, and the variants add it: drop it from the route`);
   if (screen.twin)
@@ -114,8 +112,8 @@ function expandScreen(screen: CanvasScreen): CanvasScreen[] {
 }
 
 /**
- * THE DECLARATION WITH EVERY VARIANTS SCREEN EXPANDED, in place, inside whichever flow or exploration held it. A declaration
- * with no `variants` anywhere comes back as the SAME object, so a caller that memoizes on it is not disturbed. One that throws
+ * The declaration with every variants screen expanded, in place, inside whichever flow or exploration held it. A declaration
+ * with no `variants` anywhere comes back as the same object, so a caller that memoizes on it is not disturbed. One that throws
  * throws one sentence listing every screen it could not expand.
  */
 export function expandVariants(declaration: CanvasDeclaration): CanvasDeclaration {

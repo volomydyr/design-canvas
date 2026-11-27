@@ -1,0 +1,9 @@
+name: Settings
+options:
+  bundleIdPrefix: com.example
+targets:
+  Settings:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Sources]

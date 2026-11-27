@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  design-canvas: merged into the app's debug builds only (src/debug/AndroidManifest.xml). The provider starts with the app's
+  process and answers the canvas's tools through `adb shell content call` (the shell only); the specimen activity draws the
+  canvas's own pages and is reached only by the designcanvas:// link. It stays exported because the driver opens it with
+  `adb shell am start`, and the shell cannot start an activity that is not; what it and the provider read from a launch is
+  taken only when the shell started it (CanvasState.fromCanvas), and the link has no BROWSABLE category, so no web page opens
+  it. When the app already has a debug manifest, the lines between the markers go into its <application> as one block instead,
+  and stay out of every commit.
+
+  DELETE WITH: the design-canvas/ folder.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- design-canvas:local begin -->
+        <provider
+            android:name="designcanvas.DesignCanvasProvider"
+            android:authorities="${applicationId}.designcanvas"
+            android:exported="true"
+            android:initOrder="1000" />
+        <activity
+            android:name="designcanvas.SpecimenActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="designcanvas" />
+            </intent-filter>
+        </activity>
+        <!-- design-canvas:local end -->
+    </application>
+</manifest>

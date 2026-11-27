@@ -3,11 +3,9 @@
  *
  *   node --test tool/tests/closure.test.mjs
  *
- * The walk was moved out of `capture.mjs` unchanged, and every stamp on every manifest was computed by its rules, so these
- * tests hold the rules themselves: `@/` and the other aliases follow the tsconfig `paths` (the project root without any), relative imports resolve from the importing file, folders resolve
- * to their `index`, a package is ignored, a `.css` file is listed but never read, and what cannot be resolved is skipped.
- *
- * NOT INSTALLED into a project.
+ * Every stamp on every manifest is computed by these rules, so the tests hold them fixed: `@/` and the other aliases follow the
+ * tsconfig `paths` (the project root without any), relative imports resolve from the importing file, folders resolve to their
+ * `index`, a package is ignored, a `.css` file is listed but never read, and what cannot be resolved is skipped.
  */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -62,7 +60,6 @@ test("a folder resolves to its index file, and the extension order decides betwe
     "lib/y.js": `export const Y = 0;\n`,
   });
   assert.equal(resolveSpecifier("@/components/x", path.join(root, "app/page.tsx"), root), path.join(root, "components/x/index.tsx"));
-  /* .ts comes before .js in the order, so the .ts wins. */
   assert.equal(resolveSpecifier("@/lib/y", path.join(root, "app/page.tsx"), root), path.join(root, "lib/y.ts"));
 });
 
@@ -149,7 +146,7 @@ test("baseUrl, a relative extends, jsconfig, other aliases, fallbacks and the lo
   const js = project({ "jsconfig.json": `{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }`, "src/x.js": ``, "x.js": `` });
   assert.equal(resolveSpecifier("@/x", path.join(js, "a.js"), js), path.join(js, "src/x.js"));
 
-  /* No paths anywhere: @/ is the project root, as it always was. */
+  /* No paths anywhere: @/ is the project root. */
   const plain = project({ "tsconfig.json": `{ "compilerOptions": {} }`, "lib/x.ts": `` });
   assert.equal(resolveSpecifier("@/lib/x", path.join(plain, "a.ts"), plain), path.join(plain, "lib/x.ts"));
 });

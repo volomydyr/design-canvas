@@ -1,8 +1,8 @@
 /**
- * design-canvas — WHAT THE TWO SHARE-PAGE TOOLS (review-build.mjs, review-comments.mjs) HOLD IN COMMON: a name that
+ * design-canvas — what the two share-page tools (review-build.mjs, review-comments.mjs) hold in common: a name that
  * is safe to put in a path, and a snapshot of the team's comments that outlives the page they were written on.
  *
- * WHY A SNAPSHOT. The team's comments live in ONE place: `review.json` on a claude.ai page that other people write
+ * Why a snapshot: the team's comments live in one place, `review.json` on a claude.ai page that other people write
  * to and that can be deleted or overwritten, and a deleted page takes the only copy of every comment with it.
  * So every time a tool sees the live file it keeps what it saw, in the project:
  *
@@ -13,7 +13,7 @@
  * Nothing here deletes a snapshot. The folder is gitignored with the rest of `review/<slug>/`, which is why it
  * belongs to the project checkout and not to the repository.
  *
- * WHY A NAME CHECK. `review.json` is written by whoever the page is shared with, so every field of it is input from a
+ * Why a name check: `review.json` is written by whoever the page is shared with, so every field of it is input from a
  * stranger. A comment id or frame id that reaches `path.join` is a path the stranger chose. `plainName` is the
  * whitelist (letters, digits, dash, underscore), the same shape verdicts.mjs already demands of a slug.
  *
@@ -26,6 +26,10 @@ import path from "node:path";
 /** A plain name: letters, digits, dash, underscore. No dot, no slash, no space, nothing a path could be made of. */
 export const PLAIN_NAME = /^[A-Za-z0-9_-]{1,120}$/;
 export const plainName = (value) => typeof value === "string" && PLAIN_NAME.test(value);
+
+/** The only comment id the shared page mints (`nextId` in review/page.html): `p` and a number. A comment id names a file. */
+export const PAGE_COMMENT_ID = /^p\d{1,12}$/;
+export const pageCommentId = (value) => typeof value === "string" && PAGE_COMMENT_ID.test(value);
 
 /** A box on a frame, in percent of it: four finite numbers. Anything else would crash the picture drawing. */
 export const validRegion = (region) =>
@@ -42,8 +46,8 @@ export function vetComments(comments) {
   for (const comment of comments) {
     const why = !comment || typeof comment !== "object"
       ? "it is not a record"
-      : !plainName(comment.id)
-        ? `its id ${JSON.stringify(String(comment.id).slice(0, 40))} is not a plain name (letters, digits, dash, underscore)`
+      : !pageCommentId(comment.id)
+        ? `its id ${JSON.stringify(String(comment.id).slice(0, 40))} is not one the page mints (p and a number)`
         : !plainName(comment.frame)
           ? `its frame ${JSON.stringify(String(comment.frame).slice(0, 40))} is not a plain name (letters, digits, dash, underscore)`
           : !validRegion(comment.region)
@@ -112,15 +116,15 @@ export function newestSnapshot(outDir) {
 }
 
 /**
- * KEEP WHAT WAS SEEN. `text` is the review.json exactly as it arrived; `source` says where it came from (live, answered,
+ * Keep what was seen. `text` is the review.json exactly as it arrived; `source` says where it came from (live, answered,
  * built-from-live), which is the only thing the file name adds to the time. Returns the path it wrote, or the path of
  * the newest snapshot when the bytes were the same as it.
  */
 export function snapshotReview(outDir, text, source) {
   const newest = newestSnapshot(outDir);
   const dir = path.join(outDir, "snapshots");
-  /* ANY snapshot with these exact bytes is the same version, not only the newest: a live copy that comes back after
-     an answer was written is not news, and a log that alternated between the two would bury the real changes. */
+  /* Any snapshot with these exact bytes is the same version, not only the newest: a live copy that comes back after
+     an answer was written is not news. */
   if (existsSync(dir)) {
     const digest = sha(text);
     for (const name of readdirSync(dir).filter((one) => one.endsWith(".json")).sort().reverse()) {
@@ -135,10 +139,8 @@ export function snapshotReview(outDir, text, source) {
 }
 
 /**
- * COMPARE THE LIVE COPY WITH THE LAST ONE THE PROJECT HOLDS, say so, and keep the live one. The warning is the
- * important half: a removed comment means its author deleted it, or the page was replaced by a publish built on an
- * older file, or the page was deleted and re-made. Every one of those is worth hearing about
- * before the next publish, and none of them is visible from the page alone.
+ * Compare the live copy with the last one the project holds, say what changed, and keep the live one. A removed comment
+ * means its author deleted it, or the page was overwritten or re-made, none of which is visible from the page alone.
  */
 export function takeLive({ who, outDir, liveText, source, relativeTo }) {
   const live = JSON.parse(liveText);

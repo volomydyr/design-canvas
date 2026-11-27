@@ -1,0 +1,1 @@
+{ "name": "RnBare", "private": true, "dependencies": { "react": "19.2.0", "react-native": "0.85.0", "@react-navigation/native": "7.0.0" } }

@@ -1,0 +1,11 @@
+{
+  "route": "/trips",
+  "nodes": [
+    { "id": 0, "parent": null, "identifier": "canvas-pinned", "label": "", "value": "", "hint": "", "rect": [0, 0, 402, 874], "flags": [], "actions": [], "role": "none" },
+    { "id": 1, "parent": 0, "identifier": "", "label": "", "value": "", "hint": "", "rect": [0, 0, 402, 874], "flags": ["scopesRoute"], "actions": [], "role": "none", "scope": "page", "route": 1 },
+    { "id": 2, "parent": 1, "identifier": "", "label": "Trips", "value": "", "hint": "", "rect": [16, 76, 120, 104], "flags": ["isHeader", "namesRoute"], "actions": [], "role": "none" },
+    { "id": 3, "parent": 1, "identifier": "", "label": "Settings", "value": "", "hint": "", "rect": [298, 72, 394, 108], "flags": ["isButton", "hasEnabledState", "isEnabled", "isFocusable"], "actions": ["tap", "focus"], "role": "none" },
+    { "id": 4, "parent": 1, "identifier": "", "label": "No trips yet", "value": "", "hint": "", "rect": [131, 452, 271, 480], "flags": [], "actions": [], "role": "none" },
+    { "id": 5, "parent": 1, "identifier": "", "label": "Trips you book or plan show up here", "value": "", "hint": "", "rect": [77, 488, 325, 508], "flags": [], "actions": [], "role": "none" }
+  ]
+}

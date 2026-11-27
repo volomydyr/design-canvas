@@ -1,0 +1,15 @@
+name: trips
+description: "Trips: the trips a person has booked or is planning, kept on the phone."
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.9.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  go_router: ^16.2.0
+
+flutter:
+  uses-material-design: true

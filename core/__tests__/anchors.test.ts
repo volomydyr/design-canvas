@@ -4,7 +4,7 @@ import { anchorFromHash, anchorOf, canvasSectionAnchors, sectionAnchors } from "
 import type { CanvasDeclaration } from "../types";
 
 /**
- * A SECTION LINK ENDS IN AN ANCHOR MADE FROM THE SECTION'S ID. These hold its promises: only lowercase ASCII letters,
+ * A section link ends in an anchor made from the section's id. These hold its promises: only lowercase ASCII letters,
  * digits and single dashes, so the link survives a sandboxed frame; unique within one canvas; and stable, so a link
  * copied today still opens the same section after another section is added.
  */
@@ -100,8 +100,12 @@ describe("canvasSectionAnchors", () => {
         id: "Sign up",
         title: "Sign up",
         note: "",
-        edges: [],
-        screens: [{ id: "home", label: "Home", note: "", route: "/", kind: "Start Pages" }],
+        /* A journey: a flow with no edges is drawn under Grouped Screens only (`isJourney`). */
+        edges: [{ from: "home", to: "welcome", label: "Presses Sign up" }],
+        screens: [
+          { id: "home", label: "Home", note: "", route: "/", kind: "Start Pages" },
+          { id: "welcome", label: "Welcome", note: "", route: "/welcome", kind: "Start Pages" },
+        ],
       },
     ],
     explorations: [
@@ -111,7 +115,7 @@ describe("canvasSectionAnchors", () => {
         title: "Q",
         note: "",
         original: "home",
-        screens: [{ id: "header-a", label: "A", note: "", wireframe: "a.html", redesigns: "home" }],
+        screens: [{ id: "header-a", label: "A", note: "", route: "/a", redesigns: "home" }],
       },
     ],
   } as unknown as CanvasDeclaration;

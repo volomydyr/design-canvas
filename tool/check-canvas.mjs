@@ -1,1706 +1,1384 @@
 #!/usr/bin/env node
 /**
- * design-canvas — the oracle.
+ * design-canvas — the oracle: the results a canvas must never show, checked before it is handed over.
  *
- *   node design-canvas/check-canvas.mjs --canvas <slug> [--only <ids>] [--live-all] [--url <address>]
- *                                    [--comment-on <screen id>] [--shell-selector "<css>"]
+ *   node <skill>/tool/check-canvas.mjs [--project <root>] --canvas <slug> [--only <ids>] [--live-all] [--live-later] [--url <address>]
+ *     [--within <ids>: check only these frames, as an exploration round does] [--device <udid | AVD name>]
+ *                                    [--canvas-url <address>] [--lanes <n>]
  *
- * The address, the saved session, the browser and the login route come from design-canvas/settings.json; `--url` and the other
- * flags override it for one run. The live Open pass visits only the frames captured since their last clean visit (`--only` names
- * some, `--live-all` visits every frame): see live-pass.mjs.
+ * It runs by itself at the end of every round (round.mjs, explore-round.mjs) and of every snap (snap.mjs), and on its own with the
+ * line above. The app's address, the saved session, the browser and the login route come from design-canvas/settings.json; the
+ * declaration, the comments and the pictures from the canvas's own server (`canvas-address.mjs`, started or reused).
  *
- * The frames on the canvas are pictures now, so the proof splits in two and this script owns the second
- * half. `capture.mjs` proves things about the PAGES at the moment each shutter opened, and writes what it
- * proved into the manifest. This proves things about the CANVAS, in a real browser, from the DOM:
+ * What it checks, each kind named on the verdict line:
+ *   built          every frame is a screen of the app: an app route (never a static HTML file, another host or a canvas page;
+ *                  on a plain web app, whose pages are HTML files, an `.html` route is a screen when that file is tracked outside
+ *                  design-canvas/), and an exploration option is drawn inside today's screen through its slot, or on an option
+ *                  page only when the question has no screen today (`today: null`) or was given a page of its own (`standalone`),
+ *                  or on a platform with no slot (`capabilities.slot`); option ids follow the stack's option files
+ *   explorer       a canvas snap made keeps every frame the explorer reached (hand-written frames only add to them), and its last
+ *                  snap run ended READY FOR REVIEW (`explorerProblems`)
+ *   comments       no comment is lost, hidden or closed before it is answered: the comments can be read, the comments file was
+ *                  not changed behind the canvas, no comment sits on a frame that is no longer drawn, and a comment whose frame
+ *                  was photographed again is marked consumed
+ *   failed frame   no frame whose capture failed or proved nothing: the last capture's failed frames, unmet claims, an unstable
+ *                  page, unloaded images, a missing file, a picture of another address, variants that came out as one picture;
+ *                  and the canvas page itself loads and draws every frame declared for the view it opens on. On the Design System
+ *                  canvas (`--canvas design-system`): every card the page draws shows its pictures, and each of them loads
+ *                  (`systemPartProblems`); a part or cell that did not render alone is left off the page, which is no failure
+ *   look-alike     no two options of one panel are one design: the same picture in most states, or the same layout
+ *   missing state  every state is on record: every declared frame has a picture, every question of this canvas's map has
+ *                  options, every state and context screen it names has a frame, no two frames of a journey show one picture (a
+ *                  step that did nothing), and no two states of one option are one picture
+ *   open           every Open button lands on its frame's screen: no Open link is written by hand, and each frame captured since
+ *                  its last clean visit, or last proved on another app address, is opened on the app and its claims are proved
+ *                  there (`live-pass.mjs`: `--only`, `--live-all`). On a phone or tablet app whose driver reads the app's tree,
+ *                  each one is opened on the device instead, and its state and picture are compared with its capture's
+ *                  (`deviceOpenPass`); `--live-later` only where the driver reads none (today's React Native canvases)
+ * The canvas's own look is not checked here: the skill's design-reference test holds it, not each canvas.
  *
- *   1. no app shell around it — the canvas is not a page of the prototype;
- *   2. every declared screen has a frame on the canvas AND a capture behind it;
- *   3. every capture proved its own claims, came out identical twice, and has no unloaded images in it,
- *      as recorded by the capture run. A manifest entry that says otherwise fails here;
- *   4. every frame's picture actually loads in the browser at the size it was captured at;
- *   5. every declared edge is drawn and starts and ends ON THE FRAMES IT NAMES — before and after a real
- *      drag and a real zoom, which is the whole claim of a canvas whose edges belong to it;
- *   6. panning and zooming work, driven as real input rather than by calling the canvas's own methods;
- *   7. an outline can be drawn on a frame, and the comment lands in a comments file with its region and an
- *      annotated PNG on disk, the size of the shot it was drawn on. THE FILE IS A THROWAWAY ONE, never the
- *      reviewer's: the browser's requests to the comments route are pointed at a reserved canvas key
- *      (`oracle-probe-<slug>`), so the round trip can never write, answer or delete anything of theirs;
- *   8. the by-kind grouping holds every frame and draws no edges.
- *
- * A failure here is a build error, not a note.
- *
- * THE LAST LINE OF THE OUTPUT IS THE VERDICT: `PASS`, or `FAIL (<count>): <kind> <n>, ...`. Everything above it
- * is evidence; the tail of a long run can cut the failure list off and leave green lines on screen, and once a
- * green claim was made from exactly that tail. Exit codes: 0 pass, 1 failures, 2 the run could not start (no
- * browser, no session, the login redirect on the first page).
+ * The last line is the verdict: `PASS`, or `FAIL (<count>): <kind> <n>, ...`. Exit codes: 0
+ * pass, 1 failures, 2 the run could not start (no session, no app, the login redirect).
  */
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { oversizedSections } from "./section-cap.mjs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { chromium } from "playwright";
-
-/* Shared with capture.mjs so the two cannot disagree: crashes that never print the session, the login redirect,
-   the overlays a project has declared. */
-import {
-  checkFetchedLogin,
-  checkLoginRedirect,
-  clickDismissals,
-  closeBrowser,
-  forbidRemedy,
-  guardCrashes,
-  launchBrowser,
-  loadDismissals,
-  openContext,
-  requireStorageState,
-  seedDismissals,
-  setClosing,
-} from "./browser-guards.mjs";
-/* The project's own address, session, browser and login route, written once in design-canvas/settings.json. */
-import { loadSettings, requireAppUrl, runSettings } from "./project-settings.mjs";
-import { requireAppAnswers } from "./app-reachable.mjs";
-/* A frame that left the declaration with comments still pinned to it, and the steps a screen presses before its picture:
-   both are read by the capture too, through these two modules, so the tools cannot disagree about them. */
+import { foldNext, otherFold } from "./capture-device.mjs";
+import { oldPictureLine } from "./capture-gates.mjs";
+import { asking, carried, heldBackCount, heldBackLine } from "../core/note-state.mjs";
 import { declaredFrames, planPins, refusalFailures, remedyLine } from "./comment-integrity.mjs";
-import { undrainedByCause } from "./reminders.mjs";
-/* Which frames the live Open pass visits: the ones captured since their last clean visit, not every route of the app. */
-import { chooseLive, describeLive, markProven, readUnproven } from "./live-pass.mjs";
-/* What the page's data does on a frame (a held, failed or answered request, an aborted save): put on the oracle's Open pass exactly as
-   the capture puts it on the frame, through the same module, so a loading frame's claims are re-proved on a page that is loading. */
-import { applyNetwork, hasNetwork, mergeNetwork } from "./network.mjs";
-/* The variants of one component must come out as different pictures (a route that ignores ?variant= passes every other check). */
-import { lintAll, variantPictureProblems } from "./preflight-rules.mjs";
-/* The stamp's hash of one file, as the capture writes it. */
-import { fileStamp } from "./recapture.mjs";
-import { runSteps, SURFACE_TEXT } from "./steps.mjs";
+import { handedOverNotes, mapFile, mustBeInScreen, optionFiles, readMap, removedQuestions } from "./explore-map.mjs";
+import { emptyCanvasLines, explorerRemovals } from "./explorer-removals.mjs";
+import { bareOpens, handWrittenOpens, sameLookProblems, unsaidOriginalProblems, variantPictureProblems } from "./preflight-rules.mjs";
+import { CAMERA_FEED_REMEDY, cameraFeedFile, cameraFeedProblem } from "./server/proxy.mjs";
+import { sectionMixNotes } from "./section-mix.mjs";
+import { heldInShot, loadingState, nearlyEmpty, pageOf } from "./shoot.mjs";
+import { MARKER_REMEDY, markerClaim, markersIn } from "./steps.mjs";
+import { optionLookAlikes, sameLookGroups } from "./visual-delta.mjs";
+import { LIVE_HEADER } from "./passed-state.mjs";
+import { routeStaticFiles } from "./static-files.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+/* ------------------------------------------------------------------ the rules, without a browser */
 
-function argOf(name) {
-  const index = process.argv.indexOf(`--${name}`);
-  return index >= 0 ? process.argv[index + 1] : undefined;
+/**
+ * The question, option and state an exploration frame draws, read from its route: an option page
+ * (`/design-canvas/explore/<slug>/<question>/<option>?state=<state>`) or today's screen with the option in its slot
+ * (`?explore=<slug>/<question>/<option>&state=<state>`). Null for any other route.
+ */
+export function optionOf(route) {
+  if (typeof route !== "string") return null;
+  const [where, query = ""] = route.split("#")[0].split("?");
+  const params = new URLSearchParams(query);
+  const state = params.getAll("state").at(-1) ?? null;
+  const page = /\/design-canvas\/explore\/([^/]+)\/([^/]+)\/([^/]+)\/?$/.exec(where);
+  if (page) return { slug: page[1], question: page[2], option: page[3], state, slotted: false };
+  const named = /^([^/]+)\/([^/]+)\/([^/]+)$/.exec(params.get("explore") ?? "");
+  if (named) return { slug: named[1], question: named[2], option: named[3], state, slotted: true };
+  return null;
 }
 
 /**
- * THE APP'S ADDRESS comes from `--url`, else from `design-canvas/settings.json` (`appUrl`), and there is NO default
- * port: `localhost:3000` was what this said, and on a machine with several apps running that is often another project's dev
- * server, which the oracle would then check for minutes without noticing. A run
- * on its own, with no flags, reads the file; the reviewer never supplies a port. A run that cannot find the address says where
- * to write it and ends on the verdict line, exit code 2.
+ * Result 1, a design built in the app's code: every frame's route is an address of the app, and an option is drawn where the map
+ * says it lives. `maps` holds each question map by its slug; `slot` is whether the platform draws an option inside the real screen
+ * (its adapter's `capabilities.slot`): where it cannot, options always render on an option screen of their own. Left out, it is
+ * read from `native`, a platform with no slot as today's React Native. An option page taken from another app the settings list (`app`,
+ * `apps`) was built and checked by the question map of the project that serves it, so it is not looked up here. `htmlRoute`
+ * says whether an `.html` route is a page of the app (`trackedHtmlRoutes`, a plain web app only); without it every one is a
+ * static file.
  */
-setClosing((reason, print = console.log) => print(`FAIL: ${reason}`));
-const settings = loadSettings(HERE, "check-canvas");
-/* The session, the browser and the login route are read as capture.mjs reads them, so one project setting serves both tools. */
-const { appUrl, storageState, browserChannel, loginRoute } = runSettings(process.argv, settings);
-const base = appUrl ?? requireAppUrl(settings, "check-canvas");
-
-/**
- * WHICH CANVAS IS BEING PROVEN. A project can hold several, addressed as `/design-canvas/<slug>`, each with its
- * own declaration, its own pictures and its own review. `main` is the starter registry's slug, so a
- * single-canvas project passes nothing.
- */
-const canvasSlug = argOf("canvas") ?? "main";
-/* A slug is a URL segment and a file name at once, and this script deletes files named from it (the throwaway
-   comments file below): so it is a whitelist, the same one the route and verdicts.mjs use. */
-if (!/^[a-z0-9][a-z0-9-]*$/.test(canvasSlug)) {
-  console.error(`check-canvas: refusing --canvas "${canvasSlug}": a canvas slug is lowercase letters, digits and dashes only`);
-  console.log("FAIL: the run could not start");
-  process.exit(2);
-}
-const canvasUrl = `${base}/design-canvas/${canvasSlug}`;
-const shotsApi = `${base}/api/design-canvas/shots?canvas=${encodeURIComponent(canvasSlug)}`;
-const commentsApi = `${base}/api/design-canvas/comments?canvas=${encodeURIComponent(canvasSlug)}`;
-
-/**
- * THE ROUND TRIP NEVER TOUCHES THE REVIEWER'S FILE. It draws a real outline and saves, answers and deletes a real
- * comment, and it used to do that in the canvas's own comments file, where it could add test comments to the
- * reviewer's file and delete a real comment along with its own. So the browser's requests to
- * the comments route are pointed at a RESERVED CANVAS KEY instead, and that key's file is the oracle's alone: made
- * empty before the page loads, read back from disk after, removed at the end.
- */
-const PROBE_KEY = `oracle-probe-${canvasSlug}`;
-const probeApi = `${base}/api/design-canvas/comments?canvas=${encodeURIComponent(PROBE_KEY)}`;
-const probeFile = path.join(HERE, "comments", `${PROBE_KEY}.json`);
-const probeImages = path.join(HERE, "comments", PROBE_KEY);
-
-/** This canvas's review file. This is the REVIEWER'S file: the round trip writes to the throwaway one above. */
-function commentsFile() {
-  return path.join(HERE, "comments", `${canvasSlug}.json`);
+export function builtProblems({ screens, maps, native = false, slot = !native, apps = {}, htmlRoute = null }) {
+  const problems = [];
+  for (const screen of screens) {
+    if (screen.explain || !screen.route) continue;
+    const route = screen.route;
+    if (screen.app && Object.hasOwn(apps ?? {}, screen.app) && /\/design-canvas\/explore\//.test(route.split(/[?#]/)[0])) continue;
+    const where = route.split(/[?#]/)[0];
+    if (!route.startsWith("/") || route.startsWith("//")) {
+      problems.push(`${screen.id}: its route ${route} is not an address of the app (an app route starts with one /)`);
+      continue;
+    }
+    if (/\.html?$/i.test(where) && !htmlRoute?.(route)) {
+      problems.push(`${screen.id}: its route ${route} loads a static HTML file, not a screen of the app`);
+      continue;
+    }
+    const option = optionOf(route);
+    if (option && screen.context) {
+      problems.push(`${screen.id}: it stands for a real screen around the options, and its route ${route} draws an option`);
+      continue;
+    }
+    if (!option) {
+      if (/(?:^|\/)design-canvas(?:\/|$)/.test(where)) problems.push(`${screen.id}: its route ${route} is a page of the canvas, not a screen of the app`);
+      continue;
+    }
+    const question = maps.get(option.slug)?.questions?.find((one) => one.id === option.question);
+    if (!question) problems.push(`${screen.id}: it draws ${option.slug}/${option.question}/${option.option}, a question no question map names`);
+    else if (slot && mustBeInScreen(question) && !option.slotted)
+      problems.push(
+        `${screen.id}: ${question.id} redesigns a screen the original app has (${question.today.route}), so its options are drawn inside that screen ` +
+          `through the map's slot, not on an option page of their own`,
+      );
+  }
+  return problems;
 }
 
 /**
- * HOW "NO APP SHELL AROUND IT" IS ASKED, in a project this script knows nothing about.
- *
- * The canvas renders as one `position: fixed; inset: 0` surface, so anything the app's own layout draws
- * is a sibling of it in the same document. Landmarks are the generic evidence of that: a header, a nav
- * or an aside outside the canvas surface means the canvas is a page of the app rather than its own
- * surface, which is the failure this whole tool was rebuilt to fix. A project whose shell is none of
- * those can name its own with `--shell-selector`.
+ * Which `.html` routes are pages of a plain web app: the HTML files git tracks outside design-canvas/ (and node_modules/), read
+ * once. A route names one when the file is at that path from the root or from any folder it is served from (`public/`, `src/`,
+ * ...), so `/settings.html` is `public/settings.html`. An untracked file, or one in the canvas's own folder, is a prototype
+ * beside the app, never a screen of it.
  */
-const SHELL_SELECTOR =
-  argOf("shell-selector") ?? "header, nav, aside, [data-app-shell]";
+export function trackedHtmlRoutes(root) {
+  const listed = spawnSync("git", ["ls-files", "-z", "--", "*.html", "*.htm"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const files = listed.status === 0 ? listed.stdout.split("\0").filter((rel) => rel && !/(?:^|\/)(?:design-canvas|node_modules)\//.test(rel)) : [];
+  return (route) => {
+    let where = String(route ?? "").split(/[?#]/)[0];
+    try {
+      where = decodeURIComponent(where);
+    } catch {
+      /* Kept as written. */
+    }
+    const rel = where.replace(/^\/+/, "");
+    if (!rel || /(?:^|\/)design-canvas(?:\/|$)/.test(rel)) return false;
+    return files.some((file) => file === rel || file.endsWith(`/${rel}`));
+  };
+}
 
-/* The declaration comes from the running app, so this can never check a different set of screens, or arrows, than the
-   canvas draws. */
-async function declared() {
+/**
+ * A question's option ids, by the stack's option files (`adapter.option`: `pattern` names a file, `idOf` reads its id), in the
+ * order of their numbers. With today's option (`<n>-<name>.tsx`) these are exactly the ids `optionFiles` (explore-map.mjs) gives.
+ */
+export function optionIdsOf(canvasDir, slug, questionId, option) {
+  const dir = path.join(canvasDir, "project", "explore", slug, questionId);
+  if (!existsSync(dir)) return [];
+  const number = (name) => Number(/^\d+/.exec(name)?.[0] ?? Number.NaN);
+  return readdirSync(dir)
+    .filter((name) => option.pattern.test(name))
+    .sort((a, b) => number(a) - number(b) || (a < b ? -1 : 1))
+    .map((name) => option.idOf(path.join(dir, name)));
+}
+
+/**
+ * Whether this canvas's Open replays a frame's steps and network rules: on a phone or tablet whose driver reads the tree, the
+ * driver presses the steps after opening; on the web, when the canvas is served from its own server, not the app's address.
+ */
+export function opensReplay({ openProof, canvasBase, base }) {
+  if (openProof === "device") return true;
+  return Boolean(base) && new URL(canvasBase).origin !== new URL(base).origin;
+}
+
+/** The addresses of a picture's images that never loaded, as its capture recorded them (`images.sources`), for the lines. */
+const holesNamed = (shot) => {
+  const sources = shot.images?.sources ?? [];
+  return sources.length > 0 ? ` (${sources.join(", ")}${(shot.images?.empty ?? 0) > sources.length ? ", ..." : ""})` : "";
+};
+
+/** Whether a declared `brokenImages` covers an image address: `true` covers every image, a list covers the addresses holding one of its parts. */
+const declaredCovers = (declared, source) => declared === true || (Array.isArray(declared) && declared.some((part) => typeof part === "string" && part !== "" && source.includes(part)));
+
+/**
+ * A picture with an image that never loaded is never a ready frame by silence: with no `brokenImages` it fails, naming the
+ * images; with a list, every broken image must be one the list names. What a declaration covers is said in the check's
+ * verdict instead (`declaredBrokenFrames`), so a ready canvas never hides a broken image in a note.
+ */
+export function brokenImageProblems(screen, shot) {
+  if (!(shot?.images?.empty > 0)) return [];
+  const declared = screen.brokenImages;
+  if (!declared || (Array.isArray(declared) && declared.length === 0))
+    return [
+      `${screen.id}: ${shot.images.empty} image(s) on screen never loaded${holesNamed(shot)}, so the picture has holes in it: let the image load (its host in allowReads in design-canvas/settings.json) and capture again, or, when the app really shows it broken, declare brokenImages naming its address`,
+    ];
+  const sources = shot.images?.sources ?? [];
+  const uncovered = sources.filter((source) => !declaredCovers(declared, source));
+  return uncovered.length > 0 ? [`${screen.id}: image(s) never loaded that its brokenImages does not name: ${uncovered.join(", ")}`] : [];
+}
+
+/** The frames that show broken images as their declaration says, for the verdict: `[{ id, sources }]`. */
+export function declaredBrokenFrames({ screens, shots }) {
+  const shotOf = new Map(shots.map((shot) => [shot.screenId, shot]));
+  return screens
+    .filter((screen) => !screen.explain && screen.brokenImages && (shotOf.get(screen.id)?.images?.empty ?? 0) > 0)
+    .map((screen) => ({ id: screen.id, sources: shotOf.get(screen.id).images?.sources ?? [] }));
+}
+
+/** The verdict's words for frames shown broken as declared: empty when there are none. */
+export function declaredBrokenWords(frames) {
+  if (frames.length === 0) return "";
+  const sources = [...new Set(frames.flatMap((one) => one.sources))];
+  return `; ${frames.length} frame(s) show images broken as declared (brokenImages)${sources.length > 0 ? `: ${sources.slice(0, 3).join(", ")}${sources.length > 3 ? ", ..." : ""}` : ""}`;
+}
+
+/**
+ * Result 3, no broken or failed frame shown: a frame whose last capture failed still has the picture from before it, so it is
+ * fixed and captured again before the hand-over. `failed` and `why` are the last capture's record
+ * of frames that failed and have not passed since, with their reasons (`capture-gates.mjs`), said in one line with the command
+ * that retakes exactly them (`oldPictureLine`); `exists(file)` says whether a picture file is on disk.
+ */
+export function failedFrameProblems({ screens, shots, failed = [], why = {}, slug = "<slug>", exists }) {
+  const shotOf = new Map(shots.map((shot) => [shot.screenId, shot]));
+  const owed = new Set(failed);
+  const problems = [];
+  const old = oldPictureLine({ run: { failed, why }, declared: new Set(screens.filter((screen) => !screen.explain).map((screen) => screen.id)), slug });
+  if (old) problems.push(old);
+  for (const screen of screens) {
+    if (screen.explain || owed.has(screen.id)) continue;
+    const shot = shotOf.get(screen.id);
+    if (!shot) continue;
+    /* The address the capture takes the frame at: its route with its pin, presses or not (`url` in dump-screens.mjs). */
+    const taken = screen.openUrl ?? screen.url;
+    if (shot.url !== taken) problems.push(`${screen.id}: its picture is of ${shot.url}, and the declaration now says ${taken}`);
+    for (const claim of (shot.claims ?? []).filter((one) => !one.met)) problems.push(`${screen.id}: the captured page does not contain "${claim.claim}"`);
+    /* A picture taken before the capture refused it: the canvas's markup among the lines the page printed. */
+    const markers = markersIn((shot.words ?? []).join("\n"), screen.expect);
+    if (markers.length > 0 && !(shot.claims ?? []).some((one) => !one.met && one.claim === markerClaim(markers)))
+      problems.push(`${screen.id}: the picture shows the canvas's own markup as text (${markers.map((one) => `"${one}"`).join(", ")}): ${MARKER_REMEDY}, then capture again`);
+    if (!shot.stable && !screen.animated) problems.push(`${screen.id}: two captures came out different, so the page was still moving`);
+    problems.push(...brokenImageProblems(screen, shot));
+    if (!exists(shot.file)) problems.push(`${screen.id}: the manifest names ${shot.file} and there is no such file`);
+  }
+  return [...problems, ...variantPictureProblems(screens, shots)];
+}
+
+/**
+ * Result 6, every state on record: each declared frame has a picture, and each state a question map names for an option (its main
+ * state, or every state once the panel is refined to one option or asks for all, and every state a named case points at) and each
+ * real screen around its options (`context`) has a frame. `optionsOf(slug, question)` lists a question's option ids; a question with none fails, because the round ends without
+ * a result the map asked for. With `canvas` named, every question of that canvas's own map is held to this, and of any other map
+ * only the questions this canvas draws frames of.
+ */
+export function missingStateProblems({ screens, shots, maps, optionsOf, canvas = null }) {
+  const pictured = new Set(shots.map((shot) => shot.screenId));
+  const declared = new Set(screens.map((screen) => screen.id));
+  const problems = [];
+  /* A foldable's frame with no picture yet is owed to the run on the phone folded its way: one line per fold, as the capture says it. */
+  const owed = new Map();
+  for (const screen of screens)
+    if (!screen.explain && !pictured.has(screen.id)) {
+      if (screen.fold === "folded" || screen.fold === "unfolded") owed.set(screen.fold, [...(owed.get(screen.fold) ?? []), screen]);
+      else problems.push(`${screen.id}: declared and never captured, so the state it stands for has no picture`);
+    }
+  for (const [fold, later] of owed) problems.push(foldNext({ fold: otherFold(fold), later }));
+  const drawn = new Set();
+  const asked = new Set();
+  for (const screen of screens) {
+    const option = optionOf(screen.route);
+    if (option) {
+      drawn.add(`${option.slug}/${option.question}/${option.option}:${option.state}`);
+      asked.add(`${option.slug}/${option.question}`);
+    }
+  }
+  for (const [slug, map] of maps) {
+    for (const question of map.questions ?? []) {
+      if (canvas !== null && slug !== canvas && !asked.has(`${slug}/${question.id}`)) continue;
+      const options = optionsOf(slug, question.id);
+      if (options.length === 0) {
+        problems.push(`${question.id}: the map asks this question and it has no options yet, so nothing of it is on the canvas`);
+        continue;
+      }
+      const every = question.options === 1 || question.allStates === true;
+      /* The case that names each state, so a state no round would draw by itself is still held to its frame. */
+      const caseOf = new Map();
+      for (const one of Array.isArray(question.cases) ? question.cases : []) for (const id of one?.states ?? []) if (!caseOf.has(id)) caseOf.set(id, one.case);
+      const states = (question.states ?? []).filter((state, at) => every || at === 0 || caseOf.has(state.id));
+      for (const option of options)
+        for (const state of states)
+          if (!drawn.has(`${slug}/${question.id}/${option}:${state.id}`))
+            problems.push(
+              `${question.id}: option ${option} has no frame for the state "${state.label ?? state.id}" ${every || state === question.states[0] ? "the map names" : `the case "${caseOf.get(state.id)}" points at`}`,
+            );
+      for (const one of question.context ?? [])
+        if (!declared.has(`${question.id}-${one.id}`))
+          problems.push(`${question.id}: the real screen "${one.label ?? one.id}" the map shows around its options has no frame`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * The panels result 5 compares: the option frames of each question, by the state they draw, with the hash and the option's own box
+ * the capture recorded.
+ */
+export function optionPanels({ screens, shots, maps }) {
+  const shotOf = new Map(shots.map((shot) => [shot.screenId, shot]));
+  const empty = emptyPictures({ screens, shots, maps });
+  const panels = new Map();
+  for (const screen of screens) {
+    const option = optionOf(screen.route);
+    const shot = shotOf.get(screen.id);
+    if (!option || !shot?.file) continue;
+    const key = `${option.slug}/${option.question}`;
+    if (!panels.has(key)) {
+      const question = maps.get(option.slug)?.questions?.find((one) => one.id === option.question);
+      panels.set(key, { id: option.question, ...(question?.variationsOf ? { variationsOf: question.variationsOf } : {}), states: (question?.states ?? []).map((one) => ({ id: one.id, label: one.label, ...(one.nothing === true ? { nothing: true } : {}) })), frames: [] });
+    }
+    panels.get(key).frames.push({
+      id: screen.id,
+      option: option.option,
+      state: option.state,
+      hash: shot.hash,
+      file: shot.file,
+      box: shot.option ?? null,
+      ...(shot.scale > 1 ? { scale: shot.scale } : {}),
+      /* A loading mark drawn in the picture when it was taken (`loading` on the shot, `VISIBLE_LOADING` in shoot.mjs), unless the frame
+         is a loading state on purpose. The picture decides: the frame's words can hold a loading line the picture does not show
+         (hidden, covered, an accessible label, or read before the page finished), so the words alone never flag a frame, and a
+         shot recorded before the capture read its picture this way is not flagged. */
+      ...(!loadingState(screen) && !heldInShot(shot) && typeof shot.loading === "string" && shot.loading ? { loading: shot.loading } : {}),
+      /* A picture that came out nearly one flat color while it should not have (`emptyPictures`): named by `emptyFrames`, and
+         compared as nothing. */
+      ...(empty.has(screen.id) ? { empty: true } : {}),
+    });
+  }
+  /* A hand-written route can name a state the map does not: it is compared in the order it was found. */
+  for (const panel of panels.values())
+    for (const frame of panel.frames) if (!panel.states.some((one) => one.id === frame.state)) panel.states.push({ id: frame.state, label: frame.state });
+  return [...panels.values()];
+}
+
+/**
+ * The frames whose picture came out nearly one flat color while their words, or another frame of the same page, say there is
+ * more (`nearlyEmpty` in shoot.mjs): a loading screen whose words were not recognized as one. A frame declared `loading` or
+ * `sparse`, a state the map says draws nothing, one already marked loading, and a picture recorded without a flatness measure are
+ * not judged. The capture refuses such a picture since it measures this; the check names the ones taken before. Returns a map of the
+ * frame's id to why.
+ */
+export function emptyPictures({ screens, shots, maps = new Map() }) {
+  /* A state the question map says draws nothing (`nothing: true`) is blank on purpose. */
+  const nothing = (screen) => {
+    const option = optionOf(screen.route);
+    const question = option ? maps.get(option.slug)?.questions?.find((one) => one.id === option.question) : null;
+    return Boolean(question?.states?.find((one) => one.id === option.state)?.nothing === true);
+  };
+  const shotOf = new Map(shots.map((shot) => [shot.screenId, shot]));
+  const byPage = new Map();
+  for (const screen of screens) {
+    const shot = shotOf.get(screen.id);
+    if (!screen.route || typeof shot?.flat !== "number") continue;
+    const page = pageOf(screen.route);
+    if (!byPage.has(page)) byPage.set(page, []);
+    byPage.get(page).push({ id: screen.id, flat: shot.flat, w: shot.w, h: shot.h });
+  }
+  const out = new Map();
+  for (const screen of screens) {
+    const shot = shotOf.get(screen.id);
+    if (loadingState(screen) || screen.sparse || !shot || heldInShot(shot) || shot.loading || typeof shot.flat !== "number" || nothing(screen)) continue;
+    const why = nearlyEmpty({ flat: shot.flat, w: shot.w, h: shot.h, words: shot.words, siblings: (byPage.get(pageOf(screen.route)) ?? []).filter((one) => one.id !== screen.id) });
+    if (why) out.set(screen.id, why);
+  }
+  return out;
+}
+
+/** One line per frame `emptyPictures` finds, naming it and how to retake it or declare it near-blank on purpose. */
+export function emptyFrames({ screens, shots, maps, canvas, command = (name) => `node <skill>/tool/${name}` }) {
+  return [...emptyPictures({ screens, shots, maps })].map(
+    ([id, why]) =>
+      `${id}: its picture came out nearly empty (almost one flat color) while ${why}, so it says nothing about the design yet: ` +
+      `retake it (${command("capture.mjs")} --canvas ${canvas} --only ${id}) once the page shows what it loads, or declare the frame sparse: true if the screen really is this empty`,
+  );
+}
+
+/**
+ * A line of a frame's words that only says the page is loading ("Loading video…", "Fetching products...", "Please wait…"), read
+ * as the explorer reads a page that has not loaded yet (`STILL_LOADING` in explore.mjs), or null.
+ */
+export function stillLoadingLine(words) {
+  const lines = (Array.isArray(words) ? words : []).flatMap((one) => String(one).split("\n")).map((one) => one.replace(/\s+/g, " ").trim());
+  return lines.find((one) => /^(loading|fetching|please wait)\b[^.!?]{0,40}(\.{2,3}|…)$|^loading$/i.test(one)) ?? null;
+}
+
+/**
+ * Frames photographed while their page still said it was loading are no evidence of a design: a sameness or same-picture line
+ * about them would read as a design problem. Returns `{ lines, panels }`: one line per panel naming those frames and how to
+ * retake them, and the panels with those frames left out, for the design checks.
+ */
+export function loadingFrames(panels, { canvas, command = (name) => `node <skill>/tool/${name}` }) {
+  const lines = [];
+  const rest = [];
+  for (const panel of panels) {
+    const loading = panel.frames.filter((one) => one.loading);
+    if (loading.length) {
+      const words = [...new Set(loading.map((one) => `"${one.loading}"`))].join(", ");
+      lines.push(
+        `${panel.id}: ${loading.map((one) => one.id).join(", ")} ${loading.length === 1 ? "was" : "were"} captured while the page was still loading (${words}), ` +
+          `so ${loading.length === 1 ? "it says" : "they say"} nothing about the design yet: retake these frames ` +
+          `(${command("capture.mjs")} --canvas ${canvas} --only ${loading.map((one) => one.id).join(",")}), once the page shows what it loads`,
+      );
+    }
+    rest.push({ ...panel, frames: panel.frames.filter((one) => !one.loading && !one.empty) });
+  }
+  return { lines, panels: rest };
+}
+
+/**
+ * Results 5 and 6 inside one option: two different states of one option photographed as one picture are one state shown twice,
+ * so a state the map asked for is not on the canvas. A state that draws nothing on purpose (`nothing: true` in the map) is left
+ * out, since its picture is today's screen whatever the option is.
+ */
+export function optionStateRepeats(panels) {
+  const problems = [];
+  for (const panel of panels) {
+    const empty = new Set(panel.states.filter((one) => one.nothing).map((one) => one.id));
+    const labelOf = (id) => panel.states.find((one) => one.id === id)?.label ?? id;
+    const byPicture = new Map();
+    for (const frame of panel.frames) {
+      if (!frame.hash || empty.has(frame.state)) continue;
+      const key = `${frame.option}\n${frame.hash}`;
+      byPicture.set(key, [...(byPicture.get(key) ?? []), frame]);
+    }
+    for (const frames of byPicture.values()) {
+      const states = [...new Set(frames.map((one) => one.state))];
+      if (states.length > 1)
+        problems.push(
+          `${panel.id}: option ${frames[0].option} draws one picture in the states ${states.map((one) => `"${labelOf(one)}"`).join(" and ")} ` +
+            `(${frames.map((one) => one.id).join(", ")}), so the state the map names is not shown: make each state draw what it stands for`,
+        );
+    }
+  }
+  return problems;
+}
+
+/** The Design System canvas's slug: `DESIGN_SYSTEM_SLUG` in core/types.ts, which a tool cannot import. */
+export const DESIGN_SYSTEM_SLUG = "design-system";
+
+/** Where snap records how its last run ended for a canvas, beside the explorer's output for it (`recordSnapRun` in snap.mjs). */
+export const snapRunFile = (canvasDir, slug) => path.join(canvasDir, "generated", `${slug}.snap.json`);
+
+/**
+ * The explorer's output stays on its canvas. A canvas snap made is ready only from a snap run that ended READY FOR REVIEW: its
+ * record (`snapRunFile`) says NOT READY, or names a run that never finished, and the canvas fails; the check that run started
+ * itself (`parent`, this process's parent, is the run's pid) judges the canvas on its frames. And every frame the explorer
+ * reached for the canvas (`generated/<slug>.json`) is declared, or claimed by a hand-written frame of the same state
+ * (`explored` on the screen): hand-written frames add to them, never replace them. A frame removed on the reviewer's word
+ * is out of that output (explorer-removals.mjs), and a claim of it is no longer checked. A canvas
+ * with neither file (an exploration's own canvas, the Design System) is held to neither rule.
+ */
+export function explorerProblems({ canvasDir, slug, screens, parent = null }) {
+  const readJson = (file) => {
+    try {
+      return JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const problems = [];
+  const run = readJson(snapRunFile(canvasDir, slug));
+  const explored = readJson(path.join(canvasDir, "generated", `${slug}.json`));
+  const routes = run?.route ?? (Array.isArray(explored?.pages) && explored.pages.length > 0 ? explored.pages.join(",") : null);
+  const again = `snap.mjs --canvas ${slug}${routes ? ` --routes ${routes}` : ""}${run?.together ? " --together" : ""}`;
+  if (run && run.ready !== true) {
+    if (run.ready === null && run.pid != null && run.pid === parent) {
+      /* The run deciding this canvas's verdict now. */
+    } else if (run.ready === null)
+      problems.push(`the last snap run of ${slug}${run.at ? ` (started ${run.at})` : ""} never finished, so the explorer's work on it was never proved: run ${again} again until it ends READY FOR REVIEW`);
+    else
+      problems.push(
+        `the last snap run of ${slug}${run.at ? ` (${run.at})` : ""} ended NOT READY (${run.line ?? "no reason recorded"}), and a canvas is ready only from a run that ends READY FOR REVIEW: ` +
+          `fix what blocked the explorer (a first-visit popup, welcome dialog or promo covering the page goes into design-canvas/dismiss.json; the run's own lines name the rest), then run ${again} again`,
+      );
+  }
+  const reachedScreens = new Map(
+    (explored?.flows ?? []).flatMap((flow) => (flow?.screens ?? []).filter((one) => typeof one?.id === "string").map((one) => [one.id, one])),
+  );
+  const reached = [...reachedScreens.keys()];
+  const declared = new Set((screens ?? []).map((one) => one.id));
+  /* A frame removed on the reviewer's word (explorer-removals.mjs) is out of the explorer's output; a hand-written frame that
+     stood for it still shows its page and claims nothing that is missing. */
+  const removed = new Set(explorerRemovals(canvasDir, slug).map((one) => one.id));
+  /* A hand-written frame may stand for an explored frame of the same state (`explored` on the screen): the same address and
+     the same number of presses. Anything else is another state and claims nothing. */
+  const pathOf = (route) => String(route ?? "").split(/[?#]/)[0];
+  const pressesOf = (one) => (Array.isArray(one?.steps) ? one.steps.length : 0);
+  for (const screen of screens ?? []) {
+    const claims = screen?.explored == null ? [] : [screen.explored].flat();
+    for (const id of claims) {
+      if (removed.has(id) && !reachedScreens.has(id)) continue;
+      const target = reachedScreens.get(id);
+      if (!target) {
+        problems.push(`${screen.id} claims ${id}, a frame the explorer did not reach on ${slug}: take it out of \`explored\`, or name one of the frames in generated/${slug}.json`);
+        continue;
+      }
+      const why =
+        pathOf(screen.route) !== pathOf(target.route)
+          ? `${id} is ${pathOf(target.route)} and ${screen.id} is ${pathOf(screen.route)}`
+          : pressesOf(screen) !== pressesOf(target)
+            ? `${id} is reached after ${pressesOf(target)} press(es) and ${screen.id} after ${pressesOf(screen)}`
+            : null;
+      if (why) problems.push(`${screen.id} claims ${id}, but they are different states (${why}): a frame claims only the explored frame of its own state`);
+      else declared.add(id);
+    }
+  }
+  const missing = reached.filter((id) => !declared.has(id));
+  if (missing.length > 0)
+    problems.push(
+      `${missing.length} of the ${reached.length} frame(s) the explorer reached are not declared on ${slug} (${missing.slice(0, 5).join(", ")}${missing.length > 5 ? `, and ${missing.length - 5} more` : ""}): ` +
+        `its canvas file keeps \`...explored.flows\` and hand-written frames go after it, never instead of it; a hand-written frame of the same state may stand for one by naming it in \`explored\`. ` +
+        `If the explorer reached too little, fix what blocked it (a first-visit popup goes into design-canvas/dismiss.json) and run ${again} again; a state to leave out is the explorer's --skip, and a frame a reviewer's note asked to remove leaves with drain.mjs --ids <that note> --removed`,
+    );
+  return problems;
+}
+
+/** The pictures a Design System set has on record: every cell of a row and column of its block (`pictured` in core/system.ts). */
+const systemPictures = (set) =>
+  (set.blocks ?? []).reduce((sum, block) => sum + (block.rows ?? []).reduce((n, row) => n + (block.columns ?? []).filter((column) => block.cells?.[`${block.id}/${row.id}/${column.id}`]).length, 0), 0);
+
+/**
+ * Whether the canvas draws a set's card (`systemSetShown` in core/system.ts): it has a picture, or a note holds it on the tab on
+ * the note's saved picture. A set none of whose cells rendered is left off, and a cell that did not render is left out of its card.
+ */
+export const systemSetShown = (set) => systemPictures(set) > 0 || Boolean(set.held && set.note) || drawnFromValues(set);
+
+/** The Foundations groups whose token sheets the page draws from their values (`FOUNDATION_KINDS` in core/system.ts). */
+const FOUNDATION_GROUPS = new Set(["Colors", "Type", "Text styles", "Spacing", "Corner radius", "Sizes", "Motion"]);
+
+/** A token sheet of a Foundations group is drawn from its values, so it needs no picture (`systemSetShown` in core/system.ts). */
+export const drawnFromValues = (set) =>
+  set?.kind === "tokens" && FOUNDATION_GROUPS.has(set.group) && (set.blocks ?? []).some((block) => (block.rows ?? []).some((row) => row.value || row.note));
+
+/**
+ * Result 3 on the Design System canvas: no card reaches the reviewer without its pictures. `manifest` is the system manifest the
+ * canvas page reads (`?system=1`); `drawn` is what that page draws, a Map from set id to `{ cells, broken }` (its pictures, and
+ * those that did not load). A drawn card with no picture, or with one that does not load, fails. The cells the manifest records
+ * as failed are not drawn, so they are no failure here.
+ */
+export function systemPartProblems({ manifest, drawn = null }) {
+  const nameOf = new Map((manifest?.sets ?? []).map((set) => [set.id, set.name ?? set.id]));
+  const fromValues = new Set((manifest?.sets ?? []).filter(drawnFromValues).map((set) => set.id));
+  const problems = [];
+  for (const [id, card] of drawn ?? []) {
+    if (card.cells === 0 && fromValues.has(id)) continue;
+    if (card.cells === 0) problems.push(`${id}: the Design System draws the card of "${nameOf.get(id) ?? id}" with no picture on it`);
+    else if (card.broken > 0) problems.push(`${id}: ${card.broken} of the ${card.cells} picture(s) on the card of "${nameOf.get(id) ?? id}" do not load on the canvas page`);
+  }
+  return problems;
+}
+
+/**
+ * The line that says what a check covered: a canvas's frames, or, on the Design System canvas, which has no frames of its own,
+ * the parts its page drew and their pictures (`cards`, each `{ cells }`), every one of which was checked to load.
+ */
+export function checkedLine({ slug, system = false, frames = 0, cards = [], seconds = 0 }) {
+  const time = `in ${seconds.toFixed(1)}s`;
+  if (!system) return `${frames} frame(s) checked on ${slug} ${time}`;
+  const pictures = cards.reduce((sum, one) => sum + (one.cells ?? 0), 0);
+  return `${cards.length} part(s) and ${pictures} picture(s) checked on ${slug} ${time}`;
+}
+
+/** Design System parts shown without some of their cells: the cells that did not render alone are left out of the card. A note. */
+export const systemPartialParts = (manifest) => (manifest?.sets ?? []).filter((set) => (set.failed ?? []).length > 0 && systemPictures(set) > 0).map((set) => set.id);
+
+/** The tabs of the canvas page that draw a frame, by the view the served declaration gives it (`TABS_OF` in core/canvas-view.tsx). */
+const TABS_OF = { flow: ["kinds", "flows"], flowOnly: ["flows"], kinds: ["kinds"], exploration: ["explore"], explain: [], reference: [] };
+
+/**
+ * The frames the canvas page draws on the tab and device it opens on: every declared frame of that tab and device but the ones it
+ * hides because their capture failed (`withoutFailed` in core/frame-status.ts), and the steps under them. Explanation frames are
+ * panels, not pictures, and are not counted.
+ */
+export function framesOnOpen({ screens, shots, view, device }) {
+  const shotOf = new Map(shots.map((shot) => [shot.screenId, shot]));
+  const failed = (screen) => {
+    const shot = shotOf.get(screen.id);
+    return (shot?.claims ?? []).some((claim) => !claim.met) || (shot?.stable === false && !screen.animated);
+  };
+  const hidden = new Set(screens.filter(failed).map((screen) => screen.id));
+  for (const screen of screens) if (screen.under && hidden.has(screen.under)) hidden.add(screen.id);
+  return screens
+    .filter((screen) => !screen.explain && (TABS_OF[screen.view] ?? []).includes(view) && (screen.device ?? "desktop") === device && !hidden.has(screen.id))
+    .map((screen) => screen.id);
+}
+
+/**
+ * The switches the canvas page draws, against the declaration: every drawn frame whose `redesigns` names a declared frame of the
+ * flows (the original) carries one that flips to it; every other drawn frame carries the one that shows there is no
+ * original; a real screen around an exploration's options (`context`) carries none. `drawn` is the frame ids the page drew,
+ * `switches` `[frame id, original id]` pairs read from the page, the original id empty for a switch linked to none.
+ */
+export function todaySwitchDrawnProblems({ screens, drawn, switches }) {
+  const byId = new Map((screens ?? []).map((screen) => [screen.id, screen]));
+  const flowsHave = (id) => byId.has(id) && byId.get(id).view !== "exploration";
+  const has = new Map((switches ?? []).map(([frame, today]) => [frame, today]));
+  const problems = [];
+  for (const id of drawn ?? []) {
+    const screen = byId.get(id);
+    const shows = has.has(id) ? has.get(id) : null;
+    if (screen?.context) {
+      if (shows !== null) problems.push(`${id}: a real screen around the options, and the canvas page draws a switch under it`);
+      continue;
+    }
+    const wants = typeof screen?.redesigns === "string" && flowsHave(screen.redesigns) ? screen.redesigns : "";
+    if (wants && shows !== wants)
+      problems.push(`${id}: redesigns "${wants}", and the canvas page draws ${shows ? `a switch to "${shows}"` : "no switch"} under it`);
+    else if (!wants && shows) problems.push(`${id}: names no original frame, and the canvas page draws a switch to "${shows}" under it`);
+    else if (!wants && shows === null)
+      problems.push(`${id}: names no original frame, and the canvas page draws no switch under it, where the switch shows that there is no original version`);
+  }
+  return problems;
+}
+
+/**
+ * The device the canvas page opens on (`openingDevice` in core/types.ts): the first of desktop, tablet, phone with a screen of a
+ * followed flow (a phone-only app's desktop holds only a set to compare, so it opens on the phone), else the first with any screen.
+ */
+export const openingDevice = (screens) => {
+  const order = ["desktop", "tablet", "phone"];
+  const has = (one, followed) => screens.some((screen) => (screen.device ?? "desktop") === one && (!followed || screen.view === "flow" || screen.view === "flowOnly"));
+  return order.find((one) => has(one, true)) ?? order.find((one) => has(one, false)) ?? "desktop";
+};
+
+/* The frames of a journey, where two with one picture show one state twice. Exploration options are judged by result 5 instead,
+   and today's frames behind an option's switch repeat a screen on purpose. */
+/**
+ * Closing notes for a frame whose picture is another frame's of the same route and device with fewer steps: its own extra steps
+ * changed nothing on the screen (a scroll to something already in view, a press that opened nothing), whatever its label says.
+ */
+export function fewerStepTwins(groups, screens) {
+  const byId = new Map((screens ?? []).map((screen) => [screen.id, screen]));
+  const out = [];
+  for (const ids of groups ?? []) {
+    const frames = ids.map((id) => byId.get(id)).filter(Boolean);
+    for (const frame of frames) {
+      const steps = (frame.steps ?? []).length;
+      const fewer = frames.find(
+        (other) => other !== frame && other.route === frame.route && (other.device ?? null) === (frame.device ?? null) && (other.steps ?? []).length < steps && frame.repeats !== other.id,
+      );
+      if (fewer)
+        out.push(
+          `${frame.id} shows the same picture as ${fewer.id}, the same page with fewer steps: ${frame.id}'s own steps changed nothing on the screen. Point them at what makes its state (a scroll at something below the first screen, a press that opens what its label names)`,
+        );
+    }
+  }
+  return out;
+}
+
+const journeyFrame = (screen) => !screen.explain && !screen.context && screen.view !== "reference" && !optionOf(screen.route);
+
+/* ------------------------------------------------------------------ the wait of an Open visit */
+
+/* The wait for claims is one rule with the preflight's live pass: it lives in steps.mjs (`waitForClaims`). */
+export { CLAIM_BUDGET_MS, claimDeadline as openDeadline, holdAsked, unaskedRules } from "./steps.mjs";
+
+/* ------------------------------------------------------------------ the run */
+
+/* Run as a program; imported (by the tests), it only lends the rules above. */
+const isMain = (() => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+})();
+if (isMain) await main();
+
+async function main() {
+  /* Before the skill's packages load: a skill folder that is new after an update has none until the catch-up installs them. */
+  await (await import("../scripts/catch-up.mjs")).startOfRun({ who: "check-canvas", root: (await import("./project-root.mjs")).projectFrom().root });
+  const [
+    { chromium },
+    guards,
+    { appsUsed, drawnFromOtherApp, frameBase, loadSettings, phoneAppContext, requireAppUrl, runSettings, unknownApps },
+    { requireAppAnswers },
+    { undrainedByCause },
+    live,
+    { applyNetwork, hasNetwork, mergeNetwork },
+    { catchMoment, holdAsked, keepsPointer, pointerAway, runSteps, TIMER_ERAS, unaskedRules, unseenWhy, waitForClaims },
+    { canvasAddress },
+    { coreFile, nativeApp, projectFrom, toolCommand },
+    { readRun },
+    { adapterFor },
+    { driverNameOf, openDriver },
+    { deviceFor, deviceKindOf },
+  ] = await Promise.all([
+    import("playwright"),
+    import("./browser-guards.mjs"),
+    import("./project-settings.mjs"),
+    import("./app-reachable.mjs"),
+    import("./reminders.mjs"),
+    import("./live-pass.mjs"),
+    import("./network.mjs"),
+    import("./steps.mjs"),
+    import("./canvas-address.mjs"),
+    import("./project-root.mjs"),
+    import("./capture-gates.mjs"),
+    import("./platforms/index.mjs"),
+    import("./drivers/index.mjs"),
+    import("./device/index.mjs"),
+  ]);
+  const { checkFetchedLogin, clickDismissals, closeBrowser, die, forbidRemedy, guardCrashes, launchBrowser, loadDismissals, openContext, requireStorageState, seedDismissals, setClosing } = guards;
+  const { chooseLive, describeLive, deviceAddress, deviceOpenPass, deviceProofKind, liveLaterRefusal, markProven, openProofOf, pictureChange, proofKind, readProvenHow, readProvenOn, readUnproven, replayedAddress: openThrough } = live;
+
+  const started = Date.now();
+  const { root: ROOT, canvasDir: CANVAS_DIR } = projectFrom();
+  const argOf = (name) => {
+    const index = process.argv.indexOf(`--${name}`);
+    return index >= 0 ? process.argv[index + 1] : undefined;
+  };
+  const has = (name) => process.argv.includes(`--${name}`);
+
+  const failures = [];
+  const failureKinds = [];
+  const notes = [];
+  const fail = (kind, lines) => {
+    for (const line of lines) {
+      failures.push(line);
+      failureKinds.push(kind);
+    }
+  };
+  /* The frames whose device Open waits for (another device off or without the app, the other fold of a foldable). */
+  const openWaiting = new Set();
+  /* Frames shown broken as declared: said in the verdict itself (`declaredBrokenWords`), never only in a note. */
+  let brokenShown = "";
+  const finalLine = (reason) => {
+    const counts = new Map();
+    for (const kind of failureKinds) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    const by = [...counts].map(([kind, n]) => `${kind} ${n}`).join(", ");
+    if (reason) return `FAIL: ${reason}${failures.length > 0 ? ` (${failures.length} failure(s) before it: ${by})` : ""}`;
+    /* Frames whose Open waits for their device are not proved: a pass says so, so it never reads as every frame proved. */
+    if (failures.length === 0) return `${openWaiting.size > 0 ? `PASS, but the Open of ${openWaiting.size} frame(s) is not proved yet: they wait for their device (see the notes)` : "PASS"}${brokenShown}`;
+    return `FAIL (${failures.length}): ${by}`;
+  };
+
+  setClosing((reason, print = console.log) => print(`FAIL: ${reason}`));
+  const settings = loadSettings(CANVAS_DIR, "check-canvas");
+  const { appUrl, storageState, browserChannel, loginRoute } = runSettings(process.argv, settings);
+  /* The project's platform and stack, and its adapter (`tool/platforms/`): with none, today's behavior. */
+  const adapter = await adapterFor(ROOT, { settings }).catch(() => null);
+  const platform = adapter?.platform ?? null;
+  const native = platform !== null && platform !== "web";
+  const driverName = native ? (() => {
+    try {
+      return driverNameOf({ platform, settings });
+    } catch {
+      return null;
+    }
+  })() : null;
+  /* Where Open is proved: in this check's browser (web), on the phone or tablet through a driver that reads the app's tree
+     (device), or later, where the driver reads none and the screens open by deep link only. */
+  const openProof = openProofOf({ platform, driver: driverName });
+  const deviceProof = openProof === "device";
+  const backend = native ? (deviceKindOf(settings, platform) === "android" ? "android-emulator" : "ios-simulator") : null;
+  const where = backend === "android-emulator" ? "Android emulator" : "iOS Simulator";
+  /* With the Open pass left for later, nothing here needs the app; nor on the Design System canvas, whose cards have no Open, nor
+     on a device, whose Open is proved there. A web app's Open lands in a browser this check has, so it is never left. */
+  const later = has("live-later");
+  if (later) {
+    const refusal = liveLaterRefusal({ openProof, driver: driverName, where });
+    if (refusal) die("check-canvas", refusal);
+  }
+  const canvasSlug = argOf("canvas") ?? "main";
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(canvasSlug) || canvasSlug.includes("--"))
+    die("check-canvas", `refusing --canvas "${canvasSlug}": a canvas slug is lowercase letters, digits and single dashes only`);
+  const systemCanvas = canvasSlug === DESIGN_SYSTEM_SLUG;
+  const base = systemCanvas || deviceProof ? null : (appUrl ?? (later ? null : requireAppUrl(settings, "check-canvas")));
+  /* The device and app a device proof is recorded against. */
+  const deviceConf = backend === "android-emulator" ? (settings.emulator ?? {}) : (settings.simulator ?? {});
+  const proofAddress = deviceProof ? deviceAddress({ backend, app: deviceConf.app ?? deviceConf.bundleId ?? deviceConf.appId ?? null }) : base;
+  guardCrashes({ who: "check-canvas", storageState, tail: (reason, print = console.log) => print(finalLine(reason)) });
+  if (base) {
+    requireStorageState("check-canvas", storageState, base);
+    await requireAppAnswers("check-canvas", base);
+  }
+  const canvas = canvasAddress({ root: ROOT });
+  if (canvas.error) die("check-canvas", canvas.error);
+  const canvasBase = canvas.base;
+  const shotsApi = `${canvasBase}/api/design-canvas/shots?canvas=${encodeURIComponent(canvasSlug)}`;
+  const commentsApi = `${canvasBase}/api/design-canvas/comments?canvas=${encodeURIComponent(canvasSlug)}`;
+
+  /* The declaration as the canvas serves it, so this checks exactly the frames the canvas draws. */
   const response = await fetch(`${shotsApi}&screens=1`);
-  /* An app behind a login answers this with the sign-in page after a silent redirect. */
   checkFetchedLogin("check-canvas", `${shotsApi}&screens=1`, response, { storageState, appUrl: base, loginRoute });
   const served = await response.json();
-  return {
-    ...served,
-    groups: served.groups ?? [],
-    explorations: served.explorations ?? [],
-    successors: served.successors ?? {},
-    /* The canvas-wide network rules the route serves (`writes: "abort"` lives there): empty when the app has none, or when it
-       predates the field. */
-    network: served.network ?? [],
-  };
-}
+  /* `--within <ids>`: a run that photographed only these frames (an exploration round's own) checks only them. The canvas's other
+     screens are left to a check of their own; comments, Open proofs and declared frames still read the whole canvas. */
+  const allScreens = served.screens ?? [];
+  const within = argOf("within") ? new Set(String(argOf("within")).split(",").map((one) => one.trim()).filter(Boolean)) : null;
+  const screens = within ? allScreens.filter((screen) => within.has(screen.id)) : allScreens;
+  if (within && allScreens.length > screens.length)
+    notes.push(`only the ${screens.length} frame(s) --within names were checked; the canvas's ${allScreens.length - screens.length} other frame(s) were not (${toolCommand("check-canvas.mjs")} --canvas ${canvasSlug} checks them)`);
+  /* Where the canvas found two frames of another device that fit a frame's shortcut equally, which one it links (`twinPlan` in
+     core/types.ts, read from the prebuilt bundle because a tool cannot import the core's TypeScript). */
+  const twinBundle = fileURLToPath(new URL("./app/dist/handoff.mjs", import.meta.url));
+  if (existsSync(twinBundle)) {
+    const { twinPlan } = await import(pathToFileURL(twinBundle).href);
+    if (twinPlan) notes.push(...twinPlan(allScreens.map((one) => ({ screen: one, view: one.view, app: one.app, groupId: one.flowId }))).notes);
+  }
+  /* The other apps frames are taken from (`app`, settings `apps`): each must answer, and the canvas server's door to each is
+     where a replayed Open of such a frame goes (`apps` in the page's data, tool/server/app.mjs). */
+  fail("open", unknownApps(screens, settings));
+  fail("built", drawnFromOtherApp(screens));
+  /* A section of Grouped Screens holds at most a dozen screens (tool/section-cap.mjs). */
+  fail("built", oversizedSections(screens));
+  /* A redesign's canvas hands over with every frame's original said: the same line as the preflight. */
+  fail("original switch", unsaidOriginalProblems({ redesign: served.redesign, explorations: served.explorations, screens }));
+  const otherApps = base ? appsUsed(screens, settings) : [];
+  for (const app of otherApps) await requireAppAnswers("check-canvas", app.url);
+  const doors = await (async () => {
+    if (otherApps.length === 0) return {};
+    /* A door the server opens on this first ask (settings named the app after it started) is listening a moment later. */
+    let apps = {};
+    for (let tries = 0; tries < 10; tries += 1) {
+      try {
+        const answer = await fetch(`${canvasBase}/api/design-canvas/declaration`, { cache: "no-store" });
+        apps = answer.ok ? ((await answer.json()).apps ?? {}) : {};
+      } catch {
+        apps = {};
+      }
+      if (otherApps.every((app) => apps[app.name]?.door)) break;
+      await new Promise((done) => setTimeout(done, 300));
+    }
+    return apps;
+  })();
+  const successors = served.successors ?? {};
+  const forbid = served.forbid ?? [];
+  const canvasNetwork = served.network ?? [];
 
-const failures = [];
-const notes = [];
-
-/**
- * WHAT KIND EACH FAILURE IS, so the last line can count them. `stage` names the part of the run that is
- * executing (set at each section below), and a failure takes the stage it was pushed in; two kinds are known by
- * their own prefix instead, because they can surface anywhere.
- */
-let stage = "declaration";
-const failureKinds = [];
-const pushFailure = failures.push.bind(failures);
-failures.push = (...items) => {
-  for (const item of items)
-    failureKinds.push(/^copy: /.test(item) ? "copy" : /^page error: /.test(item) ? "page error" : stage);
-  return pushFailure(...items);
-};
-
-/** The verdict, as the last line of the output. `reason` is for a run that ended without finishing. */
-function finalLine(reason) {
-  const counts = new Map();
-  for (const kind of failureKinds) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-  const by = [...counts].map(([kind, n]) => `${kind} ${n}`).join(", ");
-  if (reason) return `FAIL: ${reason}${failures.length > 0 ? ` (${failures.length} failure(s) before it: ${by})` : ""}`;
-  return failures.length === 0 ? "PASS" : `FAIL (${failures.length}): ${by}`;
-}
-/* Anything that still throws ends as one line and a FAIL, never as a call log: see browser-guards.mjs. */
-guardCrashes({
-  who: "check-canvas",
-  storageState,
-  tail: (reason, print = console.log) => print(finalLine(reason)),
-});
-/* A missing or unreadable session file stops the run with the one line that names the fix, before any browser
-   starts: and before anything asks the served app for anything, because an app behind a login redirects that too. */
-requireStorageState("check-canvas", storageState, base);
-/* A dead address is one line, before any browser starts or anything is asked of the app. */
-await requireAppAnswers("check-canvas", base);
-
-/* Collected rather than reported one by one: a canvas captured before stamping existed would print the same
-   note thirty times and bury everything else. */
-const unstamped = [];
-/** Frames whose picture is older than a file it is made of: one note for the canvas, never a failure. */
-const outOfDate = [];
-
-const served = await declared();
-const { screens, kinds: declaredKinds, groups, forbid, explorations, successors, network: canvasNetwork } = served;
-/* The arrows this canvas draws: both ends are frames on it (an arrow to a variants screen's own id draws nothing). */
-const declaredIds = new Set(screens.map((screen) => screen.id));
-const edges = groups.flatMap((group) => group.edges ?? []).filter((edge) => declaredIds.has(edge.from) && declaredIds.has(edge.to));
-
-/**
- * EVERY RULE THE DECLARATION ALONE CAN BREAK, by the preflight's own rules (`lintAll` in preflight-rules.mjs): the copy, the
- * pictures and ids, `under`, sections, arrows and their labels, the switches to today's screen, explanation frames, declared
- * sections, actions and their origins, steps and network rules. A FAILURE, as in the preflight; the preflight only learns it sooner.
- */
-{
-  const lastManifest = path.join(HERE, "shots", canvasSlug, "manifest.json");
-  const lastShots = existsSync(lastManifest) ? JSON.parse(readFileSync(lastManifest, "utf8")).shots ?? [] : [];
-  const lint = lintAll(served, { shots: lastShots, evidenceDir: path.join(HERE, "evidence", canvasSlug), root: path.join(HERE, "..") });
-  failures.push(...lint.steps.map((one) => `steps: ${one}`), ...lint.network.map((one) => `network: ${one}`), ...lint.declaration, ...lint.copy.map((one) => `copy: ${one}`));
-}
-
-/* The explanation frames (text panels that are never captured), and the ids whose `kind` was claimed as able to stand alone: built
-   from the served declaration, because `group.screens` below is a list of ids and carries no fields of its own. */
-const explainScreens = screens.filter((screen) => screen.explain);
-const explainIds = new Set(explainScreens.map((screen) => screen.id));
-const soloKindIds = new Set(
-  screens.filter((screen) => screen.soloKind).map((screen) => screen.id),
-);
-/* A canvas that names its sections holds every screen to them (`lintAll`); one that names none is told the kinds in use, so the next
-   agent can adopt one rather than invent a neighbor. */
-const kindsInUse = [...new Set(screens.map((screen) => screen.kind).filter(Boolean))].sort();
-if (Array.isArray(declaredKinds) && declaredKinds.length > 0) {
-  const unused = declaredKinds.filter((one) => !kindsInUse.includes(one.id));
-  if (unused.length > 0)
-    notes.push(
-      `declared section(s) with no screens in them: ${unused.map((one) => one.id).join(", ")}`,
-    );
-} else if (kindsInUse.length > 0) {
-  notes.push(
-    `this canvas does not declare its sections. The kinds in use are: ${kindsInUse.join(", ")}. ` +
-      `Add \`kinds\` to the declaration, each with a line saying what belongs in it, and a screen filed ` +
-      `outside them becomes a failure instead of a heading nobody notices.`,
-  );
-}
-
-/**
- * HAS THIS CANVAS OUTGROWN ITSELF? — said out loud, with the split it thinks is there.
- *
- * A canvas grows one frame at a time and nobody notices the moment it stops being one thing: a big canvas that
- * mixes two features is hard to read, for its author and more so for everyone else, and the tool said nothing.
- *
- * TWO SIGNALS, AND BOTH HAVE TO AGREE, because either one alone cries wolf. Size on its own is not a problem — a
- * long single feature is allowed to be long. What makes a canvas two canvases is size PLUS a seam: two families of
- * route with no arrow crossing between them. The seam is computed from what the declaration already says, the
- * route of every screen and the ends of every edge, so it needs nothing new to be declared.
- *
- * A NOTE AND NEVER A FAILURE. A canvas
- * that is honestly one big feature is not broken, and a check that failed on it would teach everyone to raise the
- * threshold rather than to think about the split.
- */
-const FRAME_LIMIT = 45;
-const SECTION_LIMIT = 8;
-if (screens.length > FRAME_LIMIT || kindsInUse.length > SECTION_LIMIT) {
-  /* The first path segment of each screen's route, which is what a product's own navigation is built out of. */
-  const familyOf = (url) => {
+  const shotsDir = path.join(CANVAS_DIR, "shots", canvasSlug);
+  const manifestPath = path.join(shotsDir, "manifest.json");
+  /* The Design System canvas has no frames of its own: its parts are the system manifest, read as the canvas page reads it. */
+  let systemManifest = null;
+  if (systemCanvas) {
+    const systemApi = `${canvasBase}/api/design-canvas/shots?canvas=${encodeURIComponent(canvasSlug)}&system=1`;
     try {
-      return new URL(url, "http://x").pathname.split("/").filter(Boolean)[0] ?? "/";
-    } catch {
-      return "/";
-    }
-  };
-  const families = new Map();
-  for (const screen of screens) {
-    const family = familyOf(screen.url);
-    families.set(family, (families.get(family) ?? 0) + 1);
-  }
-  /* A family is joined to another when an edge has one end in each: those two cannot be separated. */
-  const familyById = new Map(screens.map((screen) => [screen.id, familyOf(screen.url)]));
-  const joined = new Set();
-  for (const edge of edges) {
-    const a = familyById.get(edge.from);
-    const b = familyById.get(edge.to);
-    if (a && b && a !== b) joined.add([a, b].sort().join(" + "));
-  }
-  const loose = [...families.entries()]
-    .filter(([family]) => ![...joined].some((pair) => pair.split(" + ").includes(family)))
-    .sort((one, two) => two[1] - one[1]);
-  notes.push(
-    `this canvas holds ${screens.length} frames in ${kindsInUse.length} section(s), which is where a canvas starts ` +
-      `being hard to hold in one head.` +
-      (loose.length > 1
-        ? ` Route families that no arrow crosses: ${loose
-            .map(([family, count]) => `/${family} (${count})`)
-            .join(", ")}. A second canvas for one of them costs nothing but a slug: see SKILL.md on splitting.`
-        : ` Every route family here is joined by an arrow, so there is no clean seam to split on.`),
-  );
-}
-
-/**
- * A frame count is per VIEW, not per canvas. The two permanent views draw the flow screens; the exploration tab
- * draws the directions and nothing else. Counting every declared screen against one view was correct while
- * there were only two of them, and would now fail every canvas that has an open question on it.
- *
- * `view` is served by the shots route rather than guessed here. A declaration with no explorations produces an
- * empty list, no third tab, and every assertion below behaves exactly as it did before the tab existed.
- */
-/**
- * THREE POPULATIONS, ONE PER VIEW, because a screen can belong to one permanent view and not the other.
- *
- * `flow` is drawn by both permanent views. `kinds` is drawn only by the grouped one — a `groupedOnly` flow, a set
- * of frames to compare rather than a journey. `exploration` is the third tab. Counting one number against every
- * view is how a canvas passes its checks while a whole section is missing from a view that should hold it.
- */
-/**
- * THE COUNT ASSERTIONS ARE ONE DEVICE'S, because the canvas draws one device at a time.
- *
- * The device switch is a level above the three views (see `CanvasDevice`), so "every declared screen" stopped
- * being "every drawn frame" once a second device is declared. The checks below run against the
- * device the canvas is actually showing, which is the one the switch opens on — the first device the declaration
- * has. A canvas with one device is unaffected.
- *
- * The per-screen picture pass further down DOES walk every device, by driving the switch through the canvas's own
- * test hook. What stays scoped to the opening device is the group-count arithmetic below, which is about how a
- * declaration is grouped rather than about whether a picture arrived.
- */
-const devicesDeclared = [
-  ...new Set(screens.map((one) => one.device ?? "desktop")),
-];
-const CANVAS_DEVICE = devicesDeclared[0] ?? "desktop";
-const onDevice = screens.filter(
-  (screen) => (screen.device ?? "desktop") === CANVAS_DEVICE,
-);
-if (onDevice.length !== screens.length)
-  console.log(
-    `${screens.length} screens declared across devices; asserting the ${onDevice.length} on "${CANVAS_DEVICE}", which is what the canvas opens on`,
-  );
-
-/* "flowOnly" is drawn by the flows view too: it is a screen kept OUT of the grouped one, not out of
-   the journey. Counting only "flow" here reported the flows view as over-full by exactly the number
-   of edge cases in it. */
-const flowScreens = onDevice.filter(
-  (screen) => screen.view === "flow" || screen.view === "flowOnly",
-);
-const kindScreens = onDevice.filter(
-  (screen) => screen.view === "flow" || screen.view === "kinds",
-);
-const exploreScreens = onDevice.filter(
-  (screen) => screen.view === "exploration",
-);
-const views = exploreScreens.length > 0 ? ["flows", "kinds", "explore"] : ["flows", "kinds"];
-
-/* ------------------------------------------------- what the capture run proved */
-stage = "capture";
-
-const manifestPath = path.join(HERE, "shots", canvasSlug, "manifest.json");
-if (!existsSync(manifestPath)) {
-  console.log("Nothing captured yet. Run: node design-canvas/capture.mjs");
-  failures.push("nothing captured yet");
-  console.log(finalLine());
-  process.exit(1);
-}
-const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-const shotOf = new Map(manifest.shots.map((shot) => [shot.screenId, shot]));
-
-/**
- * THE DRAIN GATE: a comment whose screen you recaptured, that you never marked consumed, is a FAILURE.
- *
- * This exists because the mistake is easy to make and recurs in the same shape: work
- * the reviewer's comments, recapture the screens, hand it back — and never PATCH `{ consumed: true }`. Nothing
- * breaks loudly. The reviewer opens the canvas, sees every note still sitting there unanswered, and gets no review
- * bar at all, because the bar counts comments that are consumed AND stale. So the work looks undone, and the
- * mistake recurs unless it is checked.
- *
- * WHY `stale && !consumedAt` IS THE RIGHT SIGNAL, and why it cannot cry wolf:
- *   - `stale` is set BY THE CAPTURE, and only when the screen under a comment is photographed again. So it means
- *     "the thing this note is about has changed since the note was written".
- *   - `consumedAt` is set by the agent, and means "I have read this and acted".
- *   - A comment that is stale and not consumed is therefore a note whose screen you rebuilt while leaving the note
- *     marked unread. There is no innocent version of that pair. A note you have not acted on yet is not stale,
- *     because you have not recaptured its screen.
- *
- * It is a failure rather than a note on purpose. A note is what the last three runs printed and nobody read.
- */
-const comments = await fetch(commentsApi)
-  .then((response) => (response.ok ? response.json() : { comments: [] }))
-  .catch(() => ({ comments: [] }));
-/* Verdicts are left out (`undrainedIn`): draining one deletes the reviewer's like or dislike. */
-/* By what happened: a note whose screen was photographed again after it was written is this work's to drain; a stale mark with
-   no such picture was left from before, and draining it unworked would hand the reviewer back words nobody acted on. */
-const { recaptured: undrained, inherited } = undrainedByCause(comments.comments, manifest.shots);
-const idsArg = (ids) => ids.filter((id) => /^c\d+$/.test(id)).join(",") || "<their ids>";
-if (undrained.length > 0)
-  failures.push(
-    `${undrained.length} comment(s) sit on a screen photographed again since they were written and were never marked consumed ` +
-      `(${undrained.join(", ")}). ` +
-      `The reviewer sees them as unanswered and gets no review bar. ` +
-      `Mark the ones you acted on: node design-canvas/drain.mjs --canvas ${canvasSlug} --ids ${idsArg(undrained)}; work any you did not first`,
-  );
-if (inherited.length > 0)
-  notes.push(
-    `${inherited.length} comment(s) carry an out-of-date mark although their screen has not been photographed since they were written ` +
-      `(${inherited.join(", ")}): the mark was left from before, not by this work. Work them, then drain them: ` +
-      `node design-canvas/drain.mjs --canvas ${canvasSlug} --ids ${idsArg(inherited)}`,
-  );
-
-/**
- * AND WHAT IS STILL OUTSTANDING, EVERY RUN, WITH ITS IDS — because the gate above cannot see the worst case.
- *
- * `stale && !consumedAt` only catches a comment whose screen was recaptured, which means it only catches notes the
- * agent already touched. A note it never opened is not stale, so it passes this oracle in silence. That is how a run
- * ends clean with real feedback untouched: some notes worked, some never read, and every check passed, so the
- * hand-off missed comments.
- *
- * So the run always states the whole set. A NOTE and not a failure, because unconsumed comments are the normal state
- * of a canvas the moment after a review: the reviewer writes them, and the capture that follows is often the one that
- * photographs the screens they were written on. What matters is that the number is said out loud, next to the ids, so
- * it can be compared with what was worked.
- *
- * THE SPENT ONES ARE EXCLUDED, by the same rule the canvas uses (`canvas-view.tsx`): a like or a dislike on a screen
- * this declaration no longer names was already acted on, and acting on it is why the screen is gone. They stay in the
- * file so the reviewer can read back what they judged, and they are not work. Notes are never excluded, homeless or
- * not: a note whose frame was deleted is still feedback and still travels.
- */
-/**
- * NO COMMENT IS LEFT PINNED TO A FRAME THAT IS NOT DRAWN. A frame that left the declaration with live notes on it and no
- * `successors` entry hides its comments from the reviewer: the canvas draws no pin without a picture, so they cannot be
- * seen, answered or approved. The capture refuses to run in this state and moves the
- * comments when a successor is named; this is the net under the run where the declaration changed and nobody captured.
- * The same planner, the same sentences: see `comment-integrity.mjs`.
- */
-{
-  const plan = planPins({ comments: comments.comments ?? [], declared: declaredFrames(screens), successors });
-  const said = refusalFailures(plan);
-  if (said.length > 0) {
-    failures.push(...said.map((line, at) => (at === 0 && remedyLine(plan, { nothingMoved: false }) ? `${line}\n  ${remedyLine(plan, { nothingMoved: false })}` : line)));
-  }
-  if (plan.moves.length > 0)
-    failures.push(
-      `${plan.moves.length} comment(s) still sit on frames that are gone and have a successor named (${plan.moves.map((move) => `${move.id} ${move.from} → ${move.to}`).join(", ")}): run the capture, which moves them`,
-    );
-}
-
-const outstanding = (comments.comments ?? []).filter(
-  (comment) =>
-    !comment.consumedAt &&
-    !(comment.kind && comment.kind !== "note" && !declaredIds.has(comment.screenId)),
-);
-if (outstanding.length > 0)
-  notes.push(
-    `${outstanding.length} comment(s) are still unconsumed (${outstanding
-      .map((one) => one.id)
-      .join(", ")}). ` +
-      `That is the whole set the canvas hands off. If you worked fewer than this, you missed some.`,
-  );
-
-for (const screen of screens) {
-  /* Nothing was captured on purpose: an explanation frame is drawn by the canvas, not photographed. */
-  if (screen.explain) {
-    /* And nothing can be measured on it either: an origin needs a live page to resolve against. */
-    if ((screen.origins ?? []).length > 0)
-      failures.push(
-        `${screen.id}: an explanation frame cannot own an interaction origin: there is no page to measure "${screen.origins[0].origin}" on`,
-      );
-    continue;
-  }
-  const shot = shotOf.get(screen.id);
-  if (!shot) {
-    failures.push(`${screen.id}: declared and never captured`);
-    continue;
-  }
-  /**
-   * EVERY DECLARED INTERACTION ORIGIN WAS MEASURED, and nothing measured is still declared. The capture
-   * resolves each `CanvasEdge.origin` into a rectangle or fails; this is the net under the run where the
-   * declaration changed and nobody recaptured — a ring drawn from a stale rectangle circles the wrong
-   * control while every claim still passes.
-   */
-  for (const wanted of screen.origins ?? []) {
-    const measured = (shot.origins ?? []).find(
-      (one) => one.to === wanted.to && one.origin === wanted.origin,
-    );
-    if (!measured)
-      failures.push(
-        `${screen.id}: the edge to ${wanted.to} declares origin "${wanted.origin}" and the capture never measured it, so recapture this screen`,
-      );
-    else if (
-      ![measured.x, measured.y, measured.w, measured.h].every(Number.isFinite) ||
-      measured.w < 3 ||
-      measured.h < 3
-    )
-      failures.push(
-        `${screen.id}: the measured origin "${wanted.origin}" is not a usable rectangle (${measured.x},${measured.y} ${measured.w}x${measured.h})`,
-      );
-  }
-  for (const measured of shot.origins ?? []) {
-    if (
-      !(screen.origins ?? []).some(
-        (one) => one.to === measured.to && one.origin === measured.origin,
-      )
-    )
-      failures.push(
-        `${screen.id}: the manifest holds an origin for the edge to ${measured.to} ("${measured.origin}") that the declaration no longer declares, so recapture this screen`,
-      );
-  }
-  if (shot.url !== screen.url)
-    failures.push(
-      `${screen.id}: captured ${shot.url}, the declaration now says ${screen.url}`,
-    );
-  const missed = (shot.claims ?? []).filter((claim) => !claim.met);
-  for (const claim of missed)
-    failures.push(
-      `${screen.id}: the captured page does not contain "${claim.claim}"`,
-    );
-  if ((shot.claims ?? []).length === 0)
-    notes.push(`${screen.id}: nothing asserted about this screen`);
-  if (!shot.stable && !screen.animated)
-    failures.push(
-      `${screen.id}: two captures came out different, so the page was still moving`,
-    );
-  if (shot.images && shot.images.empty > 0 && !screen.brokenImages)
-    failures.push(
-      `${screen.id}: ${shot.images.empty} image(s) on screen never loaded, so the picture has holes in it`,
-    );
-  else if (
-    screen.brokenImages &&
-    shot.images &&
-    shot.images.shown > 0 &&
-    shot.images.empty === 0
-  )
-    failures.push(
-      `${screen.id}: declared broken images and every image loaded: the bug healed, so update the declaration`,
-    );
-  if (!existsSync(path.join(HERE, "shots", canvasSlug, shot.file)))
-    failures.push(
-      `${screen.id}: the manifest names ${shot.file} and there is no such file`,
-    );
-  /* A `source` path that does not exist is a declaration rule (`lintAll`, above), shared with the preflight. */
-  /* A wireframe has no component behind it by definition; the note would nag about the thing it is for. */
-  if ((screen.source ?? []).length === 0 && !screen.wireframe)
-    notes.push(`${screen.id}: no source file declared`);
-
-  /**
-   * IS THE PICTURE OLDER THAN WHAT IT IS A PICTURE OF? `capture.mjs` stamps every shot with a content hash of
-   * the files its screen declares; this re-hashes them and says so when they differ. It is the safety net
-   * under the capture's own selection of changed frames: this catches the edit made after the last capture.
-   * A note rather than a failure, because a changed file does not always change a picture — but an
-   * unexplained one here is how a canvas quietly stops being true.
-   */
-  const stamped = shot.stamp?.sources ?? null;
-  if (stamped) {
-    const moved = [];
-    for (const [file, was] of Object.entries(stamped)) {
-      /* A wireframe's stamp is the served HTML's hash under a `wireframe:` key, not a path in this tree. The
-         capture re-reads it every run; there is nothing on disk here to compare it with. */
-      if (file.startsWith("wireframe:")) continue;
-      if (fileStamp(path.join(HERE, ".."), file) !== was) moved.push(file);
-    }
-    if (moved.length > 0 && !screen.frozen) outOfDate.push(`${screen.id} (${moved.join(", ")})`);
-  } else if ((screen.source ?? []).length > 0) {
-    unstamped.push(screen.id);
-  }
-}
-/* Out of date is a state, not a fault: pictures refresh at the moments a recapture runs, so the oracle counts them in one note. */
-if (outOfDate.length > 0)
-  notes.push(
-    `${outOfDate.length} frame(s) out of date on ${canvasSlug}, captured before files they are made of changed: ${outOfDate.slice(0, 6).join(", ")}${outOfDate.length > 6 ? ` and ${outOfDate.length - 6} more` : ""}; ` +
-      `they refresh when the canvas is opened, or now with node design-canvas/recapture.mjs --canvas ${canvasSlug}`,
-  );
-if (unstamped.length > 0)
-  notes.push(
-    `${unstamped.length} shot(s) have no stamp, so nothing can tell whether they are out of date: ` +
-      `${unstamped.join(", ")}. One full capture fixes it`,
-  );
-failures.push(...variantPictureProblems(screens, manifest.shots));
-const orphans = manifest.shots.filter(
-  (shot) => !screens.some((one) => one.id === shot.screenId),
-);
-for (const shot of orphans)
-  notes.push(`${shot.screenId}: captured and no longer declared`);
-console.log(
-  `${screens.length} screens declared, ${manifest.shots.length} captured, ${edges.length} edges declared\n`,
-);
-
-/* ----------------------------------------------------------------- the canvas */
-stage = "canvas";
-
-/**
- * AN APP BEHIND A LOGIN GUARDS ITS CANVAS TOO. This browser opens the canvas page itself, and on an
- * authenticated app that page 307s to the sign-in screen and `__devCanvas` never appears — the oracle
- * times out before asserting anything. Same remedy as the capture: `--storage-state <path>` or
- * `CANVAS_STORAGE_STATE`, the saved session made once. `--browser-channel` /
- * `CANVAS_BROWSER_CHANNEL` rides along for apps whose pages need the real Chrome. Both absent means
- * exactly the old behavior.
- */
-/* A launch or context failure is ONE LINE: the first line of the error, scrubbed of anything from the session.
-   Playwright's own message carries the options the context was given, and the saved storage state (live login
-   tokens) is one of them. */
-const browser = await launchBrowser(chromium, {
-  who: "check-canvas",
-  channel: browserChannel,
-  storageState,
-});
-/* THE BROWSER IS CLOSED HOWEVER THE RUN ENDS. This `try` runs to the end of the file, and its `finally` closes the browser
-   and kills what is left of its process group (`browser-lifecycle.mjs`); an exit, a signal and a SIGKILL of this process are
-   caught by the lifecycle's own hooks and watchdog. It is deliberately not indented: re-indenting the oracle below would bury
-   the diff of this change in two thousand lines of whitespace. */
-try {
-const checkContext = await openContext(
-  browser,
-  {
-    viewport: { width: 1600, height: 1000 },
-    /* A service worker answers from the worker and never reaches the route a frame's network rules are on: blocked, as in the
-       capture, when any frame (or the canvas) declares rules. */
-    ...(hasNetwork(canvasNetwork, undefined) || screens.some((one) => hasNetwork(undefined, one.network)) ? { serviceWorkers: "block" } : {}),
-  },
-  { who: "check-canvas", storageState },
-);
-
-/**
- * THE OVERLAYS THIS PROJECT HAS DECLARED (`design-canvas/dismiss.json`), for the oracle's own browser too: its
- * Open-destination pass loads the same pages the capture does, so it meets the same first-run and promo dialogs
- * and would fail on them for the same reason. Same file, same steps, read by the same code.
- */
-const dismissals = loadDismissals(HERE, canvasSlug, "check-canvas");
-await seedDismissals(checkContext, dismissals.seeds);
-const dismissed = new Map();
-const dismissNow = async (pageToClear) => {
-  if (dismissals.clicks.length === 0) return;
-  for (const name of await clickDismissals(pageToClear, dismissals.clicks))
-    dismissed.set(name, (dismissed.get(name) ?? 0) + 1);
-};
-/** Screens whose Open destination showed text the canvas forbids: the remedy is printed once for them. */
-const forbidHits = new Set();
-
-/**
- * EVERY REQUEST THE CANVAS MAKES TO THE COMMENTS ROUTE GOES TO THE THROWAWAY KEY, from the first page load on: the
- * pins it draws, the new-screen marks it saves, and the comment the round trip writes. The reviewer's pins are not
- * on this page at all, so nothing in this run can press Approve on one of them, which deletes.
- */
-await checkContext.route(/\/api\/design-canvas\/comments(?:\?|$)/, async (route) => {
-  const url = new URL(route.request().url());
-  url.searchParams.set("canvas", PROBE_KEY);
-  await route.continue({ url: url.toString() });
-});
-/** Start the throwaway file from nothing, before the page loads: a run that was killed mid-way leaves its comment
-    behind, and a pin from it swallows the next run's drag. It is ours by name, so it is cleared by name. */
-const clearProbe = () => {
-  for (const file of [probeFile, ...[1, 2, 3, 4, 5].map((n) => `${probeFile}.${n}`)]) rmSync(file, { force: true });
-  rmSync(probeImages, { recursive: true, force: true });
-};
-clearProbe();
-mkdirSync(path.dirname(probeFile), { recursive: true });
-/* Present on disk, so the route answers from THIS file and never falls back to a flat legacy one. */
-writeFileSync(probeFile, '{\n  "comments": []\n}\n');
-/** The reviewer's own file, as it is now: the round trip must leave it as it found it. */
-const reviewerBefore = existsSync(commentsFile())
-  ? createHash("sha256").update(readFileSync(commentsFile())).digest("hex")
-  : null;
-const page = await checkContext.newPage();
-page.on("pageerror", (error) => failures.push(`page error: ${error.message}`));
-
-/**
- * ONE RELOAD BEFORE GIVING UP. Against a dev server the first hit of the canvas route compiles it, and
- * on a loaded machine that compile alone can outrun the 30-second wait — a whole oracle run then dies on
- * a page that would have been fine two seconds later. A reload after a failed wait gets the already
- * compiled page; a second failure is a real one and propagates.
- */
-await page.goto(canvasUrl, { waitUntil: "domcontentloaded" });
-/* AN APP BEHIND A LOGIN redirects the canvas page itself, and `__devCanvas` then never appears: this used to wait
-   out 30 seconds, reload, and wait 120 more. One look at where the page landed, and one line naming the fix. */
-await checkLoginRedirect(page, canvasUrl, { who: "check-canvas", storageState, appUrl: base, loginRoute });
-try {
-  await page.waitForFunction(() => Boolean(window.__devCanvas), null, {
-    timeout: 30_000,
-  });
-} catch {
-  /* A guard that redirects late (after its own request) lands here instead of above. */
-  await checkLoginRedirect(page, canvasUrl, { who: "check-canvas", storageState, appUrl: base, loginRoute, graceMs: 0 });
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() => Boolean(window.__devCanvas), null, {
-    timeout: 120_000,
-  });
-}
-
-/**
- * ASK FOR THE VIEW BEFORE COUNTING ITS FRAMES — and WAIT FOR IT TO ACTUALLY RENDER. This script's own
- * trap #8 in reverse, twice over: the canvas no longer opens on a fixed view, and on a loaded machine a
- * fixed sleep after `setView` still counted the PREVIOUS view once (64 grouped frames reported as the
- * flows view). `__devCanvas.view()` reports the rendered view, so the switch is awaited, never slept on.
- */
-const switchView = async (mode) => {
-  await page.evaluate((next) => window.__devCanvas.setView(next), mode);
-  await page.waitForFunction(
-    (next) => window.__devCanvas?.view?.() === next,
-    mode,
-    { timeout: 30_000 },
-  );
-  await page.waitForTimeout(200);
-};
-await switchView("kinds");
-
-const chrome = await page.evaluate((shellSelector) => {
-  const surface = document.querySelector("[data-canvas-surface]");
-  /* Only what is OUTSIDE the canvas counts: the canvas has landmarks of its own inside it. */
-  const shell = [...document.querySelectorAll(shellSelector)].filter(
-    (node) => !surface || !surface.contains(node),
-  );
-  return {
-    shell: shell.map((node) => node.tagName.toLowerCase()),
-    surface: Boolean(surface),
-    frames: document.querySelectorAll("[data-canvas-screen]").length,
-  };
-}, SHELL_SELECTOR);
-if (!chrome.surface) failures.push("the canvas surface did not render");
-if (chrome.shell.length > 0)
-  failures.push(
-    `the app shell is around the canvas: ${chrome.shell.join(", ")} outside its own surface`,
-  );
-else console.log("no app shell around it: the canvas is its own surface");
-/* The canvas opens on GROUPED screens, so the count to meet here is the grouped population. Exploration
-   directions live in the third tab and are counted there, below. */
-if (chrome.frames !== kindScreens.length)
-  failures.push(
-    `${chrome.frames} frames on the canvas, ${kindScreens.length} declared for this view`,
-  );
-
-/**
- * WARM THE PICTURE ROUTE BEFORE TIMING ANYTHING AGAINST IT.
- *
- * The image wait below allows ten seconds, which is generous for reading a file off disk and not always enough
- * for `next dev` to COMPILE the route that serves it — the request that pays for the compile is the first one,
- * so exactly one screen fails, the same one, and it passes on a re-run. That is a flaky assertion, which is
- * nearly as bad as an assertion that cannot fail: it teaches whoever runs this to try again rather than to look.
- * One throwaway request first, awaited, and the cost lands here instead of on a screen.
- */
-await page
-  .evaluate(async (url) => {
-    await fetch(url, { cache: "no-store" }).catch(() => undefined);
-  }, `${shotsApi}&id=${encodeURIComponent(screens[0]?.id ?? "")}`)
-  .catch(() => undefined);
-
-/**
- * Every picture loads, at the size it was captured at. The manifest can only say what happened at capture
- * time; this is the browser saying the file is really there and really an image.
- */
-/* Each frame checked while the view that draws it is the one on screen: an exploration direction has no frame in
-   the grouped view, so a single pass over every declared screen would report half of them missing. */
-let inView = null;
-/**
- * EVERY DEVICE, NOT JUST THE ONE THE CANVAS OPENS ON.
- *
- * This pass used to run over one device's screens and say so, which left a whole device unasserted: its frames
- * could be missing from the canvas, or drawing a picture of the wrong size, and nothing here would know.
- *
- * So the loop is device-major: switch the canvas to a device through its own test hook, then check that device's
- * screens in whichever view draws them. The switch is the same mechanism the view switch below uses, and it needs
- * the same settling pause for the same reason — the layout is rebuilt from scratch and a frame checked in the same
- * tick is checked against the previous device's positions.
- */
-let onCanvasDevice = null;
-for (const screen of screens) {
-  const wantsDevice = screen.device ?? "desktop";
-  if (wantsDevice !== onCanvasDevice) {
-    await page.evaluate(
-      (next) => window.__devCanvas.setDevice?.(next),
-      wantsDevice,
-    );
-    await page.waitForTimeout(500);
-    onCanvasDevice = wantsDevice;
-    /* A device switch re-fits the canvas, so whatever view was showing is showing a new world: force the next
-       comparison to re-assert it rather than trusting the last one. */
-    inView = null;
-  }
-  /**
-   * AN EXPLANATION FRAME HAS NO PICTURE TO ASSERT — its check is that the PANEL is on the flows view,
-   * drawn by the canvas itself, exactly once. `data-canvas-explain` is its mark; asking for an `img`
-   * inside it would fail a node that is correct by design.
-   */
-  if (screen.explain) {
-    if (inView !== "flows") {
-      await switchView("flows");
-      inView = "flows";
-    }
-    await page.evaluate((id) => window.__devCanvas.goTo(id), screen.id);
-    const panels = await page
-      .locator(`[data-canvas-explain="${screen.id}"]`)
-      .count()
-      .catch(() => 0);
-    if (panels !== 1)
-      failures.push(
-        `${screen.id}: its explanation panel appears ${panels} time(s) on the flows view, not once`,
-      );
-    /* THREE KINDS, THREE CHROMES — the rendered kind must match the declared one, or a boundary node
-       quietly reads as a third party's page (the confusion the split exists to prevent). The declared
-       value "canvas:<slug>" renders as the attribute "canvas". */
-    if (panels === 1) {
-      const declaredKind = (screen.explainKind ?? "outside").startsWith("canvas:")
-        ? "canvas"
-        : (screen.explainKind ?? "outside");
-      const renderedKind = await page
-        .locator(`[data-canvas-explain="${screen.id}"]`)
-        .getAttribute("data-canvas-explain-kind")
-        .catch(() => null);
-      if ((renderedKind ?? "outside") !== declaredKind)
-        failures.push(
-          `${screen.id}: declared explainKind "${screen.explainKind ?? "outside"}" but the panel renders as "${renderedKind ?? "outside"}"`,
-        );
-    }
-    continue;
-  }
-  /* A flowOnly screen is not drawn in the grouped view at all, so asking for its picture there found
-     an empty frame every time. It lives in the flows, which is the whole point of the flag. */
-  const wants =
-    screen.view === "exploration"
-      ? "explore"
-      : screen.view === "flowOnly"
-        ? "flows"
-        : "kinds";
-  /**
-   * SWITCHING THE VIEW IS NOT INSTANT, and jumping in the same tick lands on the OLD layout.
-   *
-   * `goTo` centres a node using the layout React has rendered. Called immediately after `setView`, it runs
-   * against the previous view's positions, the frame ends up off screen, `content-visibility` skips rendering it,
-   * and its lazy picture never loads — so the assertion below failed on exactly one screen, the first one after
-   * each view change, every run. It read as a broken image and was a race in this script.
-   */
-  if (wants !== inView) {
-    await switchView(wants);
-    inView = wants;
-  }
-  await page.evaluate((id) => window.__devCanvas.goTo(id), screen.id);
-  /* WAITED FOR, NOT SLEPT THROUGH. A frame's picture is lazy and its container skips rendering while it is off
-     screen, so it only starts loading once the canvas has arrived at it. A fixed pause passed on a quiet
-     machine and failed thirteen frames on a busy one, which is a flaky assertion rather than a finding. */
-  const image = await page
-    /* The frame's OWN picture: a frame can also carry evidence screenshots beside it, and a bare `img` would match
-       those too and fail the strict locator. */
-    .locator(`[data-canvas-screen="${screen.id}"] img[data-canvas-shot]`)
-    .evaluate(async (node) => {
-      for (let i = 0; i < 100; i += 1) {
-        /* Zoomed out, a frame draws the small copy (`size=small`); the jump to the screen brings the full one back. */
-        if (node.complete && node.naturalWidth > 0 && !node.src.endsWith("&size=small")) break;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      return {
-        complete: node.complete,
-        w: node.naturalWidth,
-        h: node.naturalHeight,
-        src: node.getAttribute("src"),
-      };
-    })
-    .catch(() => null);
-  if (!image) {
-    failures.push(`${screen.id}: no picture in its frame on the canvas`);
-    continue;
-  }
-  const shot = shotOf.get(screen.id);
-  if (!image.complete || image.w === 0)
-    failures.push(
-      `${screen.id}: its picture did not load in the canvas (${image.src})`,
-    );
-  else if (shot && (image.w !== shot.w || image.h !== shot.h))
-    failures.push(
-      `${screen.id}: the picture is ${image.w}x${image.h}, the manifest says ${shot.w}x${shot.h}`,
-    );
-  /**
-   * A SCREEN THAT ASKS FOR ITS OWN VIEWPORT MUST HAVE BEEN PHOTOGRAPHED AT IT.
-   *
-   * `CanvasScreen.viewport` was documented, declared, and silently ignored end to end: the capture never applied it
-   * and the screens endpoint dropped the field before the capture could read it. Two frames asked to be 1240 and
-   * 1340 tall and both came back 900, which no assertion here would have caught. The width is the honest thing to
-   * check — the height of a shot is decided by the page, which may legitimately be longer than one viewport, but
-   * the width is exactly what was asked for or the run did not honour the request.
-   */
-  else if (shot && screen.viewport?.w && shot.w !== screen.viewport.w)
-    failures.push(
-      `${screen.id}: asked for a ${screen.viewport.w}px viewport and its picture is ${shot.w}px wide`,
-    );
-  /**
-   * ONE DEFINED SIZE PER DEVICE, AND HEIGHT IS THE PAGE'S TO DECIDE.
-   *
-   * The rule, already half-enforced: every desktop screen has one defined size, 1440x900, unless the page has
-   * more content under the scroll, in which case the whole page is photographed.
-   *
-   * The capture has always done that part: a page inside `LONG_PAGE_SLACK` of the viewport is photographed at
-   * exactly one viewport, and one that genuinely runs past the fold is photographed whole. What defeated it
-   * was a per-screen viewport that kept the canvas's WIDTH and only raised its HEIGHT — which is not a device,
-   * it is padding, and it made every frame in a group 200px taller than any real window. It went unnoticed for
-   * two rounds of review because the check above deliberately ignores height, and was found only by eye.
-   *
-   * So: a screen may name a different DEVICE, which means a different width — a phone among desktop frames is
-   * exactly what that is for. Keeping the width and stretching the height is refused, and the failure says
-   * what the page actually measured, because the fix is usually to delete the override.
-   */
-  else if (
-    shot &&
-    screen.viewport?.h &&
-    screen.viewport.w === manifest.viewport.w &&
-    screen.viewport.h !== manifest.viewport.h
-  )
-    failures.push(
-      `${screen.id}: its own viewport is ${screen.viewport.w}x${screen.viewport.h}, the same width as the ` +
-        `canvas at a different height, which pads the frame rather than naming a device. Its picture came ` +
-        `out ${shot.w}x${shot.h}${shot.wholePage ? " (a whole-page shot)" : " (one viewport)"}. Delete the ` +
-        `override and let the page decide: a page that runs past the fold is captured whole on its own.`,
-    );
-}
-console.log(
-  `${screens.length} pictures load on the canvas at their captured size, across ${devicesDeclared.length} device(s)`,
-);
-
-/* ----------------------------------------------------------------- the edges */
-stage = "edges";
-
-/* The edges only exist in the flows view, and the canvas no longer opens on it — grouped screens is the default.
-   Asked for explicitly rather than assumed, or every assertion below would quietly pass against a view that
-   draws no edges at all. */
-await switchView("flows");
-
-/**
- * An edge belongs to the canvas, not to a picture of it: it must start on the frame it comes from and end on
- * the frame it goes to, and it must still do that after the canvas has been dragged and zoomed. Measured in
- * SCREEN coordinates through the path's own transform matrix, so it is a claim about what is on screen.
- */
-const attachment = () =>
-  page.evaluate(() => {
-    const near = (point, rect) =>
-      point.x >= rect.left - 3 &&
-      point.x <= rect.right + 3 &&
-      point.y >= rect.top - 3 &&
-      point.y <= rect.bottom + 3;
-    /* An edge end can be a captured frame OR an explanation panel — both are real nodes on the path,
-       and each carries its id under its own mark. Looking up only data-canvas-screen would read every edge
-       through an explain node as detached. */
-    const frameOf = (id) =>
-      document.querySelector(`[data-canvas-screen="${id}"]`) ??
-      document.querySelector(`[data-canvas-explain="${id}"]`);
-    return [...document.querySelectorAll("path[data-canvas-edge]")].map(
-      (path) => {
-        const pair = path.getAttribute("data-canvas-edge");
-        const [from, to] = pair.split("->");
-        const a = frameOf(from);
-        const b = frameOf(to);
-        if (!a || !b)
-          return { pair, attached: false, why: "an end of it names no frame" };
-        const matrix = path.getScreenCTM();
-        const project = (point) => ({
-          x: point.x * matrix.a + point.y * matrix.c + matrix.e,
-          y: point.x * matrix.b + point.y * matrix.d + matrix.f,
-        });
-        const start = project(path.getPointAtLength(0));
-        const end = project(path.getPointAtLength(path.getTotalLength()));
-        const onFrom = near(start, a.getBoundingClientRect());
-        const onTo = near(end, b.getBoundingClientRect());
-        return {
-          pair,
-          attached: onFrom && onTo,
-          why: onFrom
-            ? "its end is off its frame"
-            : "its start is off its frame",
-        };
-      },
-    );
-  });
-
-/**
- * NO EDGE CROSSES A FRAME IT DOES NOT BELONG TO. Sampled along every path in screen coordinates rather than
- * reasoned about: forty points per edge, and any one of them landing inside a frame that is neither of its two
- * ends is a failure. This is the general rule, so a declaration that adds an edge spanning two columns cannot
- * quietly draw a line across the screens in between.
- */
-const crossings = () =>
-  page.evaluate(() => {
-    /* Explanation panels are frames for this rule too: an edge slicing through one is exactly as
-       misleading as one slicing through a picture. */
-    const frames = [
-      ...document.querySelectorAll("[data-canvas-screen]"),
-      ...document.querySelectorAll("[data-canvas-explain]"),
-    ].map((node) => ({
-      id:
-        node.getAttribute("data-canvas-screen") ??
-        node.getAttribute("data-canvas-explain"),
-      box: node.getBoundingClientRect(),
-    }));
-    const bad = [];
-    for (const path of [
-      ...document.querySelectorAll("path[data-canvas-edge]"),
-    ]) {
-      const pair = path.getAttribute("data-canvas-edge");
-      const [from, to] = pair.split("->");
-      const matrix = path.getScreenCTM();
-      const total = path.getTotalLength();
-      const hit = new Set();
-      for (let i = 1; i < 40; i += 1) {
-        const point = path.getPointAtLength((total * i) / 40);
-        const x = point.x * matrix.a + point.y * matrix.c + matrix.e;
-        const y = point.x * matrix.b + point.y * matrix.d + matrix.f;
-        for (const frame of frames) {
-          if (frame.id === from || frame.id === to) continue;
-          const inside =
-            x > frame.box.left + 2 &&
-            x < frame.box.right - 2 &&
-            y > frame.box.top + 2 &&
-            y < frame.box.bottom - 2;
-          if (inside) hit.add(frame.id);
-        }
-      }
-      if (hit.size > 0) bad.push({ pair, over: [...hit] });
-    }
-    return bad;
-  });
-
-const drawn = await attachment();
-if (drawn.length !== edges.length)
-  failures.push(`${edges.length} edges declared, ${drawn.length} drawn`);
-for (const edge of drawn.filter((one) => !one.attached))
-  failures.push(`edge ${edge.pair}: ${edge.why}`);
-console.log(
-  `${drawn.length} edges drawn, ${drawn.filter((one) => one.attached).length} attached`,
-);
-
-const crossed = await crossings();
-for (const edge of crossed)
-  failures.push(`edge ${edge.pair} is drawn across ${edge.over.join(", ")}`);
-if (crossed.length === 0)
-  console.log(`no edge crosses a frame it does not belong to`);
-
-/**
- * THE INTERACTION-ORIGIN MODE, EXERCISED LIKE A REVIEWER WOULD. When any measured origin exists the
- * toggle has to exist, the rings have to be ABSENT while it rests off, and one press has to draw exactly
- * one numbered ring per measured origin with its edge re-anchored. Checked from the DOM rather than
- * trusted, because a ring that silently fails to draw turns the mode into a control that lies.
- */
-const declaredOrigins = screens.flatMap((screen) =>
-  (screen.origins ?? []).map((one) => ({ from: screen.id, ...one })),
-);
-const measuredOrigins = declaredOrigins.filter((one) => {
-  const shot = shotOf.get(one.from);
-  return (shot?.origins ?? []).some(
-    (measured) => measured.to === one.to && measured.origin === one.origin,
-  );
-});
-if (measuredOrigins.length > 0) {
-  const toggles = await page.locator("[data-canvas-origins-toggle]").count();
-  if (toggles !== 1) {
-    failures.push(
-      `the canvas holds ${measuredOrigins.length} measured origin(s) and ${toggles} origin toggle(s), so the mode is unreachable`,
-    );
-  } else {
-    const before = await page.locator("[data-canvas-origin]").count();
-    if (before > 0)
-      failures.push(
-        `${before} origin ring(s) are drawn while the mode is off, and it must rest off`,
-      );
-    await page.locator("[data-canvas-origins-toggle]").click();
-    await page.waitForTimeout(200);
-    const rings = await page.evaluate(() =>
-      [...document.querySelectorAll("[data-canvas-origin]")].map((el) => ({
-        pair: el.getAttribute("data-canvas-origin"),
-        spec: el.getAttribute("data-canvas-origin-spec"),
-      })),
-    );
-    for (const wanted of measuredOrigins) {
-      const drawn = rings.filter(
-        (ring) =>
-          ring.pair === `${wanted.from}->${wanted.to}` &&
-          ring.spec === wanted.origin,
-      );
-      if (drawn.length !== 1)
-        failures.push(
-          `origin "${wanted.origin}" on ${wanted.from} → ${wanted.to}: drawn ${drawn.length} time(s) with the mode on, not once`,
-        );
-    }
-    if (rings.length !== measuredOrigins.length)
-      failures.push(
-        `${rings.length} origin ring(s) drawn with the mode on, ${measuredOrigins.length} measured in the manifest`,
-      );
-    const anchored = await page
-      .locator("path[data-canvas-edge-anchored]")
-      .count();
-    if (anchored !== measuredOrigins.length)
-      failures.push(
-        `${anchored} edge(s) re-anchored to their origin ring, ${measuredOrigins.length} expected`,
-      );
-    /* Back off, so the pan and zoom below run the canvas in its resting state. */
-    await page.locator("[data-canvas-origins-toggle]").click();
-    await page.waitForTimeout(200);
-    if (failures.length === 0)
-      console.log(
-        `interaction origins: ${measuredOrigins.length} highlight(s) drawn with the mode on, none at rest`,
-      );
-  }
-}
-
-/* Pan and zoom as REAL INPUT. Calling the canvas's own methods would prove the methods, not the gestures:
-   the drag goes through the pointer handlers and the zoom through the wheel handler with the modifier set,
-   which is the same event a trackpad pinch delivers. */
-/* From a point that is not one of the canvas's own controls. Dragging from the open button or a badge
-   deliberately does NOT pan — that is the whole reason they are marked as chrome — so a fixed coordinate made
-   this assertion fail on a canvas that was working. */
-const grabAt = await page.evaluate(() => {
-  /* Scanned from the middle outwards, so there is always room to drag in and the pointer never ends up off
-     the viewport — where a wheel event lands nowhere and the zoom assertion fails for no reason. */
-  for (let y = window.innerHeight - 200; y > 200; y -= 40) {
-    for (let x = 500; x < window.innerWidth - 200; x += 40) {
-      const el = document.elementFromPoint(x, y);
-      if (el && !el.closest("[data-canvas-chrome]")) return { x, y };
-    }
-  }
-  return { x: 800, y: 500 };
-});
-/**
- * MEASURED FROM A STILL CANVAS. Every jump to a frame is animated, so reading the transform straight after one
- * catches it mid-flight and the drag's own delta then lands on top of a moving number — which reported "dragging
- * did not pan" on a canvas where dragging worked perfectly in isolation. Two identical reads means it has
- * arrived, the same trick `capture.mjs` uses on the pages themselves.
- */
-const whenStill = async () => {
-  let last = null;
-  for (let i = 0; i < 60; i += 1) {
-    const now = await page.evaluate(() => window.__devCanvas.read());
-    if (
-      last &&
-      Math.abs(now.x - last.x) < 0.5 &&
-      Math.abs(now.y - last.y) < 0.5 &&
-      now.z === last.z
-    ) {
-      return now;
-    }
-    last = now;
-    await page.waitForTimeout(100);
-  }
-  return last;
-};
-
-const before = await whenStill();
-await page.mouse.move(grabAt.x, grabAt.y);
-await page.mouse.down();
-await page.mouse.move(grabAt.x - 300, grabAt.y - 220, { steps: 12 });
-await page.mouse.up();
-const afterDrag = await whenStill();
-if (
-  Math.abs(afterDrag.x - before.x) < 100 ||
-  Math.abs(afterDrag.y - before.y) < 100
-)
-  failures.push(
-    `dragging did not pan the canvas (${JSON.stringify(before)} → ${JSON.stringify(afterDrag)})`,
-  );
-
-await page.keyboard.down("Control");
-await page.mouse.wheel(0, -240);
-await page.keyboard.up("Control");
-const afterZoom = await whenStill();
-/**
- * A RATIO, NOT A DIFFERENCE. Zoom is multiplicative — a wheel step scales it — so an absolute threshold asks
- * for a different amount of zooming at every scale, and fails at small ones for no reason. It failed exactly
- * that way on a canvas whose flow view fits 41 frames: the view opens at the 0.06 floor, one wheel step took
- * it to 0.0895, which is a real 1.49x zoom and a 0.03 difference, and the check called it "did not zoom".
- */
-if (afterZoom.z / afterDrag.z < 1.1)
-  failures.push(
-    `the wheel did not zoom the canvas (${afterDrag.z} → ${afterZoom.z}, ${(afterZoom.z / afterDrag.z).toFixed(2)}x)`,
-  );
-else
-  console.log(
-    `pan and zoom hold: panned ${Math.round(afterDrag.x - before.x)}, ${Math.round(afterDrag.y - before.y)}` +
-      ` and zoomed ${before.z.toFixed(2)} → ${afterZoom.z.toFixed(2)}`,
-  );
-
-const after = await attachment();
-for (const edge of after.filter((one) => !one.attached))
-  failures.push(
-    `edge ${edge.pair} came off its frames after a pan and a zoom: ${edge.why}`,
-  );
-if (after.every((one) => one.attached))
-  console.log(
-    `all ${after.length} edges still attached after a pan and a zoom`,
-  );
-
-/* ------------------------------------------------- a comment, drawn end to end */
-stage = "comments";
-
-/**
- * The comment layer's promise is that the agent reading the file can SEE what was pointed at. So: draw an
- * outline on a real frame, then read the record off disk and the picture beside it. Taken away again
- * afterwards, so running the oracle leaves nothing behind.
- */
-/** How every comment this script writes begins, so a later run can recognise and remove its own litter. */
-const ORACLE_NOTE_MARK = "oracle:";
-
-/* The first declared screen unless one is named: any real frame proves the round trip, and hard-coding a
-   screen id makes this script project-specific for no gain. */
-/* A flow screen, because the probe runs while the flows view is the one on screen. */
-let on = argOf("comment-on") ?? flowScreens[0]?.id;
-/* A CANVAS OF GROUPED SETS ONLY has no flow screen: an exploration drawn before its flows (a canvas whose one
-   set is `groupedOnly`) reached this line with `undefined` and the run died on
-   `[data-canvas-screen="undefined"]` after every other check had passed. The probe then runs on the grouped
-   view, on the first captured frame, which proves the round trip just as well. */
-if (!on) {
-  on = onDevice.find((screen) => screen.url && !screen.explain)?.id;
-  await switchView("kinds");
-}
-/* THE PROBE'S FRAME MUST BE DRAWN WHERE THE PROBE LOOKS. A flow screen of another device, or one the current view
-   does not draw, left `boundingBox()` waiting 30s and the whole run "crashed" after every other check had passed.
-   So: go to it, and if it is not on the surface, try the other view, and
-   failing that take the first frame the surface does draw; the round trip is proven just as well on any real frame. */
-const probeDrawn = async (id) => id != null && (await page.locator(`[data-canvas-screen="${id}"]`).count()) > 0;
-const probeGoTo = async (id) => {
-  await page.evaluate((target) => window.__devCanvas.goTo(target), id);
-  await page.waitForTimeout(900);
-};
-await probeGoTo(on);
-/* A canvas whose frames all live on the exploration tab draws nothing on
-   the other two views, so the exploration is tried last. */
-for (const mode of ["flows", "kinds", "explore"]) {
-  if (await probeDrawn(on)) break;
-  await switchView(mode).catch(() => {});
-  await probeGoTo(on);
-}
-if (!(await probeDrawn(on))) {
-  on = await page.evaluate(() => document.querySelector("[data-canvas-screen]")?.getAttribute("data-canvas-screen") ?? null);
-  if (on) await probeGoTo(on);
-}
-if (!on) {
-  const seen = await page.evaluate(() => ({
-    url: location.href,
-    view: window.__devCanvas?.view?.(),
-    frames: document.querySelectorAll("[data-canvas-screen]").length,
-    surface: !!document.querySelector("[data-canvas-surface]"),
-    body: document.body.innerText.slice(0, 160),
-  }));
-  throw new Error(`the comment probe found no drawn frame on the canvas to draw on: ${JSON.stringify(seen)}`);
-}
-await page.evaluate(() => window.__devCanvas.setCommenting(true));
-const box = await page.locator(`[data-canvas-screen="${on}"]`).first().boundingBox();
-/**
- * DRAWN ON THE PART OF THE FRAME THAT IS ON SCREEN, which stopped being the whole frame once long pages
- * began capturing at full length: a 4000px landing page means 20% down its bounding box is well below the
- * viewport, and a mouse event there lands on nothing. The failure reads as "could not find Save", which is
- * true and unhelpful.
- *
- * So the drag happens inside the intersection of the frame and the viewport — which is also the only place a
- * reviewer could draw one, so the test now does what a person does.
- */
-const view = page.viewportSize();
-const visible = {
-  x: Math.max(box.x, 0),
-  y: Math.max(box.y, 0),
-  right: Math.min(box.x + box.width, view.width),
-  bottom: Math.min(box.y + box.height, view.height),
-};
-const vw = visible.right - visible.x;
-const vh = visible.bottom - visible.y;
-if (vw < 40 || vh < 40)
-  failures.push(`${on} is not visible enough on screen to draw a comment on`);
-const from = { x: visible.x + vw * 0.2, y: visible.y + vh * 0.2 };
-const to = { x: visible.x + vw * 0.55, y: visible.y + vh * 0.45 };
-/* The throwaway file is the only one this test writes: the reserved key resolves to its own namespaced file (no flat layout is
-   read since the installer migrates it), cleared by name before the page loaded. */
-try {
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move(to.x, to.y, { steps: 10 });
-  await page.mouse.up();
-  await page.keyboard.type(
-    `${ORACLE_NOTE_MARK} does this outline land in the file with a picture of itself`,
-  );
-  await page
-    .locator(`[data-canvas-screen="${on}"] button:text-is("Save")`)
-    .click({ timeout: 10_000 });
-  await page.waitForTimeout(900);
-
-  const file = JSON.parse(readFileSync(probeFile, "utf8"));
-  const written = file.comments.find((comment) =>
-    comment.note.startsWith("oracle:"),
-  );
-  if (!written)
-    failures.push(
-      `an outline was saved and is not in ${path.relative(path.join(HERE, ".."), probeFile)}, the throwaway file the round trip writes to`,
-    );
-  else {
-    const shot = shotOf.get(on);
-    const image = path.join(HERE, "..", written.image);
-    if (!existsSync(image)) {
-      failures.push(
-        `the comment names ${written.image} and there is no such file`,
-      );
-    } else {
-      /* PNG dimensions live in the IHDR chunk at a fixed offset, so this needs no image library. */
-      const bytes = readFileSync(image);
-      const w = bytes.readUInt32BE(16);
-      const h = bytes.readUInt32BE(20);
-      if (w !== shot.w || h !== shot.h)
-        failures.push(
-          `the comment's picture is ${w}x${h}, the shot it was drawn on is ${shot.w}x${shot.h}`,
-        );
-      else
-        console.log(
-          `\ncomment round trip holds: ${written.id} on ${written.screenId}, region ` +
-            `${Math.round(written.region.xPct)}%,${Math.round(written.region.yPct)}% ` +
-            `${Math.round(written.region.wPct)}x${Math.round(written.region.hPct)}% → ` +
-            `${written.image} at ${w}x${h}`,
-        );
-    }
-    if (written.shotHash !== shotOf.get(on)?.hash)
-      failures.push(
-        "the comment did not record the hash of the shot it was drawn on",
-      );
-    /**
-     * AN ANSWER ROUND-TRIPS TOO. The agent answers a question with `PATCH { id, answer }`; the file has to hold
-     * the words, the write has to consume the comment, and the open pin has to draw them — otherwise an
-     * explanation given "on the canvas" reached nobody.
-     */
-    const answered = await page.evaluate(
-      async ({ id, endpoint }) => {
-        const response = await fetch(endpoint, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ id, answer: "oracle: yes, and this is the answer under the pin" }),
-        });
-        return response.ok;
-      },
-      { id: written.id, endpoint: probeApi },
-    );
-    if (!answered) failures.push(`PATCH { id, answer } on ${written.id} was refused`);
-    else {
-      const withAnswer = JSON.parse(readFileSync(probeFile, "utf8")).comments.find(
-        (comment) => comment.id === written.id,
-      );
-      if (!withAnswer?.answer?.text?.startsWith("oracle:"))
-        failures.push(`the answer on ${written.id} did not land in the file`);
-      else if (!withAnswer.consumedAt)
-        failures.push(`answering ${written.id} did not mark it consumed`);
-      else {
-        await page.waitForTimeout(900);
-        await page.evaluate((id) => window.__devCanvas.openPin?.(id), written.id);
-        await page.waitForTimeout(400);
-        const drawn = await page
-          .locator(`[data-canvas-answer="${written.id}"]`)
-          .innerText()
-          .catch(() => "");
-        if (!drawn.includes("this is the answer under the pin"))
-          failures.push(`the answer on ${written.id} is in the file and not drawn under its pin`);
-        else console.log(`answer round trip holds: ${written.id} carries its answer in the file and under the pin`);
-      }
-    }
-    /* The endpoint is passed IN: this closure runs in the browser, where the Node-side consts do not exist. */
-    const removed = await page.evaluate(
-      async ({ id, endpoint }) => {
-        const response = await fetch(
-          `${endpoint}&id=${encodeURIComponent(id)}`,
-          { method: "DELETE" },
-        );
-        return response.ok;
-      },
-      { id: written.id, endpoint: probeApi },
-    );
-    if (!removed)
-      notes.push(
-        `could not delete the oracle's own comment ${written.id}; remove it by hand`,
-      );
-    /* The "it took nothing else with it" assertion that stood here read the reviewer's file before and after, because
-       the round trip wrote into it. It writes into the throwaway file now, and the assertion that replaces it is
-       below, after the round trip: the reviewer's file must be exactly as it was found. */
-  }
-} catch (error) {
-  failures.push(`could not draw a comment: ${error.message}`);
-}
-await page.evaluate(() => window.__devCanvas.setCommenting(false));
-
-/**
- * THE REVIEWER'S FILE WAS NOT TOUCHED, and the throwaway one is gone. Anything in the reviewer's file carrying the oracle's
- * mark means the isolation leaked: that is a failure, and the leaked record is removed by its id (only a record the
- * oracle itself marked, never one of theirs). A file that merely changed is a note, not a failure: they may have been
- * reviewing while this ran, and nothing this script wrote can have changed it.
- */
-{
-  const realFile = commentsFile();
-  const real = existsSync(realFile) ? JSON.parse(readFileSync(realFile, "utf8")) : { comments: [] };
-  const leaked = (real.comments ?? []).filter((one) => (one.note ?? "").startsWith(ORACLE_NOTE_MARK));
-  for (const one of leaked) {
-    await fetch(`${commentsApi}&id=${encodeURIComponent(one.id)}`, { method: "DELETE" }).catch(() => undefined);
-    failures.push(
-      `the round trip leaked the oracle's comment ${one.id} into the reviewer's file (${path.relative(path.join(HERE, ".."), realFile)}): ` +
-        `it was removed by id, and the isolation in front of the comments route did not hold`,
-    );
-  }
-  const reviewerAfter = existsSync(realFile) ? createHash("sha256").update(readFileSync(realFile)).digest("hex") : null;
-  if (leaked.length === 0 && reviewerBefore !== reviewerAfter)
-    notes.push(
-      `the reviewer's comments file changed while the oracle ran. The oracle writes only to the throwaway key ${PROBE_KEY}, so this was somebody else (or the canvas itself)`,
-    );
-  clearProbe();
-}
-
-/* ------------------------------------------------------------ the other view */
-stage = "views";
-
-await switchView("kinds");
-const kinds = await page.evaluate(() => ({
-  frames: document.querySelectorAll("[data-canvas-screen]").length,
-  edges: document.querySelectorAll("path[data-canvas-edge]").length,
-  groups: document.querySelectorAll("[data-canvas-group]").length,
-}));
-if (kinds.frames !== kindScreens.length)
-  failures.push(
-    `the by-kind grouping holds ${kinds.frames} frames, not the declared ${kindScreens.length}`,
-  );
-if (kinds.edges !== 0)
-  failures.push(
-    `the by-kind grouping drew ${kinds.edges} edges and should draw none`,
-  );
-console.log(
-  `by kind: ${kinds.frames} frames in ${kinds.groups} groups, ${kinds.edges} edges`,
-);
-
-/**
- * A GROUP OF ONE IS NOT A GROUP: two frames side by side are a comparison, one frame under a heading is a frame
- * with a heading on it. Read from the canvas's own grouping rather than measured on screen, because a rendered
- * width scales with the zoom and an assertion that cannot fail is worse than no assertion.
- */
-for (const mode of views) {
-  await switchView(mode);
-  const groups = await page.evaluate(() => window.__devCanvas.groups());
-  /* Explanation panels are counted apart: they are nodes in a flow's layout, but they are not frames, and
-     folding them into the frame count would let a missing PICTURE hide behind a present PANEL. */
-  const real = (group) => group.screens.filter((id) => !explainIds.has(id));
-  const total = groups.reduce((sum, group) => sum + real(group).length, 0);
-  const explainsDrawn = groups.reduce(
-    (sum, group) => sum + (group.screens.length - real(group).length),
-    0,
-  );
-  /* Per view: the flow view holds the journeys, the grouped view holds those plus every comparison set, and the
-     exploration tab holds the directions, plus today's frame in a panel where something hangs under it (a
-     suggestion or a reference); every other panel shows today's design through each frame's switch instead.
-     Counted per PANEL, not per screen: two panels redesigning the same screen draw its frame twice. */
-  const incumbentsDrawn = explorations.filter(
-    (exploration) =>
-      onDevice.some((screen) => screen.id === exploration.original) &&
-      (exploration.screens ?? []).some((screen) => screen.suggests === exploration.original),
-  ).length;
-  const expected =
-    mode === "explore"
-      ? exploreScreens.length + incumbentsDrawn
-      : mode === "kinds"
-        ? kindScreens.length
-        : flowScreens.length;
-  if (total !== expected)
-    failures.push(
-      `${mode}: ${total} frames across its groups, not the declared ${expected}`,
-    );
-  if (mode === "flows" && explainsDrawn !== explainScreens.length)
-    failures.push(
-      `flows: ${explainsDrawn} explanation panel(s) across its groups, not the declared ${explainScreens.length}`,
-    );
-  if (mode !== "flows" && explainsDrawn !== 0)
-    failures.push(
-      `${mode}: ${explainsDrawn} explanation panel(s) drawn in a view that must not hold any`,
-    );
-  /**
-   * A GROUP OF ONE IS A BUG IN THE TWO PERMANENT VIEWS AND THE CORRECT END STATE IN AN EXPLORATION.
-   *
-   * Grouped screens and flows exist to put like beside like, so a lone frame there means a `kind` nobody
-   * else shares or a flow with one step, and both are declaration mistakes. An exploration is the opposite:
-   * it usually narrows (five, then three, then one by default), and it may end in a panel of one, the option
-   * the reviewer's verdicts kept. This check once failed exactly that round, which would have pushed an agent
-   * to invent a second option nobody asked for.
-   */
-  if (mode !== "explore")
-    /* Counted on REAL frames: a flow of one screen and one explanation panel is still a flow of one. */
-    for (const group of groups.filter((one) => real(one).length < 2)) {
-      /* …unless the declaration CLAIMED it. `soloKind` is the author saying there is no existing
-         section this frame could have joined, which is the one thing this check cannot work out for
-         itself. A kind nobody claimed is still the declaration mistake it always was. */
-      if (mode === "kinds" && real(group).every((id) => soloKindIds.has(id))) continue;
-      failures.push(
-        `${mode}: "${group.title}" is a group of ${real(group).length}, which is not a group`,
-      );
-    }
-  console.log(
-    `${mode}: ${groups.length} groups, ${total} frames, smallest ${Math.min(
-      ...groups.map((group) => group.screens.length),
-    )}`,
-  );
-}
-
-/**
- * THE SWITCH UNDER AN OPTION FLIPS IT TO TODAY'S SCREEN AND BACK. Every exploration frame but the incumbent
- * carries one (`data-canvas-today` names the screen it flips to). Pressed, the frame's picture becomes that
- * screen's shot and the figure says so (`data-canvas-showing="today"`); pressed again, the option returns. A
- * real press through the mouse, because the surface's pan handler eats clicks that do not reach the chrome.
- */
-if (exploreScreens.length > 0) {
-  await switchView("explore");
-  const first = page.locator("[data-canvas-today]").first();
-  const count = await page.locator("[data-canvas-today]").count();
-  if (count === 0)
-    notes.push("explore: no frame carries the switch to today's screen, because every option declares redesigns: null");
-  else {
-    const figure = first.locator("xpath=ancestor::figure[1]");
-    const optionId = await figure.getAttribute("data-canvas-screen");
-    const todayId = await first.getAttribute("data-canvas-today");
-    await page.evaluate((id) => window.__devCanvas.goTo(id), optionId);
-    await page.waitForTimeout(700);
-    await first.click({ timeout: 10_000 });
-    await page.waitForTimeout(400);
-    const showing = await figure.getAttribute("data-canvas-showing");
-    const src = (await figure.locator("img").first().getAttribute("src").catch(() => "")) ?? "";
-    if (showing !== "today" || !src.includes(`id=${encodeURIComponent(todayId)}`))
-      failures.push(
-        `explore: the switch on ${optionId} did not flip it to ${todayId} (showing=${showing}, src=${src})`,
-      );
-    else {
-      await first.click({ timeout: 10_000 });
-      await page.waitForTimeout(400);
-      const back = await figure.getAttribute("data-canvas-showing");
-      const srcBack = (await figure.locator("img").first().getAttribute("src").catch(() => "")) ?? "";
-      if (back !== null || !srcBack.includes(`id=${encodeURIComponent(optionId)}`))
-        failures.push(`explore: the switch on ${optionId} did not flip back to the option`);
-      else console.log(`today switch holds: ${optionId} flips to ${todayId} and back`);
-    }
-  }
-}
-
-stage = "open destinations";
-/**
- * THE OPEN BUTTON MUST LAND ON WHAT THE PICTURE SHOWS. Every frame carries an Open button to its real URL,
- * and a canvas whose buttons land somewhere else is lying about its own pictures — found live when a whole
- * family of parameter-pinned dialog states opened as bare pages, because the served app was started without
- * the env flag its review-only seams are gated on. So every captured, non-frozen screen's URL is opened here
- * against the SERVED app and its own claims re-asserted on the live page: what must be there, what must not,
- * and the canvas-wide forbidden text. A frozen screen is skipped by definition — its state no longer exists
- * in the app, its picture is preserved history, and its Open lands on today's page.
- */
-{
-  let opened = 0;
-  /* One visit of one URL, returning the claim problems it found (empty = clean). */
-  const visit = async (screen) => {
-    const live = await checkContext.newPage();
-    let control = null;
-    try {
-      /* THE FRAME'S DATA, as the capture held, failed or answered it, through the same module and on this page only: a loading
-         or an empty frame's claims are about a page that is loading or empty, and every one of them would fail on the real data. */
-      control = await applyNetwork(live, mergeNetwork(canvasNetwork, screen.network));
-      await live.goto(base + screen.url, {
-        waitUntil: "domcontentloaded",
-        timeout: 45_000,
-      });
-      const wanted = screen.expect ?? [];
-      const banned = screen.expectMissing ?? [];
-      const bannedEverywhere = forbid ?? [];
-      /* The overlays this project declared (dismiss.json) that opened with the page go before anything is read. The
-         beat is paid only by a project that declared any. */
-      if (dismissals.clicks.length > 0) {
-        await live.waitForTimeout(400);
-        await dismissNow(live);
-      }
-      /* THE SAME STEPS THE CAPTURE PRESSED, through the same module: the frame's claims are about the page AFTER them, so
-         proving the claims on a page nothing was pressed on would fail every step frame, and skipping them would pass a
-         dialog frame that never opens. A step that cannot be done is its own named problem. */
-      if (screen.steps?.length) {
-        try {
-          await runSteps(live, screen.steps, { dismissals });
-        } catch (error) {
-          return [`${screen.id}: its steps do not run on the served app: ${error.message}`];
-        }
-        await live.waitForTimeout(400);
-        await dismissNow(live);
-      }
-      /* THE ORACLE READS WHAT THE CAPTURE READS. While this checked
-         `document.body` and the capture checked the open dialog stack, the two
-         disagreed on every dialog frame: the oracle passed claims the capture
-         had just refused. A green check that contradicts
-         the run it is checking is worse than no check. Positive claims read the
-         open surface; forbidden text reads the whole document, because an
-         overlay is an overlay wherever it sits. */
-      const readSurface = async () => {
-        let text = "";
-        for (const frame of live.frames())
-          text += await frame
-            /* The one reader the capture and the steps use (`SURFACE_TEXT` in steps.mjs): the open dialog stack and the
-               floating layers in front of it, or the body when nothing is open. */
-            .evaluate(SURFACE_TEXT)
-            .catch(() => "");
-        return text;
-      };
-      const readAll = async () => {
-        let text = "";
-        for (const frame of live.frames())
-          text += await frame
-            .evaluate(() => document.body?.innerText ?? "")
-            .catch(() => "");
-        return text;
-      };
-      /* The page's own data is in before its claims are read, as the capture waits for it (the quiet wait, capped, and free on a quiet page). */
-      await control.tracker.quiet();
-      let text = await readSurface();
-      /* The same bounded re-read the capture gives claims: dialogs mount after the page settles. */
-      const until = Date.now() + 20_000;
-      while (
-        Date.now() < until &&
-        !(wanted.every((claim) => text.includes(claim)) && control.unmet().length === 0)
-      ) {
-        await live.waitForTimeout(500);
-        await dismissNow(live);
-        text = await readSurface();
-      }
-      await dismissNow(live);
-      const whole = await readAll();
-      const problems = [];
-      for (const claim of wanted)
-        if (!text.includes(claim))
-          problems.push(
-            `${screen.id}: its Open destination does not show "${claim}" on the served app, so the button does not land on the picture`,
-          );
-      /* The same proof the capture makes of a frame's own rules: a page that never asked for the operation a rule holds, fails or
-         answers is a stale rule, and its picture would be of live data under a label that says otherwise. */
-      for (const rule of control.unmet())
-        problems.push(
-          `${screen.id}: its Open destination never asked for ${rule.op} on the served app, so its rule "${rule.kind} ${rule.op}" matches nothing`,
-        );
-      /* `expectMissing` is the frame's own claim inverted, so it reads the frame's surface; `forbid` is an
-         overlay tripwire, so it reads the whole document. */
-      for (const nope of banned)
-        if (text.includes(nope))
-          problems.push(
-            `${screen.id}: its Open destination shows "${nope}" on the served app`,
-          );
-      for (const nope of bannedEverywhere)
-        if (whole.includes(nope)) {
-          forbidHits.add(screen.id);
-          problems.push(
-            `${screen.id}: its Open destination shows "${nope}" on the served app`,
-          );
-        }
-      return problems;
+      const answer = await fetch(systemApi);
+      const read = answer.ok ? await answer.json() : null;
+      if (!read) fail("failed frame", [`the Design System could not be read: the canvas server answered ${answer.status} for ${systemApi}`]);
+      else if (read.missing) fail("missing state", [`the Design System has not been photographed yet: run ${toolCommand("system-capture.mjs")}`]);
+      else systemManifest = read;
     } catch (error) {
-      return [
-        `${screen.id}: its Open destination did not load: ${error.message}`,
-      ];
-    } finally {
-      /* A held request is aborted before its page closes, or the browser lets it through (see `dispose` in network.mjs). */
-      await control?.dispose();
-      await live.close();
+      fail("failed frame", [`the Design System could not be read from ${systemApi}: ${String(error?.message ?? error).split("\n")[0]}`]);
     }
-  };
-  /**
-   * ONLY THE FRAMES THAT CHANGED ARE OPENED, because every open asks the reviewer's dev server to compile a route. Opening every
-   * frame of a canvas on every round drives a dev server's memory up without limit, and a dev server cannot be restarted
-   * under a reviewer (their hot reload breaks). So this visits the frames captured since they last passed a live visit
-   * (`live-pass.mjs`; the capture records them), or exactly the ones `--only` names, or every frame with `--live-all`, and says
-   * how many it left alone. A frame whose visit is clean comes off the list; one that is not stays on it.
-   */
-  const liveOnly = (argOf("only") ?? "").split(",").map((one) => one.trim()).filter(Boolean);
-  const choice = chooseLive({ screens, only: liveOnly, all: process.argv.includes("--live-all"), unproven: readUnproven(HERE, canvasSlug) });
-  for (const id of choice.unknown) failures.push(`--only names "${id}", which is no screen on this canvas`);
-  for (const id of choice.unopenable) notes.push(`--only names "${id}", which has no Open destination to visit (an explanation, preserved history or a wireframe)`);
-  const clean = [];
-  for (const screen of choice.visit) {
-    /**
-     * ONE RETRY BEFORE A VERDICT. Against a dev server the first hit of a route compiles it, and a cold
-     * route plus a one-shot dialog opener lost the race often enough that whole oracle runs failed on a
-     * different screen each time — three full reruns in one sitting. The second visit hits the compiled
-     * route; a screen that fails BOTH visits has a real problem and every problem is reported.
-     */
-    let problems = await visit(screen);
-    if (problems.length > 0) problems = await visit(screen);
-    failures.push(...problems);
-    if (problems.length === 0) clean.push(screen.id);
-    opened += 1;
+    const partial = systemPartialParts(systemManifest);
+    if (partial.length > 0) notes.push(`${partial.length} Design System part(s) are shown without the cells that did not render alone: ${partial.join(", ")}`);
+  } else if (!existsSync(manifestPath)) {
+    console.log(`Nothing captured yet. Run: ${toolCommand("round.mjs")} --canvas ${canvasSlug}`);
+    fail("missing state", ["nothing captured yet"]);
+    console.log(finalLine());
+    process.exit(1);
   }
+  const shots = systemCanvas ? [] : (JSON.parse(readFileSync(manifestPath, "utf8")).shots ?? []);
+
+  /* The question maps the frames are drawn from: this canvas's own, and any other an option route names (held only to the
+     questions this canvas draws, `missingStateProblems`). */
+  const maps = new Map();
+  for (const slug of new Set([canvasSlug, ...screens.map((screen) => optionOf(screen.route)?.slug).filter(Boolean)])) {
+    const read = readMap(CANVAS_DIR, slug);
+    if (read.map) maps.set(slug, read.map);
+  }
+  const optionsOf = adapter
+    ? (slug, question) => optionIdsOf(CANVAS_DIR, slug, question, adapter.option)
+    : (slug, question) => optionFiles(CANVAS_DIR, slug, question).map((file) => path.basename(file, ".tsx"));
+
+  /* Result 1: every frame is built in the app's code. */
+  fail(
+    "built",
+    builtProblems({
+      screens,
+      maps,
+      slot: adapter ? adapter.capabilities.slot !== false : !nativeApp(ROOT),
+      apps: settings.apps ?? {},
+      htmlRoute: adapter?.stack?.kind === "plain" ? trackedHtmlRoutes(ROOT) : null,
+    }),
+  );
+
+  /* The explorer's output is on the canvas, from a snap run that ended ready. */
+  /* The explorer's record is about the canvas's own screens: a run checking only some frames leaves it to their check. */
+  if (!systemCanvas && !within) fail("explorer", explorerProblems({ canvasDir: CANVAS_DIR, slug: canvasSlug, screens, parent: process.ppid }));
+  /* A canvas whose every explorer frame was removed on the reviewer's word: nothing is wrong, and nothing is drawn. Said so. */
+  if (!systemCanvas) notes.push(...emptyCanvasLines({ canvasDir: CANVAS_DIR, slug: canvasSlug, screens: allScreens }));
+  /* A section of frames written by hand that mixes different things (section-mix.mjs). A note: one dialog reached through two
+     doors, or a section that compares on purpose, reads the same from what the frames declare, so it cannot fail the canvas. */
+  if (!systemCanvas) notes.push(...sectionMixNotes({ canvasDir: CANVAS_DIR, slug: canvasSlug, screens: allScreens }));
+
+  /* Result 2: no comment is lost, hidden or closed before it is answered. */
+  /* Comments that cannot be read are comments nothing here can prove kept. */
+  let comments = null;
   try {
-    markProven(HERE, canvasSlug, clean, { declared: new Set(screens.map((one) => one.id)) });
+    const answer = await fetch(commentsApi);
+    if (answer.ok) comments = await answer.json();
+    else fail("comments", [`the comments could not be read: the canvas server answered ${answer.status} for ${commentsApi}`]);
   } catch (error) {
-    notes.push(`could not record which frames passed their live visit (${String(error?.message ?? error).split("\n")[0]}): the next run may open them again`);
+    fail("comments", [`the comments could not be read from ${commentsApi}: ${String(error?.message ?? error).split("\n")[0]}`]);
   }
-  console.log(
-    `open destinations: ${opened} live URLs re-proved their claims on the served app (${describeLive(choice)})`,
-  );
-}
+  if (comments) {
+    const { integrityProblem } = await import(pathToFileURL(coreFile("comment-file.mjs")).href);
+    const changedOutside = integrityProblem(comments, canvasSlug);
+    if (changedOutside) fail("comments", [changedOutside]);
+    const plan = planPins({ comments: comments.comments ?? [], declared: declaredFrames(allScreens), successors, removed: removedQuestions(CANVAS_DIR, canvasSlug), handedOver: handedOverNotes(CANVAS_DIR, canvasSlug) });
+    const remedy = remedyLine(plan, { nothingMoved: false, mapped: existsSync(mapFile(CANVAS_DIR, canvasSlug)) });
+    fail("comments", refusalFailures(plan).map((line, at) => (at === 0 && remedy ? `${line}\n  ${remedy}` : line)));
+    if (plan.moves.length > 0)
+      fail("comments", [
+        `${plan.moves.length} comment(s) still sit on frames that are gone and have a successor named (${plan.moves.map((move) => `${move.id} ${move.from} → ${move.to}`).join(", ")}): run the capture, which moves them`,
+      ]);
+    /* A worked comment left unconsumed reads as unanswered and keeps the review bar away. */
+    /* Only what a Hand Off carried can fail a round: a note the reviewer is still writing is theirs, and a note whose box holds
+       the agent's question waits on their answer. */
+    const forAgent = carried(comments.comments ?? []).filter((one) => !asking(one));
+    const undrained = undrainedByCause(forAgent, shots);
+    /* With --within, only the comments on the frames this run checks. */
+    const onChecked = (ids) => (within ? ids.filter((id) => within.has((comments.comments ?? []).find((one) => one.id === id)?.screenId)) : ids);
+    const [recaptured, inherited] = [onChecked(undrained.recaptured), onChecked(undrained.inherited)];
+    const idsArg = (ids) => ids.filter((id) => /^c\d+$/.test(id)).join(",") || "<their ids>";
+    /* Drained inside the round, after its capture and before this check, each with the frames that show its fix. */
+    const shownArg = (ids) => ids.filter((id) => /^c\d+$/.test(id)).map((id) => `${id}:<frame>`).join(",") || "<id>:<frame>";
+    /* `only`: the frames the round photographs again, for notes whose picture predates them (drain refuses an older picture). */
+    const inRound = (ids, only = "") =>
+      maps.has(canvasSlug)
+        ? `${toolCommand("snap.mjs")} --explore ${canvasSlug} --drain ${idsArg(ids)} --shown-on ${shownArg(ids)}`
+        : `${toolCommand("round.mjs")} --canvas ${canvasSlug}${only ? ` --only ${only}` : ""} --drain ${idsArg(ids)} --shown-on ${shownArg(ids)}`;
+    const framesOf = (ids) =>
+      [...new Set((comments.comments ?? []).filter((one) => ids.includes(one.id)).map((one) => one.screenId))]
+        .filter((id) => /^[A-Za-z0-9_-]+$/.test(id))
+        .join(",") || "<their frames>";
+    if (recaptured.length > 0)
+      fail("comments", [
+        `${recaptured.length} comment(s) sit on a screen photographed again since they were written and were never marked consumed (${recaptured.join(", ")}). ` +
+          `Mark the ones you acted on inside the round: ${inRound(recaptured)}; work any you did not first`,
+      ]);
+    if (inherited.length > 0)
+      notes.push(
+        `${inherited.length} comment(s) carry an out-of-date mark from before this work (${inherited.join(", ")}): work them, then ` +
+          `drain them inside the round that photographs their frames: ${inRound(inherited, framesOf(inherited))}`,
+      );
+    /* The whole open set, so it can be compared with what was worked; spent verdicts on frames that are gone are not work. */
+    const declaredIds = new Set(allScreens.map((screen) => screen.id));
+    const outstanding = forAgent.filter((one) => !one.consumedAt && !(one.kind && one.kind !== "note" && !declaredIds.has(one.screenId)));
+    if (outstanding.length > 0) notes.push(`${outstanding.length} comment(s) are still unconsumed (${outstanding.map((one) => one.id).join(", ")})`);
+    const askedNow = (comments.comments ?? []).filter(asking).length;
+    if (askedNow > 0) notes.push(`${askedNow} note(s) wait on the reviewer's answer to your question in their box`);
+    const heldBack = heldBackLine(heldBackCount(comments.comments));
+    if (heldBack) notes.push(heldBack);
+  }
 
-await closeBrowser(browser);
+  /* Result 3: no failed frame is handed over. */
+  const run = readRun(CANVAS_DIR, canvasSlug);
+  fail("failed frame", failedFrameProblems({ screens, shots, failed: run.failed, why: run.why, slug: canvasSlug, exists: (file) => existsSync(path.join(shotsDir, file)) }));
+  brokenShown = declaredBrokenWords(declaredBrokenFrames({ screens, shots }));
 
-if (dismissed.size > 0)
-  notes.push(
-    `dismissed from design-canvas/dismiss.json: ${[...dismissed].map(([name, count]) => `"${name}" x${count}`).join(", ")}`,
-  );
-if (notes.length > 0) {
-  console.log("\nnotes:");
-  for (const note of notes) console.log(`  - ${note}`);
-}
-if (failures.length > 0) {
-  console.log(`\n${failures.length} FAILURE(S):`);
-  for (const failure of failures) console.log(`  - ${failure}`);
-  /* A forbidden text on an Open destination is an overlay from the app: name the remedy, once, under the failures. */
-  if (forbidHits.size > 0)
-    console.log(`\n${forbidRemedy({ appUrl: base, storageState, hits: forbidHits.size })}`);
-  /* THE LAST LINE, always: the list above can scroll out of a tail, this cannot. */
+  /* Result 6: every state is on record. */
+  fail("missing state", missingStateProblems({ screens, shots, maps, optionsOf, canvas: canvasSlug }));
+
+  /* Open lands on the frame's screen: never a link written by hand, and a pressed or answered state needs the canvas server to
+     replay it. */
+  fail("open", handWrittenOpens(screens));
+  if (base || deviceProof) fail("open", bareOpens(screens, { replays: opensReplay({ openProof, canvasBase, base }) }));
+
+  const shotOf = new Map(shots.map((shot) => [shot.screenId, shot]));
+  const picture = (frame) => {
+    const file = frame?.file ? path.join(shotsDir, frame.file) : null;
+    return file && existsSync(file) ? readFileSync(file) : null;
+  };
+  /* Frames shot while the page still said it was loading are named as that, never compared as designs (`loadingFrames`). */
+  const settled = loadingFrames(optionPanels({ screens, shots, maps }), { canvas: canvasSlug, command: toolCommand });
+  fail("failed frame", settled.lines);
+  /* Frames whose picture came out nearly one flat color where it should show more (`emptyFrames`), on any frame. */
+  fail("failed frame", emptyFrames({ screens, shots, maps, canvas: canvasSlug, command: toolCommand }));
+  const panels = settled.panels;
+  fail("missing state", optionStateRepeats(panels));
+  const journey = screens
+    .filter(journeyFrame)
+    .map((screen) => ({ id: screen.id, bytes: picture(shotOf.get(screen.id)), scale: shotOf.get(screen.id)?.scale ?? 1 }))
+    .filter((one) => one.bytes);
+  /* The project's pages film when its settings name a camera clip the canvas server can serve (tool/server/proxy.mjs). A proof is
+     kept with how it was made (`proofKind`): one from an older check, or with another clip or none, is visited again. */
+  const feedFile = cameraFeedFile(CANVAS_DIR, { cameraFeed: settings.cameraFeed });
+  const films = Boolean(feedFile);
+  const proofHow = proofKind(feedFile);
+  const feedProblem = cameraFeedProblem(CANVAS_DIR, { cameraFeed: settings.cameraFeed });
+  if (feedProblem && !systemCanvas) fail("open", [`design-canvas/settings.json: ${feedProblem}, so a page that films opens with no camera: ${CAMERA_FEED_REMEDY}`]);
+  const howNow = deviceProof ? deviceProofKind(driverName) : proofHow;
+  const choice = chooseLive({
+    screens,
+    only: (argOf("only") ?? "").split(",").map((one) => one.trim()).filter(Boolean),
+    all: has("live-all"),
+    later: later || systemCanvas || (!base && !deviceProof),
+    unproven: readUnproven(CANVAS_DIR, canvasSlug),
+    address: systemCanvas ? null : proofAddress,
+    provenOn: readProvenOn(CANVAS_DIR, canvasSlug),
+    how: systemCanvas ? null : howNow,
+    provenHow: readProvenHow(CANVAS_DIR, canvasSlug),
+  });
+  fail("open", choice.unknown.map((id) => `--only names "${id}", which is no screen on this canvas`));
+  for (const id of choice.unopenable) notes.push(`--only names "${id}", which has no Open destination to visit (an explanation or preserved history)`);
+
+  const dismissed = new Map();
+  const forbidHits = new Set();
+  /* The Design System canvas's cards as its page drew them, for the line that says what was checked. */
+  let systemCards = [];
+  {
+    /* A browser as a real viewer's may be: no fake camera and no granted permission (`camera: false`), so an Open that needs a camera
+       fails here exactly where it would fail for them. A page that films gets its camera from the canvas server's replay. */
+    const browser = await launchBrowser(await (await import("./page-engine.mjs")).pageBrowser(ROOT, settings), { who: "check-canvas", channel: browserChannel, storageState, camera: false });
+    try {
+      const contextOptions = {
+        viewport: { width: 1600, height: 1000 },
+        /* A service worker would answer requests a frame's network rules are on. */
+        ...(hasNetwork(canvasNetwork, undefined) || screens.some((one) => hasNetwork(undefined, one.network)) ? { serviceWorkers: "block" } : {}),
+      };
+      const context = await openContext(browser, contextOptions, { who: "check-canvas", storageState, camera: false, origin: base ? [base, ...otherApps.map((app) => app.url)] : undefined });
+
+      /* Result 3: the canvas page itself loads and draws the frames declared for the tab and device it opens on. One load. */
+      {
+        const address = `${canvasBase}/design-canvas/${encodeURIComponent(canvasSlug)}`;
+        const page = await context.newPage();
+        /* The canvas as it is now, the frames this round photographed included: a person's page is served the last passed round. */
+        await page.setExtraHTTPHeaders({ [LIVE_HEADER]: "live" });
+        try {
+          await page.goto(address, { waitUntil: "domcontentloaded", timeout: 20_000 });
+          await page.waitForFunction(() => Boolean(window.__devCanvas), null, { timeout: 15_000 });
+          const view = await page.evaluate(() => window.__devCanvas.view());
+          if (systemCanvas) {
+            /* Every card the page draws, with its pictures (a held card's note picture is its picture), once they have stopped
+               arriving and loading. */
+            const readCards = () =>
+              page.evaluate(() =>
+                [...document.querySelectorAll("[data-canvas-system-set]")].map((set) => {
+                  const pictures = [...set.querySelectorAll("img[data-canvas-system-cell], img[data-canvas-system-note]")];
+                  return {
+                    id: set.getAttribute("data-canvas-system-set"),
+                    cells: pictures.length,
+                    loading: pictures.filter((img) => !img.complete).length,
+                    broken: pictures.filter((img) => img.complete && img.naturalWidth === 0).length,
+                  };
+                }),
+              );
+            const expectCards = (systemManifest?.sets ?? []).some(systemSetShown);
+            let cards = await readCards();
+            let before = "";
+            for (const until = Date.now() + 20_000; Date.now() < until; cards = await readCards()) {
+              const now = JSON.stringify(cards);
+              if ((cards.length > 0 || !expectCards) && now === before && cards.every((one) => one.loading === 0)) break;
+              before = now;
+              await page.waitForTimeout(500);
+            }
+            if (view !== "system") fail("failed frame", [`the Design System canvas opens on its ${view} tab, not on its parts`]);
+            else if (expectCards && cards.length === 0) fail("failed frame", ["the Design System canvas page draws none of its parts"]);
+            if (systemManifest) fail("failed frame", systemPartProblems({ manifest: systemManifest, drawn: new Map(cards.map((one) => [one.id, one])) }));
+            systemCards = cards;
+          } else if (Object.values(TABS_OF).some((tabs) => tabs.includes(view))) {
+            /* The page draws the whole canvas; with --within, only the frames named are held to being drawn. */
+            const wanted = framesOnOpen({ screens: allScreens, shots, view, device: openingDevice(allScreens) }).filter((id) => !within || within.has(id));
+            const drawnIds = () => page.evaluate(() => [...new Set([...document.querySelectorAll("[data-canvas-screen]")].map((one) => one.getAttribute("data-canvas-screen")))]);
+            let drawn = await drawnIds();
+            const same = () => (within || drawn.length === wanted.length) && wanted.every((id) => drawn.includes(id));
+            for (const until = Date.now() + 8_000; !same() && Date.now() < until; drawn = await drawnIds()) await page.waitForTimeout(250);
+            if (!same()) {
+              const missing = wanted.filter((id) => !drawn.includes(id));
+              fail("failed frame", [
+                `the canvas page draws ${drawn.length} frame(s) on its ${view} tab where ${wanted.length} are declared for it` +
+                  (missing.length > 0 ? `; not drawn: ${missing.join(", ")}` : `; drawn and not declared: ${drawn.filter((id) => !wanted.includes(id)).join(", ")}`),
+              ]);
+            }
+            /* The switch to the original: pressable under every frame of the tab linked to one (`redesigns`), linked to none under the rest. */
+            const switches = await page.evaluate(() =>
+              [...document.querySelectorAll("[data-canvas-screen]")]
+                .filter((frame) => frame.querySelector("[data-canvas-today], [data-canvas-today-missing]"))
+                .map((frame) => [frame.getAttribute("data-canvas-screen"), frame.querySelector("[data-canvas-today]")?.getAttribute("data-canvas-today") ?? ""]),
+            );
+            fail("original switch", todaySwitchDrawnProblems({ screens, drawn: wanted.filter((id) => drawn.includes(id)), switches }));
+          }
+        } catch (error) {
+          fail("failed frame", [`the canvas page ${address} did not render: ${String(error?.message ?? error).split("\n")[0]}`]);
+        } finally {
+          await page.close();
+        }
+      }
+
+      /* Result 6: two frames of a journey with one picture are one state shown twice. */
+      if (journey.length > 1) {
+        const groups = await sameLookGroups({ context, pictures: journey });
+        fail("missing state", sameLookProblems(groups, screens));
+        notes.push(...fewerStepTwins(groups, screens));
+      }
+      /* Result 5: options of one panel are different designs. */
+      fail("look-alike", await optionLookAlikes({ context, panels, picture }));
+
+      /* Open: each frame's Open destination shows what its picture claims, on the served app. */
+      const dismissals = loadDismissals(CANVAS_DIR, canvasSlug, "check-canvas");
+      /* Every visited frame gets its own context, holding the saved session and the dismissal seeds only: frames visited side by
+         side in lanes, or one after another, never see what another frame's steps stored. An Open the canvas server replays gets
+         no clipboard permission, as a viewer's browser may give none: the replay has to land without it. */
+      /* A frame replayed through the canvas server's door runs on the door's address: that address is the page's own too, so a dev
+         server's reload socket there (a Next or Vite dev client waits on it before it draws) is not closed by the write guard. */
+      const frameContext = async ({ replayed }) => {
+        const door = replayed ? new URL(replayed).origin : null;
+        const origins = base ? [base, ...otherApps.map((app) => app.url), ...(door ? [door] : [])] : undefined;
+        const made = await openContext(browser, contextOptions, { who: "check-canvas", storageState, camera: false, clipboard: !replayed, origin: origins });
+        /* The app's static files from memory: a routed context keeps no HTTP cache (static-files.mjs). */
+        await routeStaticFiles(made, { base, stack: adapter?.stack ?? null });
+        await seedDismissals(made, dismissals.seeds);
+        return made;
+      };
+      /* Frames whose page asked for a camera this project gives none, and which did not land: one remedy names them all. */
+      const cameraless = new Set();
+      const dismissNow = async (page) => {
+        if (dismissals.clicks.length === 0) return;
+        for (const name of await clickDismissals(page, dismissals.clicks)) dismissed.set(name, (dismissed.get(name) ?? 0) + 1);
+      };
+      const visit = async (screen) => {
+        /* A frame of another app (`app`) opens on that app, and replays through the canvas server's door to it. */
+        const at = frameBase(screen, { base, settings });
+        const door = screen.app ? doors[screen.app]?.door : canvasBase;
+        const replays = !screen.opens && screen.route && (films || Boolean(screen.steps?.length) || (!screen.state && Boolean(screen.network?.length)));
+        if (screen.app && replays && !door)
+          return [`${screen.id}: its Open replays the frame on the ${screen.app} app, and the canvas server has no door to that app: restart the canvas server (serve.mjs) so it opens one`];
+        /* A frame opens through the canvas server (or its door to the frame's app), as the viewer's Open links it
+           (`replayedAddress` in live-pass.mjs): that link is the one visited. Without a door it opens that app directly. */
+        const replayed = door ? openThrough(screen, { slug: canvasSlug, canvasBase: door, base: at }) : null;
+        const own = await frameContext({ replayed });
+        const page = await own.newPage();
+        let control = null;
+        try {
+          /* At the size its picture was taken, as the capture lays it out (`deviceViewport`, served for every frame): a page laid
+             out wider or narrower can name or place its controls differently. */
+          const size = screen.viewport?.w ? screen.viewport : screen.deviceViewport;
+          if (size?.w && size?.h) await page.setViewportSize({ width: size.w, height: size.h });
+          /* A pinned frame opens on its pin, then its presses run, as the capture took it and as Open replays it. */
+          const pinned = Boolean(screen.state && screen.openUrl);
+          control = await applyNetwork(page, mergeNetwork(canvasNetwork, replayed ? [] : screen.network));
+          /* A fleeting state is held the moment its claims show: by the replay through the canvas server, else here. */
+          if (screen.fleeting && !replayed) await page.addInitScript(TIMER_ERAS);
+          await page.goto(replayed ?? at + (pinned ? screen.openUrl : screen.url), { waitUntil: "domcontentloaded", timeout: 45_000 });
+          const wanted = screen.expect ?? [];
+          if (dismissals.clicks.length > 0) {
+            await page.waitForTimeout(400);
+            await dismissNow(page);
+          }
+          /* The same steps the capture pressed, through the same module: the claims are about the page after them. */
+          if (screen.steps?.length && !replayed) {
+            try {
+              await runSteps(page, screen.steps, { dismissals });
+            } catch (error) {
+              return [`${screen.id}: its steps do not run on the served app: ${error.message}`];
+            }
+            if (screen.fleeting) await catchMoment(page, screen);
+            else await page.waitForTimeout(400);
+            await dismissNow(page);
+            /* No hover left where the steps pressed, unless the frame asks for one: the pointer leaves as the capture's does. */
+            if (!keepsPointer(screen.steps)) await pointerAway(page);
+          }
+          /* Claims read the open surface as the capture reads it (`readClaims`); forbidden text reads the whole document. */
+          const readText = async (reader) => {
+            let text = "";
+            for (const frame of page.frames()) text += await frame.evaluate(reader).catch(() => "");
+            return text;
+          };
+          await control.tracker.quiet();
+          const replay = () => (replayed ? page.evaluate(() => window.__designCanvasReplay ?? null).catch(() => null) : null);
+          /* The rules the replay answers in the page, which the browser's own network never sees: the frame's own must each be
+             asked for, and a hold that was is a loading frame, whose placeholders are its picture. */
+          const ownRules = mergeNetwork([], screen.network).rules;
+          const allRules = mergeNetwork(canvasNetwork, screen.network).rules;
+          /* The capture's wait and claim reading, shared with the preflight's live pass (`waitForClaims` in steps.mjs): the
+             replay's presses first, then claims seen on top and every rule asked for, on the capture's budget. */
+          let report = await replay();
+          const read = await waitForClaims(page, {
+            claims: wanted,
+            selector: screen.expectSelector ?? null,
+            screen,
+            pressing: async () => {
+              report = await replay();
+              return Boolean(replayed && report && !report.done && !report.problem);
+            },
+            unasked: async () => (replayed ? unaskedRules(report, ownRules) : control.unmet()),
+            holding: async () => (replayed ? holdAsked(report, allRules) : control.holding()),
+            tick: () => dismissNow(page),
+          });
+          const text = read.text;
+          await dismissNow(page);
+          const whole = await readText(() => document.body?.innerText ?? "");
+          const problems = [];
+          /* What the page showed instead, and what the replay answered, so a miss names its own cause. */
+          const seen = () => {
+            const shown = text.replace(/\s+/g, " ").trim();
+            const answered = Object.entries(report?.hits ?? {}).map(([op, n]) => `${op} x${n}`).join(", ");
+            return ` (it showed "${shown.length > 160 ? `${shown.slice(0, 160)}…` : shown}"${replayed && allRules.length > 0 ? `; the replay answered ${answered || "no request"}` : ""})`;
+          };
+          for (const claim of wanted)
+            if (unseenWhy(read, claim)) problems.push(`${screen.id}: its Open destination has "${claim}" ${unseenWhy(read, claim)} on the served app, so it is not what the viewer sees`);
+            else if (!read.seen.has(claim)) problems.push(`${screen.id}: its Open destination does not show "${claim}" on the served app, so the button does not land on the picture${seen()}`);
+          if (read.selector === false)
+            problems.push(`${screen.id}: its Open destination does not show "${screen.expectSelector}" on the served app, or only under another surface${read.selectorCover ? ` (${read.selectorCover})` : ""}`);
+          for (const rule of control.unmet())
+            problems.push(`${screen.id}: its Open destination never asked for ${rule.op} on the served app, so its rule "${rule.kind} ${rule.op}" matches nothing`);
+          if (replayed) {
+            const report = await replay();
+            if (!report) problems.push(`${screen.id}: its Open destination (${replayed}) did not replay the frame: the canvas server did not put the replay in the page`);
+            else {
+              if (report.problem) problems.push(`${screen.id}: its Open destination did not replay the frame's steps: ${report.problem}`);
+              else if (!report.done && report.steps)
+                problems.push(
+                  `${screen.id}: its Open destination was still on step ${report.step} of ${report.steps} (${JSON.stringify(screen.steps?.[report.step - 1] ?? null)}) when its claims were read, so that step never completed in the page`,
+                );
+              if (report.cameraAsked && !films && (report.problem || !report.done)) cameraless.add(screen.id);
+              for (const rule of unaskedRules(report, ownRules))
+                problems.push(`${screen.id}: its Open destination never asked for ${rule.op} on the served app, so its rule "${rule.kind} ${rule.op}" matches nothing`);
+            }
+          }
+          for (const nope of screen.expectMissing ?? []) if (text.includes(nope)) problems.push(`${screen.id}: its Open destination shows "${nope}" on the served app`);
+          const printed = markersIn(whole, screen.expect);
+          if (printed.length > 0) problems.push(`${screen.id}: its Open destination shows the canvas's own markup as text (${printed.map((one) => `"${one}"`).join(", ")}) on the served app: ${MARKER_REMEDY}`);
+          for (const nope of forbid)
+            if (whole.includes(nope)) {
+              forbidHits.add(screen.id);
+              problems.push(`${screen.id}: its Open destination shows "${nope}" on the served app`);
+            }
+          return problems;
+        } catch (error) {
+          return [`${screen.id}: its Open destination did not load: ${error.message}`];
+        } finally {
+          /* A held request is aborted before its page closes, or the browser lets it through (`dispose` in network.mjs). */
+          await control?.dispose();
+          await page.close();
+          await own.close().catch(() => undefined);
+        }
+      };
+      const clean = [];
+      if (deviceProof) {
+        /* On the phone or tablet: one device, so one frame at a time, through the driver; pictures compared in this browser. The
+           picture is taken the capture's way (the frame's settle, two equal shots, the status bar at 9:41), and the visits too: a
+           fresh navigation stack, the app reloaded for the pass's first visit and for a frame's second (check-device-open.mjs). */
+        const { quickVisits, settledDevice } = await import("./check-device-open.mjs");
+        /* Each frame is proved on the device its picture was taken on (the manifest's `device`), the devices one at a time;
+           `--device` names the one this run proves (open-devices.mjs). */
+        const { openOnDevices } = await import("./device/open-devices.mjs");
+        const deviceKey = backend === "android-emulator" ? "emulator" : "simulator";
+        const onPhone = (id) => (id ? { ...settings, [deviceKey]: { ...deviceConf, device: id } } : settings);
+        const scratch = path.join(CANVAS_DIR, "rounds", canvasSlug, "open-pass");
+        /* The live picture encoded as the capture wrote the frame's (lossy WebP), so the two compare like with like. */
+        const { webpLikeCapture } = await import("./capture-device.mjs");
+        const encodePage = await context.newPage();
+        const encode = (file, size) => webpLikeCapture(file, size, { page: encodePage });
+        const { outsideCheck } = await import("./check-device-open.mjs");
+        const onOutside = (id, why) => notes.push(`open: ${id}: a surface outside the app covered its Open destination (${why}); the app was stopped so the next frame starts fresh`);
+        /* One device's pass, combined as one: `{ clean, byId, failed }`. */
+        const proveOn = async (id, frames) => {
+          const onDevice = onPhone(id);
+          const phoneLayer = deviceFor(onDevice, backend);
+          /* A system surface a frame's steps left over the app (a share sheet) is cleared before the next frame, and named. */
+          const clearing = (await outsideCheck({ device: phoneLayer, settings: onDevice, root: ROOT, platform })) ?? {};
+          const device = settledDevice(phoneLayer, { settleMs: Number(deviceConf.settle ?? 2500), keep: path.join(scratch, "kept"), encode, ...clearing, onOutside });
+          const quieted = typeof phoneLayer.quietStatusBar === "function" ? await phoneLayer.quietStatusBar() : { ok: false };
+          const combined = { clean: [], byId: new Map(), failed: null };
+          try {
+            /* On a foldable, a frame of the other fold is opened by the check of the run on the phone folded that way, so it waits. */
+            let visits = frames;
+            if (visits.some((screen) => screen.fold) && typeof phoneLayer.foldState === "function") {
+              const now = await phoneLayer.foldState();
+              const later = now?.ok && now.fold ? visits.filter((screen) => screen.fold && screen.fold !== now.fold) : [];
+              if (later.length > 0) notes.push(`open: ${later.length} frame(s) of the ${otherFold(now.fold)} phone wait for the check on it (${later.map((screen) => screen.id).join(", ")})`);
+              for (const screen of later) openWaiting.add(screen.id);
+              visits = visits.filter((screen) => !later.includes(screen));
+            }
+            /* A frame of another phone app (the original behind a redesign's switch) is proved on that app, with its own driver, the
+               app brought to the front first: one pass per app, the project's own first. */
+            for (const app of [...new Set(visits.map((screen) => screen.app ?? null))].sort((a, b) => (a === null ? -1 : b === null ? 1 : 0))) {
+              const other = app ? phoneAppContext(settings, app, ROOT) : null;
+              const appFrames = visits.filter((screen) => (screen.app ?? null) === app);
+              if (app && !other) {
+                fail("open", appFrames.map((screen) => `${screen.id}: is taken from the app "${app}", which design-canvas/settings.json does not say how to reach on the phone`));
+                continue;
+              }
+              const appId = other?.settings.simulator?.bundleId;
+              if (app && appId && typeof device.launch === "function") await device.launch(appId);
+              const otherSettings = other ? (id ? { ...other.settings, [deviceKey]: { ...(other.settings[deviceKey] ?? {}), device: id } } : other.settings) : onDevice;
+              const pass = await deviceOpenPass({
+                screens: appFrames,
+                shotOf,
+                shotsDir,
+                scratch,
+                device,
+                makeDriver: async () => quickVisits(await openDriver({ platform, root: other?.root ?? ROOT, settings: otherSettings, device: phoneLayer })),
+                where,
+                comparePicture: (before, after) => pictureChange({ context, before, after }),
+                canvasNetwork,
+                forbid,
+                dismissals,
+              });
+              if (pass.failed) {
+                combined.failed = combined.failed ?? pass.failed;
+                continue;
+              }
+              const moving = appFrames.filter((screen) => screen.animated && pass.byId.has(screen.id)).map((screen) => screen.id);
+              if (moving.length > 0)
+                notes.push(`open: ${moving.length} animated frame(s) were proved by their claims and state, their pictures left out of the comparison because they never settle (${moving.join(", ")})`);
+              for (const [one, problems] of pass.byId) combined.byId.set(one, problems);
+              combined.clean.push(...pass.clean);
+            }
+          } finally {
+            if (quieted.ok) await phoneLayer.restoreStatusBar();
+          }
+          return combined;
+        };
+        try {
+          const settingsLayer = deviceFor(settings, backend);
+          const combined = await openOnDevices({
+            screens: choice.visit,
+            shotOf,
+            layer: settingsLayer,
+            wanted: deviceConf.device ?? null,
+            only: argOf("device") ?? null,
+            prove: proveOn,
+            release: async (id) => (await outsideCheck({ device: deviceFor(onPhone(id), backend), settings: onPhone(id), root: ROOT, platform }))?.stop?.(),
+            command: (id) => `${toolCommand("check-canvas.mjs")} --canvas ${canvasSlug} --device ${id}`,
+          });
+          if (combined.failed) fail("open", [combined.failed]);
+          notes.push(...combined.notes, ...combined.waiting);
+          for (const id of combined.waitingIds) openWaiting.add(id);
+          for (const screen of choice.visit) fail("open", combined.byId.get(screen.id) ?? []);
+          clean.push(...combined.clean);
+        } finally {
+          await encodePage.close().catch(() => undefined);
+        }
+      } else {
+        /* In lanes, with one retry: the first visit of a route on a dev server compiles it and can lose the race. */
+        const lanes = Math.max(1, Math.min(16, Number(argOf("lanes")) || 2));
+        const queue = [...choice.visit];
+        const byId = new Map();
+        await Promise.all(
+          Array.from({ length: lanes }, async () => {
+            for (let screen = queue.shift(); screen; screen = queue.shift()) {
+              let problems = await visit(screen);
+              if (problems.length > 0) problems = await visit(screen);
+              byId.set(screen.id, problems);
+            }
+          }),
+        );
+        for (const screen of choice.visit) {
+          const problems = byId.get(screen.id) ?? [];
+          fail("open", problems);
+          if (problems.length === 0) clean.push(screen.id);
+        }
+        if (cameraless.size > 0 && !feedProblem)
+          fail("open", [`${[...cameraless].join(", ")}: the page asks for a camera and this project names no camera clip, so Open stops where a browser has none: ${CAMERA_FEED_REMEDY}`]);
+      }
+      /* The Design System canvas has no Open to prove, and keeps no list of frames waiting for one. */
+      if (!systemCanvas) {
+        try {
+          markProven(CANVAS_DIR, canvasSlug, clean, { declared: new Set(allScreens.map((one) => one.id)), address: proofAddress, how: howNow });
+        } catch (error) {
+          notes.push(`could not record which frames passed their live visit (${String(error?.message ?? error).split("\n")[0]}): the next run may open them again`);
+        }
+      }
+    } finally {
+      await closeBrowser(browser);
+    }
+  }
+  if (!systemCanvas) notes.push(`open: ${describeLive(choice, { waiting: openWaiting.size })}`);
+  if (dismissed.size > 0) notes.push(`dismissed from design-canvas/dismiss.json: ${[...dismissed].map(([name, count]) => `"${name}" x${count}`).join(", ")}`);
+
+  console.log(checkedLine({ slug: canvasSlug, system: systemCanvas, frames: screens.length, cards: systemCards, seconds: (Date.now() - started) / 1000 }));
+  if (notes.length > 0) {
+    console.log("\nnotes:");
+    for (const note of notes) console.log(`  - ${note}`);
+  }
+  if (failures.length > 0) {
+    console.log(`\n${failures.length} FAILURE(S):`);
+    for (const failure of failures) console.log(`  - ${failure}`);
+    if (forbidHits.size > 0) console.log(`\n${forbidRemedy({ appUrl: base, storageState, hits: forbidHits.size })}`);
+    console.log(`\n${finalLine()}`);
+    process.exit(1);
+  }
   console.log(`\n${finalLine()}`);
-  process.exit(1);
-}
-console.log("\nall assertions passed");
-console.log(finalLine());
-} finally {
-  await closeBrowser(browser);
 }

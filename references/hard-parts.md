@@ -17,17 +17,17 @@ maintainers rather than an implementation detail.
 
 **What must not break while fixing it:** no edge ever crosses a frame it does not belong to. A frame occupies only its own
 column, so an edge between neighboring columns goes straight across the gap; an edge spanning two or more columns goes down
-out of its frame, along a clear lane under the diagram, and up into the frame it lands on, one lane per edge. The oracle
-samples forty points along every edge path and fails if any lands inside a frame that is not one of its two ends. Any new
-layout has to keep passing that.
+out of its frame, along a clear lane under the diagram, and up into the frame it lands on, one lane per edge. Any new
+layout has to keep that.
 
 ## 2. What the canvas structurally cannot show
 
-- **A picture cannot be interrogated.** Truth is proved at capture time and goes stale until the next capture. The drift
-  note catches a frame whose files changed; nothing catches a design that changed outside the files a frame's stamp knows.
-- **Surfaces that cannot be captured honestly.** A camera page inside a frame shows the camera blocked by the frame's
-  permissions policy, a state no user is ever in. Name it in the declaration and do not draw it.
+- **A picture cannot be interrogated.** Truth is proved at capture time and holds until the code under it changes; the
+  next round photographs a frame whose files changed, and nothing catches a design that changed outside the files a frame's
+  stamp knows.
+- **Surfaces that cannot be captured honestly.** A camera page is photographed with the capture browser's fake camera
+  (its test pattern, or the still or clip `cameraFeed` names), never what a person would film. Name it in the declaration.
 - **States with no way in.** A state reached only by browsing, with no URL, no steps and no network rule that reaches it.
-- **Devices not declared.** The canvas draws desktop and phone screens when both are declared; a device with no screens is
-  simply absent, so say so.
+- **Devices not captured.** Every canvas offers desktop, tablet and phone; a device with no screens shows only what to
+  ask for, so say which devices were left out.
 - **A request the app's server makes** never passes through the browser, so no network rule can hold or answer it.

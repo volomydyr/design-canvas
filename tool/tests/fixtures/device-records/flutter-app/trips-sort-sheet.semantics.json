@@ -1,0 +1,13 @@
+{
+  "route": "/trips",
+  "nodes": [
+    { "id": 0, "parent": null, "identifier": "", "label": "", "value": "", "hint": "", "rect": [0, 0, 402, 874], "flags": [], "actions": [], "role": "none" },
+    { "id": 1, "parent": 0, "identifier": "", "label": "", "value": "", "hint": "", "rect": [0, 0, 402, 874], "flags": ["scopesRoute"], "actions": [], "role": "none", "scope": "page", "route": 1 },
+    { "id": 2, "parent": 1, "identifier": "", "label": "Trips", "value": "", "hint": "", "rect": [16, 76, 120, 104], "flags": ["isHeader", "namesRoute"], "actions": [], "role": "none" },
+    { "id": 5, "parent": 1, "identifier": "", "label": "3 upcoming, 2 past", "value": "", "hint": "", "rect": [16, 148, 386, 168], "flags": [], "actions": [], "role": "none" },
+    { "id": 30, "parent": 0, "identifier": "", "label": "", "value": "", "hint": "", "rect": [0, 664, 402, 874], "flags": ["scopesRoute"], "actions": [], "role": "none", "scope": "sheet", "route": 2 },
+    { "id": 31, "parent": 30, "identifier": "", "label": "Sort trips", "value": "", "hint": "", "rect": [16, 680, 386, 704], "flags": [], "actions": [], "role": "none" },
+    { "id": 32, "parent": 30, "identifier": "", "label": "Soonest first", "value": "", "hint": "", "rect": [0, 720, 402, 776], "flags": ["hasSelectedState", "isSelected", "hasEnabledState", "isEnabled", "isFocusable"], "actions": ["tap", "focus"], "role": "none" },
+    { "id": 33, "parent": 30, "identifier": "", "label": "City name", "value": "", "hint": "", "rect": [0, 776, 402, 832], "flags": ["hasSelectedState", "hasEnabledState", "isEnabled", "isFocusable"], "actions": ["tap", "focus"], "role": "none" }
+  ]
+}

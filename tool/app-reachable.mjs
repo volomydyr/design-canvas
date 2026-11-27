@@ -1,10 +1,10 @@
 /**
- * design-canvas — IS ANYTHING LISTENING AT THE APP'S ADDRESS? Asked once, before any browser or lane starts, by the capture, the
+ * design-canvas — is anything listening at the app's address? Asked once, before any browser or lane starts, by the capture, the
  * oracle and the round, so a dead address is one line in a second and not a timeout per frame.
  *
  * A TCP connection, not a page request: a dev server compiles whatever page is asked for, and the first compile of a large app
  * can take longer than any sensible bound. Connecting only proves something answers at the port, which is the whole question
- * here; whether it is THIS project's server is the round's next check.
+ * here; whether it is this project's server is the round's next check.
  *
  * DELETE WITH: the design-canvas/ folder.
  */

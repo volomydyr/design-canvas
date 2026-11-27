@@ -13,10 +13,11 @@
 import type {
   CanvasDeclaration,
   CanvasEdge,
+  CanvasExploration,
   CanvasFlow,
   CanvasScreen,
 } from "./types";
-import { DEFAULT_DEVICE, viewportFor } from "./types";
+import { DEFAULT_DEVICE, isJourney, TABLET_VIEWPORT } from "./types";
 import { remarkRoom } from "./remarks-layout";
 
 /* ---------------------------------------------------------------- world metrics
@@ -30,6 +31,10 @@ const COLUMN_GAP = 380;
  * It must follow the caption type scale in canvas-frame.tsx.
  */
 const CAPTION_SPACE = 90;
+/** A phone frame's verdict line under its name: the caption's 12 of gap and a 1.7 em circle at its 34 name size (canvas-frame.tsx). */
+const PHONE_VERDICT_LINE = 70;
+/** An option's name on a phone frame may take a second line (canvas-frame.tsx): one more line of its 34 size at 1.15. */
+const PHONE_NAME_SECOND_LINE = 40;
 /** Height of the line under a frame. */
 const FOOT_SPACE = 92;
 /** Air between one row's foot and the next row's caption. */
@@ -40,8 +45,6 @@ const TITLE_SPACE = 300;
 export const FLOW_GAP = 560;
 /** Rows in the by-kind view, which has no edges and so needs only enough room to compare frames. */
 const KIND_GAP = 150;
-/** How far a suggestion hangs below the frame above it: the frame's own chrome, then a clear gap. */
-const SUGGEST_DROP = 90;
 /**
  * Estimated width of one heading character in world pixels, at `GROUP_SIZE` (132px, `canvas-view.tsx`) bold.
  * The layout runs before anything is drawn, so it cannot measure; rounded up so a heading never overruns its panel.
@@ -54,11 +57,11 @@ function atLeastTitleWide(width: number, title: string): number {
 }
 
 /**
- * The link button after every heading, in world pixels: the gap before it and its diameter. Exported because the
- * canvas draws it and this layout keeps room for it.
+ * The link button after every heading, in world pixels: the gap before it and its diameter. The team page draws it
+ * (tool/review-build.mjs lays out with this file), and the canvas keeps the same room so both lay out alike.
  */
-export const TITLE_LINK_GAP = 36;
-export const TITLE_LINK_SIZE = 96;
+export const TITLE_LINK_GAP = 13;
+export const TITLE_LINK_SIZE = 106;
 
 export type LaidOutNode = {
   screen: CanvasScreen;
@@ -70,19 +73,19 @@ export type LaidOutNode = {
   w: number;
   h: number;
   rank: number;
-  /** Exploration only: this option's spoken number, 1-based. Absent on the incumbent and on an option's later steps. */
+  /** Exploration only: this option's spoken number, 1-based. Absent on an option's later steps. */
   option?: number;
-  /** Exploration only: the panel's first frame is today's design, drawn as reference. See `CanvasExploration.original`. */
-  incumbent?: boolean;
   /**
-   * Exploration only: the id of the screen this frame's switch flips to, its own `redesigns`. Absent on the
-   * incumbent and on a frame that declared `redesigns: null` (nothing like it exists today), which draw no switch.
+   * The id of the screen this frame's switch flips to, its own `redesigns`: in an exploration, a screen of the permanent views;
+   * on Grouped Screens and User Flows, a frame of a reference flow (today's app). Absent on a frame that declared
+   * `redesigns: null` (nothing like it in the original app) or nothing, whose switch shows that there is no original version.
    */
   today?: string;
-  /** Exploration only: a later step of an option's flow rather than an option of its own. See `CanvasScreen.under`. */
+  /**
+   * Exploration only: not an option of its own, so no number and no verdicts: a later step of an option's flow
+   * (`CanvasScreen.under`), or a real screen shown around the options (`CanvasScreen.context`).
+   */
   supporting?: boolean;
-  /** Exploration only: a suggestion drawn under the frame it proposes to change (`CanvasScreen.suggests`). Never numbered. */
-  suggestion?: boolean;
   /** Flows only: this node is an explanation panel, not a picture. See `CanvasScreen.explain`. */
   explain?: boolean;
 };
@@ -127,14 +130,73 @@ export type Layout = {
   problems: string[];
 };
 
+/** A phone's screen before anything says otherwise: snap's own phone size, in portrait. */
+export const PHONE_VIEWPORT = { w: 402, h: 874 };
+
+type Captured = (id: string) => { w: number; h: number } | undefined;
+/** The pictures already taken per device and fold, counted once per declaration and picture source. */
+const takenSizes = new WeakMap<CanvasDeclaration, WeakMap<Captured, Map<string, Array<{ w: number; h: number; count: number }>>>>();
+const slotKey = (screen: CanvasScreen) => `${screen.device ?? DEFAULT_DEVICE}|${screen.fold ?? ""}`;
+function sizesTaken(declaration: CanvasDeclaration, captured: Captured) {
+  let byPictures = takenSizes.get(declaration);
+  if (!byPictures) takenSizes.set(declaration, (byPictures = new WeakMap()));
+  let bySlot = byPictures.get(captured);
+  if (bySlot) return bySlot;
+  bySlot = new Map();
+  for (const flow of declaration.flows ?? [])
+    for (const one of flow.screens ?? []) {
+      if (one.explain || one.fullPage) continue;
+      const shot = captured(one.id);
+      if (!shot) continue;
+      const list = bySlot.get(slotKey(one)) ?? [];
+      const same = list.find((size) => size.w === shot.w && size.h === shot.h);
+      if (same) same.count += 1;
+      else list.push({ w: shot.w, h: shot.h, count: 1 });
+      bySlot.set(slotKey(one), list);
+    }
+  byPictures.set(captured, bySlot);
+  return bySlot;
+}
+
+/**
+ * The size a frame's device shows it at: what its picture will have, and the size its Open window opens at. Never the picture's
+ * own size, since a page captured whole is taller than the device. In order: the screen's own `viewport`; else the size most of
+ * the pictures already taken on the same device and fold have (whole-page pictures left out; a tie goes to the declared device
+ * size, then to the size first met in the declaration), so a frame's box does not jump when its picture lands; else the canvas's
+ * declared size for the device; else the device's own default: a tablet in landscape, a phone in portrait (`PHONE_VIEWPORT`), the
+ * canvas `viewport` on the desktop. Without the phone's own default, a phone frame with no picture took the desktop's landscape box.
+ */
+export function expectedViewport(
+  screen: CanvasScreen,
+  declaration: CanvasDeclaration,
+  captured?: Captured,
+): { w: number; h: number } {
+  if (screen.viewport) return { w: screen.viewport.w, h: screen.viewport.h };
+  const device = screen.device ?? DEFAULT_DEVICE;
+  const entry = declaration.devices?.[device];
+  const declared = entry ? { w: entry.w, h: entry.h } : null;
+  const sizes = captured ? sizesTaken(declaration, captured).get(slotKey(screen)) ?? [] : [];
+  if (sizes.length > 0) {
+    const most = Math.max(...sizes.map((one) => one.count));
+    const tied = sizes.filter((one) => one.count === most);
+    const pick = tied.find((one) => declared && one.w === declared.w && one.h === declared.h) ?? tied[0];
+    return { w: pick.w, h: pick.h };
+  }
+  if (declared) return declared;
+  if (device === "tablet") return { ...TABLET_VIEWPORT };
+  if (device === "phone") return { ...PHONE_VIEWPORT };
+  return { w: declaration.viewport.w, h: declaration.viewport.h };
+}
+
 /**
  * The size a screen's frame takes on the canvas, in world units. Taken from the capture when there is one, since
- * a long page is captured whole and is several viewports tall; the declared viewport is the fallback.
+ * a long page is captured whole and is several viewports tall; the size its device shows it at is the fallback
+ * (`expectedViewport`).
  */
 export function frameSize(
   screen: CanvasScreen,
   declaration: CanvasDeclaration,
-  captured?: (id: string) => { w: number; h: number } | undefined,
+  captured?: Captured,
 ): { w: number; h: number } {
   /* An explanation frame is a text panel with no capture, so it takes the panel's fixed size. */
   if (screen.explain)
@@ -142,7 +204,7 @@ export function frameSize(
       ? { ...BOUNDARY_SIZE }
       : { ...EXPLAIN_SIZE };
   const shot = captured?.(screen.id);
-  const view = shot ?? viewportFor(screen, declaration);
+  const view = shot ?? expectedViewport(screen, declaration, captured);
   return {
     w: Math.round(view.w * declaration.frameScale),
     h: Math.round(view.h * declaration.frameScale),
@@ -159,22 +221,15 @@ export const EXPLAIN_SIZE = { w: 460, h: 280 };
 export const BOUNDARY_SIZE = { w: 460, h: 360 };
 
 /**
- * How wide a phone frame's caption and foot may be, in world units. The chrome keeps the desktop type scale and
- * controls and may overhang the narrow picture; the layout reserves that width here, in the function the frame
- * reads, so the two cannot disagree.
+ * The horizontal room a screen's caption and foot take: its picture's width, a phone frame's too. A phone frame's chrome fits
+ * inside its picture (a smaller title that truncates, the verdicts below it, no file badges), so nothing overhangs the screen.
  */
-export const PHONE_CHROME_W = 700;
-
-/** The horizontal room a screen occupies: its picture, or its chrome when the chrome is wider. */
 export function chromeWidth(
   screen: CanvasScreen,
   declaration: CanvasDeclaration,
   captured?: (id: string) => { w: number; h: number } | undefined,
 ): number {
-  const frame = frameSize(screen, declaration, captured).w;
-  return (screen.device ?? DEFAULT_DEVICE) === "phone"
-    ? Math.max(frame, PHONE_CHROME_W)
-    : frame;
+  return frameSize(screen, declaration, captured).w;
 }
 
 /** One interaction-origin rectangle as the capture measured it, in picture pixels. See `CanvasEdge.origin`. */
@@ -305,6 +360,8 @@ function placeNodes(
   originY: number,
   /** How much room a frame's caption needs above it. Zero in a flow, which draws no titles. */
   captionSpace: number,
+  /** Where the group's first column starts: 0, except for a journey laid beside another one. */
+  originX = 0,
 ): LaidOutNode[] {
   const sizes = new Map(
     flow.screens.map((screen) => [
@@ -330,7 +387,7 @@ function placeNodes(
   }
 
   const columnX = new Map<number, number>();
-  let x = 0;
+  let x = originX;
   for (const column of [...columnWidth.keys()].sort((a, b) => a - b)) {
     columnX.set(column, x);
     x += columnWidth.get(column)! + COLUMN_GAP;
@@ -356,6 +413,7 @@ function placeNodes(
       h: size.h,
       rank: column,
       ...(screen.explain ? { explain: true } : {}),
+      ...(typeof screen.redesigns === "string" ? { today: screen.redesigns } : {}),
     };
   });
 }
@@ -624,18 +682,26 @@ function totalBox(groups: LaidOutGroup[]): Box {
   return { x, y, w: right - x, h: bottom - y };
 }
 
-/** The flow view: every flow as its own diagram, stacked down the canvas with room between them. */
+/**
+ * The flow view: every journey as its own diagram, stacked down the canvas with room between them, a page's journeys too.
+ *
+ * Only journeys are drawn (`isJourney`): a set to compare, a flow with no edges and today's frames kept as a before are not.
+ * `declared` is the whole declaration when `declaration` is a part of it (one device's frames, the frames whose capture
+ * passed): whether a flow is a journey is read from the whole, so a journey whose part on one device holds none of its
+ * edges is still drawn there.
+ */
 export function layoutFlows(
   declaration: CanvasDeclaration,
   captured?: CapturedSizes,
+  declared: CanvasDeclaration = declaration,
 ): Layout {
   const problems: string[] = [];
   const groups: LaidOutGroup[] = [];
   let originY = 0;
+  const journeys = new Set(declared.flows.filter(isJourney).map((flow) => flow.id));
 
   for (const flow of declaration.flows) {
-    /* Comparison sets are not journeys: see `groupedOnly` on CanvasFlow. */
-    if (flow.groupedOnly) continue;
+    if (!journeys.has(flow.id)) continue;
     const ids = new Set(flow.screens.map((screen) => screen.id));
     const forward = forwardEdges(flow, ids);
     const rank = rankNodes(flow, forward);
@@ -667,6 +733,100 @@ export function layoutFlows(
 }
 
 /**
+ * The order Grouped Screens draws its sections in. `present` is the kinds that hold frames, in the order their first frame
+ * is met; `declared` is the canvas's `kinds`.
+ *
+ * Declared kinds come in their declared order, then any undeclared kind in the order it is first met. A kind named
+ * "<Page>: <part>" is a part of the section named "<Page>" (the longest such name among the present kinds), and is drawn
+ * directly after it, after the page's earlier parts. Without this, the order would follow the order frames are declared in:
+ * an explorer's flow first and hand-written parts after other pages pull a page's parts far from the page, and each device,
+ * holding its own frames only, would draw another order.
+ */
+export function kindOrder(present: string[], declared?: { id: string }[]): string[] {
+  const rank = new Map((declared ?? []).map((one, index) => [one.id, index]));
+  const base = [...new Set(present)].sort((a, b) => (rank.get(a) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b) ?? Number.MAX_SAFE_INTEGER));
+  const here = new Set(base);
+  const pageOf = (kind: string): string | null => {
+    for (let at = kind.lastIndexOf(": "); at > 0; at = kind.lastIndexOf(": ", at - 1)) {
+      const page = kind.slice(0, at);
+      if (here.has(page)) return page;
+    }
+    return null;
+  };
+  const parts = new Map<string, string[]>();
+  for (const kind of base) {
+    const page = pageOf(kind);
+    if (page) parts.set(page, [...(parts.get(page) ?? []), kind]);
+  }
+  const out: string[] = [];
+  const add = (kind: string) => {
+    out.push(kind);
+    for (const part of parts.get(kind) ?? []) add(part);
+  };
+  for (const kind of base) if (!pageOf(kind)) add(kind);
+  return out;
+}
+
+/** A frame's place among the versions of one state: the device switch's order, and on a phone the regular, folded, unfolded. */
+const SLOT_OF_DEVICE: Record<string, number> = { desktop: 0, tablet: 1, phone: 2 };
+const SLOT_OF_FOLD: Record<string, number> = { folded: 1, unfolded: 2 };
+const slotOf = (screen: CanvasScreen) => (SLOT_OF_DEVICE[screen.device ?? "desktop"] ?? 0) * 3 + (SLOT_OF_FOLD[screen.fold ?? ""] ?? 0);
+/** An id without its device or fold ending (`home--phone`, `home-tablet`, `home-folded`), the explorer's and the usual hand-written way. */
+const stemOf = (id: string) => id.replace(/(?:-{1,2}(?:desktop|tablet|phone|folded|unfolded))+$/, "");
+/** A name without its fold ending ("Library, Unfolded"), as a fold frame says it. */
+const nameOf = (screen: CanvasScreen) => {
+  const name = String(screen.label ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  return screen.fold ? name.replace(/,\s*(un)?folded$/, "") : name;
+};
+const pathOf = (route?: string) => String(route ?? "").split(/[?#]/)[0].replace(/\/+$/, "") || "/";
+/** A route with its query in any order. */
+const routeOf = (route?: string) => {
+  const [rest, hash = ""] = String(route ?? "").split("#");
+  const [path, search = ""] = rest.split("?");
+  return JSON.stringify([path.replace(/\/+$/, "") || "/", search.split("&").filter(Boolean).sort(), hash]);
+};
+
+/**
+ * Two frames on different devices or folds that show one state, from what they declare: a `twin` (either side); the same id but
+ * for its device or fold ending; the same name but for its fold ending on the same page path with the same pin (`state`); or the
+ * same page (route, query in any order) and pin reached by the same steps.
+ */
+function versionsOfOneState(a: CanvasScreen, b: CanvasScreen): boolean {
+  if (slotOf(a) === slotOf(b)) return false;
+  if (a.twin === b.id || b.twin === a.id) return true;
+  if (stemOf(a.id) === stemOf(b.id)) return true;
+  if ((a.state ?? "") !== (b.state ?? "")) return false;
+  if (nameOf(a) && nameOf(a) === nameOf(b) && pathOf(a.route) === pathOf(b.route)) return true;
+  return Boolean(a.route) && routeOf(a.route) === routeOf(b.route) && JSON.stringify(a.steps ?? []) === JSON.stringify(b.steps ?? []);
+}
+
+/**
+ * A section's frames with the versions of each state next to each other, in one fixed order (`slotOf`), whatever order the
+ * declaration lists them in. A state takes the place of its first declared version; a frame that is no state's version stays
+ * where it was declared. Without this a section reads folded then unfolded, the next one the other way, and a regular phone's
+ * frame lands in the middle.
+ */
+export function versionOrder<T>(items: T[], screenOf: (item: T) => CanvasScreen): T[] {
+  const parent = items.map((_, index) => index);
+  const root = (index: number): number => (parent[index] === index ? index : (parent[index] = root(parent[index])));
+  for (let a = 0; a < items.length; a += 1)
+    for (let b = a + 1; b < items.length; b += 1)
+      if (versionsOfOneState(screenOf(items[a]), screenOf(items[b]))) parent[root(b)] = root(a);
+  const members = new Map<number, number[]>();
+  items.forEach((_, index) => members.set(root(index), [...(members.get(root(index)) ?? []), index]));
+  const out: T[] = [];
+  const placed = new Set<number>();
+  items.forEach((_, index) => {
+    const group = root(index);
+    if (placed.has(group)) return;
+    placed.add(group);
+    const ranked = [...(members.get(group) ?? [])].sort((x, y) => slotOf(screenOf(items[x])) - slotOf(screenOf(items[y])) || x - y);
+    for (const at of ranked) out.push(items[at]);
+  });
+  return out;
+}
+
+/**
  * The by-kind view: the same frames regrouped by what they are, one row per kind, no edges. Side by side,
  * near-identical states show the inconsistencies that flow order scatters.
  */
@@ -679,6 +839,7 @@ export function layoutKinds(
     Array<{ screen: CanvasScreen; flow: CanvasFlow }>
   >();
   for (const flow of declaration.flows) {
+    if (flow.reference) continue;
     for (const screen of flow.screens) {
       /* An edge case belongs to its journey, not to a shelf of peers. See `flowOnly` in types.ts. */
       if (screen.flowOnly) continue;
@@ -689,11 +850,9 @@ export function layoutKinds(
     }
   }
 
-  /**
-   * Groups keep declaration order (a kind takes its place from the first flow it appears in), so they follow the
-   * journeys. A kind needs two screens: `check-canvas.mjs` fails a kind of one unless it is claimed `soloKind`.
-   */
-  const ordered = [...byKind.entries()];
+  /* The sections in `kindOrder`'s order. A kind needs two screens: `check-canvas.mjs` fails a kind of one unless it is
+     claimed `soloKind`. */
+  const ordered = kindOrder([...byKind.keys()], declaration.kinds).map((kind) => [kind, versionOrder(byKind.get(kind) ?? [], (item) => item.screen)] as const);
 
   const groups: LaidOutGroup[] = [];
   let originY = 0;
@@ -711,6 +870,7 @@ export function layoutKinds(
         w: size.w,
         h: size.h,
         rank: index,
+        ...(typeof screen.redesigns === "string" ? { today: screen.redesigns } : {}),
       };
       x += Math.max(size.w, chromeWidth(screen, declaration, captured)) + KIND_GAP;
       tallest = Math.max(tallest, size.h);
@@ -734,10 +894,47 @@ export function layoutKinds(
   return { groups, box: totalBox(groups), problems: [] };
 }
 
+/** The heading of the section that holds the real screens shown around options drawn by option. */
+const CONTEXT_TITLE = "The app as it is";
+
+/**
+ * The questions drawn by option: those whose frames name their option (`CanvasScreen.byOption`) and share an option with
+ * another question, each set in declaration order and keyed by its every panel. A question is a panel's `question`, else the
+ * panel itself, so a question drawn in several panels (its states in groups) is one question here.
+ */
+function optionSets(explorations: CanvasExploration[]): Map<CanvasExploration, CanvasExploration[]> {
+  const questionOf = (one: CanvasExploration) => one.question ?? one.id;
+  const parent = new Map<string, string>();
+  const root = (id: string): string => {
+    let at = id;
+    while (parent.get(at) !== at) at = parent.get(at) as string;
+    return at;
+  };
+  const holder = new Map<string, string>();
+  for (const one of explorations)
+    for (const screen of one.screens) {
+      if (!screen.byOption) continue;
+      const question = questionOf(one);
+      if (!parent.has(question)) parent.set(question, question);
+      const other = holder.get(screen.byOption.id);
+      if (other === undefined) holder.set(screen.byOption.id, question);
+      else if (root(other) !== root(question)) parent.set(root(question), root(other));
+    }
+  const sets = new Map<string, CanvasExploration[]>();
+  for (const one of explorations)
+    if (parent.has(questionOf(one))) sets.set(root(questionOf(one)), [...(sets.get(root(questionOf(one))) ?? []), one]);
+  const bySet = new Map<CanvasExploration, CanvasExploration[]>();
+  for (const set of sets.values())
+    if (new Set(set.map(questionOf)).size > 1) for (const one of set) bySet.set(one, set);
+  return bySet;
+}
+
 /**
  * The exploration view: one titled panel per question, options at full size side by side, or one row per option
  * when an option is several screens. No edges: options are alternatives, and an arrow would say one leads to
  * another. Each round is its own entry, so panels stack in declaration order and earlier rounds stay visible.
+ * Options that each span several key screens (`CanvasScreen.byOption`) are drawn by option instead: one section per
+ * option, its screens in question order.
  */
 export function layoutExplorations(
   declaration: CanvasDeclaration,
@@ -746,62 +943,138 @@ export function layoutExplorations(
   const groups: LaidOutGroup[] = [];
   const problems: string[] = [];
   let originY = 0;
+  const byOptionSets = optionSets(declaration.explorations ?? []);
+
+  /**
+   * Options that each span several key screens: one section per option, stacked, each holding that option's screens in
+   * question order, left to right, so a reviewer sees the whole option at once. A new take of an option (`byOption.from`) is a
+   * second row in that option's section, never a section of its own. The real screens shown around the options (`context`)
+   * lead in a section of their own. Every frame keeps the first question's panel as its group, so the verdict buttons count
+   * the rows across the sections, and only a row's first frame is numbered and carries the verdict.
+   */
+  const layoutByOption = (set: CanvasExploration[], startY: number) => {
+    let y = startY;
+    const home = { id: set[0].id, title: set[0].title };
+    const screens = set.flatMap((one) => one.screens);
+    const ids = [...new Set(screens.flatMap((screen) => (screen.byOption ? [screen.byOption.id] : [])))];
+    const fromOf = new Map(screens.flatMap((screen) => (screen.byOption?.from ? [[screen.byOption.id, screen.byOption.from] as const] : [])));
+    /* The option a row belongs under: its take's chain followed to an option still drawn, else itself. */
+    const sectionOf = (id: string) => {
+      let at = id;
+      const seen = new Set([at]);
+      for (let next = fromOf.get(at); next !== undefined && ids.includes(next) && !seen.has(next); next = fromOf.get(at)) {
+        at = next;
+        seen.add(at);
+      }
+      return at;
+    };
+    const heads = ids.filter((id) => sectionOf(id) === id);
+    /* Rows are numbered only when there is a choice. With takes, a number names a row, so the headings carry none. */
+    const numbered = ids.length > 1;
+    const titledByNumber = numbered && heads.length === ids.length;
+    let number = 0;
+    const context = screens.filter((screen) => screen.context);
+    /* Each frame's question and its state group: a question's panels are its state groups, in the map's order. */
+    const questionOf = (one: CanvasExploration) => one.question ?? one.id;
+    const placeOf = new Map<CanvasScreen, { question: string; group: number }>();
+    for (const one of set) {
+      const group = set.filter((other) => questionOf(other) === questionOf(one)).indexOf(one);
+      for (const screen of one.screens) placeOf.set(screen, { question: questionOf(one), group });
+    }
+    const folds = screens.some((screen) => screen.fold);
+    /**
+     * An option's frames as the lines it is drawn in: one line per state group, in the map's group order. On a foldable (frames
+     * with a `fold`), each state's frames of the questions sit side by side, in question order (the unfolded page, then the folded
+     * one); otherwise a line keeps question order. Without groups or folds, one line exactly as declared.
+     */
+    const linesOf = (frames: CanvasScreen[]): CanvasScreen[][] => {
+      const groups = [...new Set(frames.map((screen) => placeOf.get(screen)?.group ?? 0))].sort((a, b) => a - b);
+      return groups.map((group) => {
+        const line = frames.filter((screen) => (placeOf.get(screen)?.group ?? 0) === group);
+        if (!folds) return line;
+        const questions = [...new Set(line.map((screen) => placeOf.get(screen)?.question))];
+        const byQuestion = questions.map((question) => line.filter((screen) => placeOf.get(screen)?.question === question));
+        const longest = Math.max(...byQuestion.map((one) => one.length));
+        return Array.from({ length: longest }, (_, at) => byQuestion.flatMap((one) => (one[at] ? [one[at]] : []))).flat();
+      });
+    };
+    const sections = [
+      ...(context.length > 0 ? [{ id: `${set[0].id}--context`, title: CONTEXT_TITLE, rows: [context] }] : []),
+      ...heads.map((head, index) => {
+        const label = screens.find((screen) => screen.byOption?.id === head)?.byOption?.label ?? head;
+        const rows = ids.filter((id) => sectionOf(id) === head).map((id) => screens.filter((screen) => screen.byOption?.id === id));
+        return { id: `${set[0].id}--${head}`, title: titledByNumber ? `${index + 1}. ${label}` : label, rows };
+      }),
+    ];
+    const captionSpace = CAPTION_SPACE + (numbered && screens.some((screen) => screen.device === "phone") ? PHONE_VERDICT_LINE + PHONE_NAME_SECOND_LINE : 0);
+    for (const section of sections) {
+      const top = y + TITLE_SPACE + captionSpace;
+      let rowY = top;
+      let sectionW = 0;
+      const nodes: LaidOutNode[] = [];
+      for (const row of section.rows) {
+        const rowNumber = numbered && !row[0].context ? ++number : undefined;
+        /* One option (or take) is one number and one verdict, on its first frame, whatever lines its state groups take. */
+        (row[0].context ? [row] : linesOf(row)).forEach((line, lineIndex) => {
+          let x = 0;
+          let rowH = 0;
+          line.forEach((screen, step) => {
+            const size = frameSize(screen, declaration, captured);
+            const first = lineIndex === 0 && step === 0;
+            nodes.push({
+              screen,
+              group: home,
+              x,
+              y: rowY,
+              w: size.w,
+              h: size.h,
+              rank: step,
+              option: first && !screen.context ? rowNumber : undefined,
+              supporting: !first || screen.context || undefined,
+              today: screen.redesigns ?? undefined,
+            });
+            x += Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h) + KIND_GAP;
+            rowH = Math.max(rowH, size.h);
+          });
+          sectionW = Math.max(sectionW, x - KIND_GAP);
+          rowY += rowH + FOOT_SPACE + captionSpace;
+        });
+      }
+      const bottom = rowY - captionSpace;
+      groups.push({
+        id: `explore-${section.id}`,
+        title: section.title,
+        nodes,
+        edges: [],
+        box: { x: 0, y, w: atLeastTitleWide(Math.max(0, sectionW), section.title), h: bottom - y },
+      });
+      y = bottom + FLOW_GAP;
+    }
+    return y;
+  };
 
   for (const exploration of declaration.explorations ?? []) {
     /**
      * Two shapes, picked by the options' screen count. One screen each: one row, options side by side. More: one row
      * per option, its steps (`CanvasScreen.under`) left to right, so options compare down and a journey reads across.
      */
-    const mains = exploration.screens.filter((screen) => !screen.under && !screen.suggests);
-    const stepsOf = (id: string) =>
-      exploration.screens.filter((screen) => screen.under === id && !screen.suggests);
+    const mains = exploration.screens.filter((screen) => !screen.under);
+    /* The options themselves: the real screens shown around them (`context`) are rows too, with no number. */
+    const options = mains.filter((screen) => !screen.context);
+    const stepsOf = (id: string) => exploration.screens.filter((screen) => screen.under === id);
     for (const screen of exploration.screens)
-      if (screen.under && !screen.suggests && !mains.some((main) => main.id === screen.under))
+      if (screen.under && !options.some((main) => main.id === screen.under))
         problems.push(
           `exploration ${exploration.id}: "${screen.id}" sits under "${screen.under}", which is not an option in it`,
         );
-    /**
-     * A suggestion (`suggests`) hangs below the frame it changes, in that frame's column and its own color. A panel
-     * with suggestions always takes the rows shape, and each row grows by its tallest stack of suggestions.
-     */
-    const placedIds = new Set([
-      ...exploration.screens.filter((screen) => !screen.suggests).map((screen) => screen.id),
-      /* Today's frame takes hanging frames too, which then read before every option. */
-      ...(exploration.original ? [exploration.original] : []),
-    ]);
-    /* The suggestions that start a row of their own under a frame, and each one's steps (`under` another
-       suggestion of the same frame), which run to its right so a multi-screen suggestion reads as one row. */
-    const suggestionsOf = (id: string) =>
-      exploration.screens.filter((screen) => screen.suggests === id && !screen.under);
-    const suggestionStepsOf = (parentId: string, leadId: string) =>
-      exploration.screens.filter((screen) => screen.suggests === parentId && screen.under === leadId);
-    const suggestionRow = (parentId: string, lead: CanvasScreen) => [lead, ...suggestionStepsOf(parentId, lead.id)];
-    for (const screen of exploration.screens) {
-      if (screen.suggests && !placedIds.has(screen.suggests))
-        problems.push(
-          `exploration ${exploration.id}: "${screen.id}" suggests a change to "${screen.suggests}", which is not a frame of that panel`,
-        );
-      if (
-        screen.suggests &&
-        screen.under &&
-        !exploration.screens.some((one) => one.id === screen.under && one.suggests === screen.suggests && !one.under)
-      )
-        problems.push(
-          `exploration ${exploration.id}: "${screen.id}" sits under "${screen.under}", which is not a suggestion for the same frame`,
-        );
-    }
-    /* One frame's width in a row: the frame, its chrome, and its remarks' room. */
-    const slotW = (one: CanvasScreen) => {
-      const own = frameSize(one, declaration, captured);
-      return Math.max(own.w, chromeWidth(one, declaration, captured)) + remarkRoom(one, own.w, own.h);
-    };
-    const rowW = (parentId: string, lead: CanvasScreen) =>
-      suggestionRow(parentId, lead).reduce((sum, one, i) => sum + slotW(one) + (i ? KIND_GAP : 0), 0);
 
     /**
-     * `original` names today's design, a screen the permanent views already draw: the unnumbered reference the
-     * options are judged against. It reuses that screen's shot, so nothing is captured twice.
+     * `original` names today's design, a screen the permanent views already draw: what every option's switch flips
+     * to when the option declares nothing closer (`redesigns`), and what the oracle compares against. Only a question
+     * that compares with today's design has one; the checks below hold only then.
      */
+    const compares =
+      Boolean(exploration.original) || exploration.screens.some((screen) => typeof screen.redesigns === "string");
     const originalScreen = exploration.original
       ? declaration.flows
           .flatMap((flow) => flow.screens)
@@ -811,9 +1084,10 @@ export function layoutExplorations(
       problems.push(
         `exploration ${exploration.id}: original "${exploration.original}" is not a screen the flows declare`,
       );
-    if (!exploration.original)
+    /* A pages exploration walks several pages: each frame names its own original (`redesigns`) or none. */
+    if (compares && !exploration.original && !exploration.pages)
       problems.push(
-        `exploration ${exploration.id}: no original, and every panel opens with today's design as its first frame`,
+        `exploration ${exploration.id}: no original, and every option's switch shows the original design from it`,
       );
     /**
      * `redesigns` points an option's switch at the dialog or tab it redesigns rather than the whole page; like
@@ -822,10 +1096,10 @@ export function layoutExplorations(
     const permanentIds = new Set(
       declaration.flows.flatMap((flow) => flow.screens).map((screen) => screen.id),
     );
-    for (const screen of exploration.screens) {
+    for (const screen of compares ? exploration.screens.filter((one) => !one.context) : []) {
       if (screen.redesigns === undefined)
         problems.push(
-          `exploration ${exploration.id}: "${screen.id}" does not say what it redesigns: name today's screen of the same state, or null when nothing like it exists today`,
+          `exploration ${exploration.id}: "${screen.id}" does not say what it redesigns: name the original screen of the same state, or null when nothing like it exists in the original app`,
         );
       else if (screen.redesigns !== null && !permanentIds.has(screen.redesigns))
         problems.push(
@@ -835,29 +1109,33 @@ export function layoutExplorations(
     /* No fallback to the panel's page, which would put the same picture under every frame. */
     const todayOf = (screen: CanvasScreen) => screen.redesigns ?? undefined;
 
-    const top = originY + TITLE_SPACE + CAPTION_SPACE;
+    /* Questions that share their options are drawn together, by option, where the first of them stands. */
+    const shared = byOptionSets.get(exploration);
+    if (shared) {
+      if (shared[0] === exploration) originY = layoutByOption(shared, originY);
+      continue;
+    }
+
+    /* A phone frame's verdicts take a line of their own under its name, drawn when the panel has options to choose between. */
+    const captionSpace =
+      CAPTION_SPACE +
+      (!exploration.pages && options.length > 1 && exploration.screens.some((screen) => screen.device === "phone")
+        ? PHONE_VERDICT_LINE + PHONE_NAME_SECOND_LINE
+        : 0);
+    const top = originY + TITLE_SPACE + captionSpace;
     const nodes: LaidOutNode[] = [];
-    const rows: { screens: CanvasScreen[]; incumbent: boolean }[] = [
-      /* Today's frame gets a row only when something hangs under it, since every option's switch already shows
-         today's state. `original` stays required because the switch and the oracle read it. */
-      ...(originalScreen && exploration.screens.some((screen) => screen.suggests === originalScreen.id)
-        ? [{ screens: [originalScreen], incumbent: true }]
-        : []),
-      ...mains.map((main) => ({
-        screens: [main, ...stepsOf(main.id)],
-        incumbent: false,
-      })),
-    ];
-    const multiScreen =
-      rows.some((row) => row.screens.length > 1) ||
-      exploration.screens.some((screen) => screen.suggests);
+    /* Today's design is never a frame of its own here: every option's switch already shows it. */
+    const rows = mains.map((main) => [main, ...stepsOf(main.id)]);
+    const multiScreen = rows.some((row) => row.length > 1);
     let optionNumber = 0;
+    /* Options are numbered only when there is a choice: a panel of pages, or of one option, numbers nothing. */
+    const numbered = !exploration.pages && options.length > 1;
     let panelW = 0;
     let panelH = 0;
 
     if (!multiScreen) {
       let x = 0;
-      rows.forEach(({ screens: rowScreens, incumbent }, index) => {
+      rows.forEach((rowScreens, index) => {
         const screen = rowScreens[0];
         const size = frameSize(screen, declaration, captured);
         nodes.push({
@@ -868,31 +1146,44 @@ export function layoutExplorations(
           w: size.w,
           h: size.h,
           rank: index,
-          /* Only options are numbered; a panel of pages (`pages`) numbers nothing. */
-          option: incumbent || exploration.pages ? undefined : ++optionNumber,
-          incumbent: incumbent || undefined,
-          today: incumbent ? undefined : todayOf(screen),
+          option: numbered && !screen.context ? ++optionNumber : undefined,
+          supporting: screen.context || undefined,
+          today: todayOf(screen),
         });
         x += Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h) + KIND_GAP;
         panelH = Math.max(panelH, size.h);
       });
       panelW = Math.max(0, x - KIND_GAP);
     } else {
-      /* Rows shape: the incumbent's row first and alone, then one row per option in step order. */
+      /* Rows shape: one row per option in step order. The real screens around the options (`context`) read in flow order on the
+         first row: the ones before the options lead it, every option row starts after them, and the ones after end it. */
+      const firstOption = rows.findIndex((row) => !row[0].context);
+      const lastOption = rows.length - 1 - [...rows].reverse().findIndex((row) => !row[0].context);
+      const lead = firstOption < 0 ? [] : rows.slice(0, firstOption).map((row) => row[0]);
+      const tail = firstOption < 0 ? [] : rows.slice(lastOption + 1).map((row) => row[0]);
+      const columnOf = (screen: CanvasScreen) => {
+        const size = frameSize(screen, declaration, captured);
+        return Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h) + KIND_GAP;
+      };
+      const indent = lead.reduce((sum, screen) => sum + columnOf(screen), 0);
+      if (firstOption >= 0) {
+        rows.splice(lastOption + 1);
+        rows.splice(0, firstOption);
+        rows[0] = [...lead, ...rows[0], ...tail];
+      }
       let y = top;
-      rows.forEach(({ screens: rowScreens, incumbent }, rowIndex) => {
-        let x = 0;
+      rows.forEach((rowScreens, rowIndex) => {
+        let x = rowIndex === 0 ? 0 : indent;
         let rowH = 0;
-        const number = incumbent || exploration.pages ? undefined : ++optionNumber;
+        const number = numbered ? ++optionNumber : undefined;
+        /* On the first row the option starts after the screens that lead it. */
+        const start = rowIndex === 0 ? lead.length : 0;
         const placed: LaidOutNode[] = [];
         rowScreens.forEach((screen, step) => {
           const size = frameSize(screen, declaration, captured);
-          const hanging = suggestionsOf(screen.id);
-          /* The widest of the frame and every suggestion under it, each with its remarks' room (remarks-layout.ts). */
-          const columnW = Math.max(
-            Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h),
-            ...hanging.map((one) => rowW(screen.id, one)),
-          );
+          /* The frame, its chrome, and its remarks' room (remarks-layout.ts). */
+          const columnW =
+            Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h);
           placed.push({
             screen,
             group: { id: exploration.id, title: exploration.title },
@@ -901,48 +1192,20 @@ export function layoutExplorations(
             w: size.w,
             h: size.h,
             rank: rowIndex,
-            /* The number and the verdict live on the row's first frame only: the frames after it are the option's steps. */
-            option: step === 0 ? number : undefined,
-            incumbent: (step === 0 && incumbent) || undefined,
-            supporting: step > 0 || undefined,
-            today: incumbent ? undefined : todayOf(screen),
+            /* The number and the verdict live on the option's first frame only: the frames after it are the option's steps. */
+            option: step === start && !screen.context ? number : undefined,
+            supporting: step !== start || screen.context || undefined,
+            today: todayOf(screen),
           });
           x += columnW + KIND_GAP;
           rowH = Math.max(rowH, size.h);
         });
         nodes.push(...placed);
-        /* Each suggestion stack hangs right under its own frame, not under the row's tallest, so it reads as attached. */
-        let rowBottom = y + rowH;
-        for (const parent of placed) {
-          let sy = parent.y + parent.h + FOOT_SPACE + SUGGEST_DROP + CAPTION_SPACE;
-          for (const lead of suggestionsOf(parent.screen.id)) {
-            let sx = parent.x;
-            let tallest = 0;
-            for (const one of suggestionRow(parent.screen.id, lead)) {
-              const size = frameSize(one, declaration, captured);
-              nodes.push({
-                screen: one,
-                group: { id: exploration.id, title: exploration.title },
-                x: sx,
-                y: sy,
-                w: size.w,
-                h: size.h,
-                rank: rowIndex,
-                supporting: true,
-                suggestion: true,
-                today: todayOf(one),
-              });
-              sx += slotW(one) + KIND_GAP;
-              tallest = Math.max(tallest, size.h);
-            }
-            rowBottom = Math.max(rowBottom, sy + tallest);
-            sy += tallest + FOOT_SPACE + SUGGEST_DROP + CAPTION_SPACE;
-          }
-        }
+        const rowBottom = y + rowH;
         panelW = Math.max(panelW, x - KIND_GAP);
-        y = rowBottom + FOOT_SPACE + CAPTION_SPACE;
+        y = rowBottom + FOOT_SPACE + captionSpace;
       });
-      panelH = y - FOOT_SPACE - CAPTION_SPACE - top;
+      panelH = y - FOOT_SPACE - captionSpace - top;
     }
 
     groups.push({

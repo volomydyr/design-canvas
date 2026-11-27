@@ -1,0 +1,36 @@
+{
+  "canvas": "orders",
+  "files": [
+    {
+      "from": "states.swift",
+      "to": "design-canvas/project/states.swift"
+    },
+    {
+      "from": "dismiss.json",
+      "to": "design-canvas/dismiss.json"
+    },
+    {
+      "from": "explore/orders/map.json",
+      "to": "design-canvas/project/explore/orders/map.json"
+    },
+    {
+      "from": "explore/orders/summary/1-compact.swift",
+      "to": "design-canvas/project/explore/orders/summary/1-compact.swift"
+    },
+    {
+      "from": "explore/orders/summary/2-itemized.swift",
+      "to": "design-canvas/project/explore/orders/summary/2-itemized.swift"
+    }
+  ],
+  "slots": [
+    {
+      "file": "SwiftUIShop/Orders/OrderDetailView.swift",
+      "find": "OrderSummaryCard(order: order)",
+      "lines": [
+        "CanvasSlot(\"orders/summary\", props: [\"order\": order]) { // design-canvas:local",
+        "  OrderSummaryCard(order: order)",
+        "} // design-canvas:local"
+      ]
+    }
+  ]
+}

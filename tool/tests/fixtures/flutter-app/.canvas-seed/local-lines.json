@@ -1,0 +1,12 @@
+{
+  "note": "The lines a canvas session writes into the app's own files after the install, each marked design-canvas:local: the slot around the trips header, and its import of design_canvas.dart by the absolute file: address the Flutter adapter names (slot.imports), put after the file's last import. The e2e test applies them to its copy; the fixture's own files never carry them.",
+  "wrap": [
+    {
+      "file": "lib/screens/trips_screen.dart",
+      "import": "slot",
+      "line": "                _TripsHeader(upcoming: upcoming.length, past: past.length),",
+      "before": "                CanvasSlot(name: 'trips/header', props: <String, Object?>{'upcoming': upcoming.length, 'past': past.length, 'nextTrip': upcoming.isEmpty ? null : upcoming.first}, child: // design-canvas:local",
+      "after": "                ), // design-canvas:local"
+    }
+  ]
+}

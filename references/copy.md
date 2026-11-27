@@ -1,7 +1,7 @@
 # The words a canvas draws
 
-Read this before writing a declaration. `tool/copy-rules.mjs` checks the caps and every rule below that a machine can
-decide, and `check-canvas.mjs` fails on a violation.
+Guidelines for the words a declaration puts on the canvas. Nothing checks them and nothing fails on them: they are the
+agent's judgment.
 
 The standard is **ASD-STE100, Simplified Technical English**, chosen for the reason it exists: the reader
 is a teammate opening the index cold, a developer looking for the state they have to build, or the
@@ -9,7 +9,7 @@ reviewer six weeks later. None of them was in the room.
 
 ## The slots, and what fits in each
 
-| Slot                        | Cap                      | Example                                        |
+| Slot                        | Aim for                  | Example                                        |
 | --------------------------- | ------------------------ | ---------------------------------------------- |
 | `declaration.title`         | 4 words, no `,` `:`      | `Trip Planner`                                 |
 | `declaration.note`          | 25 words, 2 sentences    | `Where a trip takes shape. One page holds every stop and every note.` |
@@ -18,7 +18,6 @@ reviewer six weeks later. None of them was in the room.
 | `screen.label`              | 6 words                  | `A File That Would Not Upload`                 |
 | `screen.note`               | 20 words, **1 sentence** | `The prompt that stops an oversized film before it uploads`                                        |
 | `kinds[].whatBelongs`       | 14 words, a fragment     | `an address that failed, stopped, or was canceled`                                                 |
-| `edge.label`                | 12 to 24 characters      | `Presses Connect`                              |
 
 A **title is a name**, not a sentence about the thing. `Trips` is a name;
 `Trips, every surface, live` is a name with a sentence stuck to it, and the sentence belongs in
@@ -39,9 +38,8 @@ title that is really two things shows up as two different names for one canvas.
 6. **Short phrases ASD-STE100 replaces:** `in order to` → `to`, `prior to` → `before`,
    `is able to` → `can`, `due to the fact that` → `because`.
 
-## What the checker cannot do
+## What matters more than any length
 
-It cannot tell whether the words are true, whether the note is worth reading, or whether a label
-describes the frame above it. The claims in `expect` cover the last of those; the first two are what a
-reviewer is for. A canvas that passes this check can still be useless, so read your own note once and
-ask what a stranger would learn from it.
+Whether the words are true, whether the note is worth reading, and whether a label describes the frame
+above it. The claims in `expect` cover the last of those; the first two are what a reviewer is for. Read
+your own note once and ask what a stranger would learn from it.

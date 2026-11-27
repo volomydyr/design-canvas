@@ -1,38 +1,46 @@
 /**
- * design-canvas — THE BROWSER-SIDE GUARDS that capture.mjs and check-canvas.mjs share, so the two can never
- * disagree about them. One file, because "the capture handles it and the oracle does not" is exactly the drift
- * trap 24 records for claims.
+ * design-canvas — the browser-side guards that capture.mjs and check-canvas.mjs share, so the two can never
+ * disagree about them (trap 24).
  *
- * SIX JOBS (the sixth is the lifecycle in `browser-lifecycle.mjs`, reached through
+ * Six jobs (the sixth is the lifecycle in `browser-lifecycle.mjs`, reached through
  * `launchBrowser`: a browser the tool opened is closed however the run ends):
  *
- *   1. A CRASH NEVER PRINTS THE SESSION. A Playwright launch or context failure used to reach the session output
- *      with the saved storage state (live login tokens) inside the error text. `launchBrowser`, `openContext`
- *      and `guardCrashes` print ONE line: the first line of the error, with every cookie and localStorage value
+ *   1. A crash never prints the session. A Playwright launch or context failure can carry the saved storage state
+ *      (live login tokens) inside the error text, so `launchBrowser`, `openContext`
+ *      and `guardCrashes` print one line: the first line of the error, with every cookie and localStorage value
  *      from the storage state scrubbed out of it and anything that still looks like session data withheld. Never
  *      the call log, never the options, never the file's contents. `CANVAS_DEBUG=1` does not change that.
  *
- *   2. A LOGIN REDIRECT STOPS THE RUN IN SECONDS. A capture whose first page lands on the sign-in route photographs
+ *   2. A login redirect stops the run in seconds. A capture whose first page lands on the sign-in route photographs
  *      every frame as a sign-in page and fails every claim, and the oracle waits out its whole 240 seconds for a
- *      canvas that never arrives. `checkLoginRedirect` looks at where the FIRST page landed and exits with one line
- *      that names the fix: the storage-state refresh command SKILL.md documents.
+ *      canvas that never arrives. `checkLoginRedirect` looks at where the first page landed and exits with one line
+ *      that names the fix: the storage-state refresh command SKILL.md documents. An expired session that does not
+ *      redirect (the app asks for a new token, the write guard blocks that, and every page waits for an answer that
+ *      never comes) stops the run too, at the first blocked session refresh, in `guardWrites` (job 4).
  *
- *   3. OVERLAYS THE PROJECT HAS DECLARED ARE DISMISSED, and the framework's own dev overlay is hidden (`hideDevOverlay`). A real app resurrects its first-run and promo dialogs in
- *      the capture browser, because their dismissals live in localStorage and localStorage is per origin. The
- *      project lists what to do in `design-canvas/dismiss.json`: a localStorage seed planted before the app's own
- *      scripts run, or a click on a named button. `forbid` stays the tripwire for everything the list misses.
+ *   3. Overlays the project has declared are dismissed, and the framework's own dev overlay is hidden (`hideDevOverlay`).
+ *      An app's first-run and promo dialogs come back in the capture browser, because their dismissals live in web storage and web storage is per origin. The
+ *      project lists what to do in `design-canvas/dismiss.json`: a localStorage or sessionStorage seed planted before the app's own
+ *      scripts run, or a click on a named button, watched for before every press. `forbid` stays the tripwire for everything the list misses.
  *
- *   4. NOTHING THE APP SENDS CAN WRITE. Every context a tool opens goes through `openContext`, which puts `guardWrites` on the
- *      WHOLE context (every page, popups the app opens included) and blocks service workers, whose requests no route sees. It
+ *   4. Nothing the app sends can write. Every context a tool opens goes through `openContext`, which puts `guardWrites` on the
+ *      whole context (every page, popups the app opens included) and blocks service workers, whose requests no route sees. It
  *      aborts a GraphQL save (a mutation, or an operation whose type cannot be read), a GraphQL request it cannot read, and
  *      every other request that is not GET, HEAD or OPTIONS, except the canvas's own API on the page's origin and the parts of an
  *      address the project lists in `allowWrites` (settings.json). The capture's
  *      `answer` rules still reply to a save first, on the page, so a frame can show a refusal and nothing reaches the server
- *      either way. Each block is one line, once per operation, and the run ends with the count. Why it exists: a capture run
- *      against a shared account must never create records there, and an opt-in guard cannot rule that out. A canvas lets
+ *      either way. Each block is one line, once per operation, and the run ends with the count. A capture run
+ *      against a shared account must never create records there. A canvas lets
  *      writes through only by declaring `{ writes: "allow" }`.
+ *      While writes are refused, a socket to the app's own host that speaks a protocol whose saves can be read (`socketWatched`:
+ *      GraphQL over a socket, Phoenix and LiveView, Socket.IO, Blazor, Meteor, Action Cable) is sent on to the app, and each
+ *      message that reads as a save (`socketWriteVerdict`) is held there and counted with the other writes; the page gets the
+ *      protocol's error reply where it has one. A socket in any other protocol is not read.
+ *      The same route refuses data read from other hosts (`readVerdict` in network.mjs), sockets included, whatever the canvas
+ *      says about writes: the page sees a request that failed as offline, a page's own rule answers it first, and `allowReads`
+ *      (settings.json) names the hosts a backend lives on. Each refused host is one line, once, and the run ends with the count.
  *
- *   5. A `forbid` HIT NAMES ITS REMEDY. The failure line says which text was forbidden; `forbidRemedy` says what to
+ *   5. A `forbid` hit names its remedy. The failure line says which text was forbidden; `forbidRemedy` says what to
  *      do about it, under the failures it explains.
  *
  * Exit code 2 means "the run could not start" (no browser, no session, a bad dismiss file); 1 stays "it ran and
@@ -40,11 +48,12 @@
  *
  * DELETE WITH: the design-canvas/ folder.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { launchTracked } from "./browser-lifecycle.mjs";
-import { writesPolicy, writeVerdict } from "./network.mjs";
+import { toolCommand } from "./project-root.mjs";
+import { isSessionRefresh, QUIET_CAP_MS, readVerdict, socketWatched, socketWriteVerdict, trackRequests, writesPolicy, writeVerdict } from "./network.mjs";
 
 /* Every tool that launches a browser goes through `launchBrowser` below, so every one of them gets the lifecycle (a close in a
    finally, a kill of the process group on exit, on a signal and on the tool's own SIGKILL) and none has to remember to ask. */
@@ -74,7 +83,7 @@ function secretsIn(storageState) {
 const SESSION_DATA = /"(?:cookies|origins|localStorage|sessionStorage|value)"\s*:|eyJ[\w-]{10,}\.[\w-]{10,}/;
 
 /**
- * THE FIRST LINE OF AN ERROR AND NOTHING ELSE. Playwright puts the useful sentence on line one and the call log,
+ * The first line of an error and nothing else. Playwright puts the useful sentence on line one and the call log,
  * the launch arguments and, for a context crash, the options it was given on the lines after it. The storage
  * state is one of those options.
  */
@@ -89,7 +98,7 @@ export function safeLine(error, storageState) {
 let closing = null;
 
 /**
- * Register the tool's closing line BEFORE `guardCrashes` can (a tool reads its settings first, and a settings file that is wrong
+ * Register the tool's closing line before `guardCrashes` can (a tool reads its settings first, and a settings file that is wrong
  * stops the run before the crash guard exists), so even that stop ends on the tool's verdict line.
  */
 export function setClosing(tail) {
@@ -97,49 +106,102 @@ export function setClosing(tail) {
 }
 
 /** One line, and out. The tool's closing line (if it registered one) follows it, so a tail never ends on a bare error. */
-export function die(who, message, code = SETUP_EXIT) {
+export function die(who, message, code = SETUP_EXIT, reason = "the run could not start") {
   console.error(`${who}: ${message}`);
-  closing?.("the run could not start", console.error);
+  closing?.(reason, console.error);
   process.exit(code);
 }
 
+/** A value as a shell word: as it is when it needs no quoting, else in double quotes. */
+const shellWord = (text) => (/[\s"'$`\\&|;<>()*?!#~]/.test(String(text)) ? JSON.stringify(String(text)) : String(text));
+
 /**
- * A SAVED SESSION THAT IS MISSING OR NOT A SESSION FILE STOPS THE RUN WITH THE FIX, before any browser starts. It
+ * The command that signs in: the skill's own `tool/sign-in.mjs`, which opens a browser window the person signs in through and
+ * saves the session as the window closes, with the skill's own Playwright and the browser the capture uses. The agent runs it;
+ * the person only signs in. `keep`: start from the session the file holds and keep it, for a second app whose login is saved
+ * beside the project's, or for a popup dismissed once in the capture's own origin.
+ */
+export function signInCommand({ file, url, keep = false }) {
+  return [toolCommand("sign-in.mjs"), ...(url ? ["--url", shellWord(url)] : []), ...(file ? ["--file", shellWord(file)] : []), ...(keep ? ["--keep"] : [])].join(" ");
+}
+
+/**
+ * A saved session that is missing or not a session file stops the run with the fix, before any browser starts. It
  * never says anything about what the file holds.
  */
 export function requireStorageState(who, storageState, appUrl) {
   if (!storageState) return;
-  const refresh = `npx playwright open --save-storage=${storageState} ${appUrl}`;
+  const refresh = signInCommand({ file: storageState, url: appUrl });
   if (!existsSync(storageState))
-    die(who, `--storage-state names ${storageState}, which does not exist: log in once with "${refresh}" and run this again`);
+    die(who, `--storage-state names ${storageState}, which does not exist: sign in once with "${refresh}" and run this again`);
   try {
     const state = JSON.parse(readFileSync(storageState, "utf8"));
     if (!state || typeof state !== "object" || !Array.isArray(state.cookies))
       throw new Error("not a storage state");
   } catch {
-    die(who, `${storageState} is not a Playwright storage state: log in again with "${refresh}"`);
+    die(who, `${storageState} is not a Playwright storage state: sign in again with "${refresh}"`);
   }
 }
 
-export async function launchBrowser(chromium, { who, channel, storageState }) {
+/**
+ * A camera for every capture browser: Chromium's own fake device answers `getUserMedia` and the permission is granted without a
+ * prompt, so a page that films is photographed live, reached by its pins and steps like any other. `cameraFeed` in settings.json
+ * names a still or a clip (`.y4m` or `.mjpeg`, relative to the project) the device plays instead of Chromium's test pattern.
+ *
+ * A browser that proves Open has no camera (`camera: false`): no fake device and no granted permission, as a real browser
+ * may have neither. Open gets its camera from the canvas server's replay (tool/server/open-replay.js), so a proof with the
+ * fake camera would pass where a real Open fails.
+ */
+/* The machine's GPU, still headless: the software renderer draws a WebGL or camera view at about one frame a second, and every
+   press on it times out. On macOS through Metal. */
+export const gpuArgs = () => ["--enable-gpu", "--ignore-gpu-blocklist", ...(process.platform === "darwin" ? ["--use-angle=metal"] : []), ...STEADY_RASTER];
+
+/**
+ * Pixels the same every run: text and tiles rasterized on the processor, glyphs on whole pixels with no hinting or LCD smoothing,
+ * one color profile. Two runs with no code change then draw the same text pixel for pixel, so a changed picture is a changed screen
+ * (measured on a one-file app: without these, a few screens differed in their text's antialiasing from one capture to the next).
+ * Every browser that takes or compares pictures launches with them (`gpuArgs`, `cameraArgs`), so the explorer's pictures and the
+ * capture's stay byte for byte the same; the GPU stays on for WebGL and camera views.
+ */
+export const STEADY_RASTER = ["--disable-gpu-rasterization", "--disable-font-subpixel-positioning", "--font-render-hinting=none", "--disable-lcd-text", "--force-color-profile=srgb"];
+
+export const cameraArgs = (cameraFeed) => [
+  ...gpuArgs(),
+  "--use-fake-device-for-media-stream",
+  "--use-fake-ui-for-media-stream",
+  ...(cameraFeed ? [`--use-file-for-fake-video-capture=${cameraFeed}`] : []),
+];
+
+/* `extraArgs`: launch arguments a tool needs beyond these (the craft check's DevTools port). */
+export async function launchBrowser(chromium, { who, channel, storageState, cameraFeed, camera = true, extraArgs = [] }) {
+  /* Safari's engine (a Tauri app's pages, tool/page-engine.mjs) takes none of Chromium's switches and has no channel. */
+  if (chromium?.name?.() === "webkit") {
+    try {
+      return await launchTracked(chromium, {}, { who });
+    } catch (error) {
+      return die(who, `Safari's engine could not start: ${safeLine(error, storageState)}`);
+    }
+  }
   try {
-    return await launchTracked(chromium, channel ? { channel } : {}, { who });
+    return await launchTracked(chromium, { ...(channel ? { channel } : {}), args: [...(camera ? cameraArgs(cameraFeed) : gpuArgs()), ...extraArgs] }, { who });
   } catch (error) {
     return die(who, `the browser could not start${channel ? ` on channel "${channel}"` : ""}: ${safeLine(error, storageState)}`);
   }
 }
 
 /**
- * A SAVED SESSION FOLLOWS THE PAGES TO THEIR ADDRESS. localStorage is kept per origin, so a session saved against the dev server is
+ * A saved session follows the pages to their address. localStorage is kept per origin, so a session saved against the dev server is
  * missing on a capture served on a port of its own. When the file holds nothing for `origin`, the entries it holds for the same
  * host on another port are given to `origin` too. Returns the path unchanged when there is nothing to move.
  */
 export function sessionFor(storageState, origin) {
+  /* Several addresses (the project's app and another app a frame is taken from): each gets its host's entries in turn. */
+  if (Array.isArray(origin)) return origin.reduce((state, one) => sessionFor(state, one), storageState);
   if (!storageState || !origin) return storageState;
   let state;
   let target;
   try {
-    state = JSON.parse(readFileSync(storageState, "utf8"));
+    state = typeof storageState === "string" ? JSON.parse(readFileSync(storageState, "utf8")) : storageState;
     target = new URL(origin);
   } catch {
     return storageState;
@@ -158,21 +220,70 @@ export function sessionFor(storageState, origin) {
   return { ...state, origins: [...origins, { origin: target.origin, localStorage: sameHost.flatMap((one) => one.localStorage ?? []) }] };
 }
 
-/** `origin` is the address the pages are photographed at, for `sessionFor`. */
-export async function openContext(browser, options, { who, storageState, origin }) {
+/**
+ * A frame's own localStorage (`plant`: `{ origin, local: { key: value } }`) put into the context's starting state, over whatever the
+ * saved session holds for the same keys: the browser plants it once, before any script of the first page runs, so the app's own
+ * writes on a later page stay. `state` is a session as `sessionFor` returns it (a path or an object), or null. Returns `state`
+ * unchanged when there is nothing to plant.
+ */
+export function plantedState(state, plant) {
+  const entries = Object.entries(plant?.local ?? {});
+  if (entries.length === 0 || !plant?.origin) return state;
+  let base = { cookies: [], origins: [] };
+  if (state) base = typeof state === "string" ? JSON.parse(readFileSync(state, "utf8")) : state;
+  const origin = new URL(plant.origin).origin;
+  const origins = Array.isArray(base.origins) ? base.origins : [];
+  const own = origins.find((one) => one?.origin === origin);
+  const keys = new Set(entries.map(([key]) => key));
+  const localStorage = [...(own?.localStorage ?? []).filter((one) => !keys.has(one.name)), ...entries.map(([name, value]) => ({ name, value: String(value) }))];
+  return { ...base, cookies: base.cookies ?? [], origins: [...origins.filter((one) => one !== own), { ...(own ?? {}), origin, localStorage }] };
+}
+
+/** Writing only: a page's Paste must never read this machine's clipboard into a picture. */
+export const CLIPBOARD_PERMISSIONS = ["clipboard-write"];
+
+/**
+ * `origin` is the address the pages are photographed at, for `sessionFor`. `camera: false` grants no camera (`launchBrowser`).
+ *
+ * Writing to the clipboard is granted too, as a person's browser grants a page they are using: a Copy button writes to it before
+ * it says so, and without the permission the write fails and the confirmation never shows. `clipboard: false` leaves it out, for
+ * the check's visit of an Open the canvas server replays: that replay has to land without it, as a viewer's browser may refuse.
+ *
+ * One context per frame: a context's storage (localStorage, sessionStorage, cookies the app sets) is every page's in it, so a
+ * frame's steps would change the next frame, or a frame loading beside it. Each frame gets a context of its own from here, holding
+ * the saved session and nothing else.
+ */
+export async function openContext(browser, options, { who, storageState, origin, camera = true, clipboard = true, plant = null }) {
+  /* The session this run's pages are signed in with, for a guard installed on this context later without being told (explore). */
+  openedSession = {
+    storageState,
+    origins: [origin ?? []].flat().map((one) => {
+      try {
+        return new URL(one).origin;
+      } catch {
+        return one;
+      }
+    }),
+  };
   const guarded = writesPolicy() !== "allow";
+  /* The fake camera's permission, granted up front as a person who allowed it once would have (`cameraArgs`). */
+  /* Safari's engine grants none of these by name (a Tauri app's pages): only what the caller asks for is passed on. */
+  const webkit = browser?.browserType?.()?.name?.() === "webkit";
+  const permissions = [...(options?.permissions ?? []), ...(!webkit && camera ? ["camera", "microphone"] : []), ...(!webkit && clipboard ? CLIPBOARD_PERMISSIONS : [])];
   let context;
   try {
     context = await browser.newContext({
       ...options,
-      /* A service worker's requests never reach a route: with the guard on, the app gets none. */
-      ...(guarded ? { serviceWorkers: "block" } : {}),
-      ...(storageState ? { storageState: sessionFor(storageState, origin) } : {}),
+      ...(permissions.length > 0 ? { permissions: [...new Set(permissions)] } : {}),
+      /* A service worker's requests never reach a route: the app gets none, so no read from another host escapes the guard. */
+      serviceWorkers: "block",
+      ...(storageState || plant ? { storageState: plantedState(storageState ? sessionFor(storageState, origin) : null, plant) } : {}),
     });
   } catch (error) {
     return die(who, `the browser context could not open: ${safeLine(error, storageState)}`);
   }
-  if (guarded) await guardWrites(context, { who });
+  /* Data from other hosts is refused whatever the canvas says about writes; writes are refused unless it declares them allowed. */
+  await guardWrites(context, { who, ...openedSession, writes: guarded });
   return context;
 }
 
@@ -181,6 +292,29 @@ export async function openContext(browser, options, { who, storageState, origin 
 /** Every write blocked in this process, label to count, across every context a tool opened. */
 const blockedWrites = new Map();
 let summaryHooked = false;
+/** Set when the run stops on a blocked session refresh: its own line names the request, so the count is not printed after it. */
+let stoppedOnRefresh = false;
+/** The saved session and the addresses of the last context `openContext` opened (the project's app first). */
+let openedSession = { storageState: undefined, origins: [] };
+
+/** Every data request to another host refused in this process, host to count (`readVerdict`). */
+const refusedReads = new Map();
+
+/** "2 data request(s) to other hosts refused: api.monobank.ua x1, cdn.jsdelivr.net x1", or null when none was. */
+export function readGuardSummary() {
+  if (refusedReads.size === 0) return null;
+  const total = [...refusedReads.values()].reduce((sum, n) => sum + n, 0);
+  return `${total} data request(s) to other hosts refused: ${[...refusedReads].map(([host, n]) => `${host} x${n}`).join(", ")}`;
+}
+
+/** The line a refused host is named with, once per run: what happened, and the setting for a backend that lives there. */
+export function readRefusedLine(who, verdict) {
+  const hostname = verdict.host.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
+  return (
+    `${who}: refused data from another host (${verdict.label}): the page shows it as offline, so no frame holds that moment's live answer. ` +
+    `A frame's network rule can answer it; if the app's own backend lives there, list it in design-canvas/settings.json as "allowReads": ["${hostname}"]`
+  );
+}
 
 /** "3 writes blocked: mutation SaveJob x2, POST api.test/upload x1", or null when nothing was blocked. */
 export function writeGuardSummary() {
@@ -200,19 +334,105 @@ function originOf(request) {
 }
 
 /**
- * THE CONTEXT-LEVEL WRITE GUARD (job 4 above). Routes every request of the context; a write (`writeVerdict` in `network.mjs`) is
- * aborted and logged once per label, anything else falls back to whatever routes the context or the page have below it (none,
- * normally: the page's own rules run FIRST, because Playwright runs a page's routes before its context's, and they fall back to
- * this one). `log` is for tests. The run's count prints as the process exits.
+ * The line a run stops with when the write guard blocked the app's session refresh (`isSessionRefresh` in network.mjs): the
+ * refresh command, as `requireStorageState` and `loginFixMessage` give it. A refresh sent to an address may also be one the app
+ * sends on every load with a fresh session, so that line names `allowWrites` as the other way; an operation name is not part of
+ * an address, so `allowWrites` cannot let a GraphQL refresh through and the line does not offer it. `otherApp`: the refresh came
+ * from another app a frame is taken from (`apps` in settings.json), whose login is saved into the same file beside the project's.
  */
-export async function guardWrites(context, { who = "canvas", log = (line) => console.log(line) } = {}) {
+export function sessionRefreshMessage(label, { storageState, appUrl, otherApp = false }) {
+  const file = storageState ?? "design-canvas/auth-state.json";
+  const refresh = signInCommand({ file, url: appUrl, keep: otherApp });
+  const address = /^[A-Z]+ [^/\s]+(\/\S*)$/.exec(label)?.[1];
+  return (
+    `the write guard blocked the app's session refresh (${label}), which can never succeed under the guard: the saved session in ${file} has expired, ` +
+    `so no frame can load signed in. Refresh it with "${refresh}" and run this again` +
+    (address ? `. If the session is fresh and the app refreshes it on every load, list it in design-canvas/settings.json as "allowWrites": ["${address}"] instead` : "")
+  );
+}
+
+/**
+ * The context-level write guard (job 4 above). Routes every request of the context; a write (`writeVerdict` in `network.mjs`) is
+ * aborted and logged once per label, anything else falls back to whatever routes the context or the page have below it (none,
+ * normally: the page's own rules run first, because Playwright runs a page's routes before its context's, and they fall back to
+ * this one). `log` is for tests. The run's count prints as the process exits.
+ *
+ * A blocked session refresh (`isSessionRefresh`) on a run signed in with a saved session (`storageState`) stops the whole process
+ * at once, with `sessionRefreshMessage` and the tool's closing line: the app waits for a token that never comes, so every frame
+ * after it would hang to its timeout. A page's own `answer` or `fail` rule for the refresh replies before this guard and stops
+ * nothing, and an address listed in `allowWrites` is not a write. With no saved session there is nothing to refresh, and a
+ * missing session is the login redirect's to report. `storageState` and `origins` default to the last context `openContext` opened.
+ * `writes: false` (a canvas that declares `{ writes: "allow" }`) lets writes and the app's own sockets through and keeps refusing
+ * data from other hosts.
+ */
+export async function guardWrites(
+  context,
+  { who = "canvas", log = (line) => console.log(line), storageState = openedSession.storageState, origins = openedSession.origins, writes = true } = {},
+) {
   if (!summaryHooked) {
     summaryHooked = true;
     process.once("exit", () => {
       const summary = writeGuardSummary();
-      if (summary) console.log(`${who}: write guard: ${summary}`);
+      if (summary && !stoppedOnRefresh) console.log(`${who}: write guard: ${summary}`);
+      const reads = readGuardSummary();
+      if (reads && !stoppedOnRefresh) console.log(`${who}: ${reads}`);
     });
   }
+  /** Refuse a data read from another host: counted, named once per host, and failed as offline. True when it was refused. */
+  const refuseRead = (verdict) => {
+    if (!verdict.refuse) return false;
+    const seen = refusedReads.get(verdict.host) ?? 0;
+    refusedReads.set(verdict.host, seen + 1);
+    if (seen === 0) log(readRefusedLine(who, verdict));
+    return true;
+  };
+  /** Count a blocked write and name it once. */
+  const blocked = (label) => {
+    const seen = blockedWrites.get(label) ?? 0;
+    blockedWrites.set(label, seen + 1);
+    if (seen === 0) log(`${who}: write guard blocked ${label}`);
+  };
+  /* A socket never meets a route: one to another host is answered here, and closed before it opens. While writes are refused,
+     one in a protocol whose saves can be read is sent on with its saves held (`holdSaves`), whatever its address; one to
+     another address than the app's own (another local port, a host the project may read from) in any other protocol is
+     closed, since a save could travel over it unseen. The app's own reload socket is never routed. */
+  const ownAddress = (url) =>
+    origins.some((one) => {
+      try {
+        return new URL(one).host === url.host;
+      } catch {
+        return false;
+      }
+    });
+  await context.routeWebSocket?.(
+    (url) => {
+      try {
+        if (readVerdict({ url: () => url.href, resourceType: () => "websocket" }, { origins }).refuse) return true;
+        if (writes && !ownAddress(url)) return true;
+        return writes && socketWatched(url);
+      } catch {
+        return false;
+      }
+    },
+    async (socket) => {
+      try {
+        const read = readVerdict({ url: () => socket.url(), resourceType: () => "websocket" }, { origins });
+        if (refuseRead(read)) {
+          await socket.close();
+          return;
+        }
+        const address = new URL(socket.url());
+        if (writes && !ownAddress(address) && !socketWatched(address)) {
+          blocked(`socket ${address.host}`);
+          await socket.close();
+          return;
+        }
+        holdSaves(socket, blocked);
+      } catch {
+        /* The page went away with its socket: nothing is left to refuse. */
+      }
+    },
+  );
   await context.route("**/*", async (route) => {
     const request = route.request();
     let verdict;
@@ -221,19 +441,69 @@ export async function guardWrites(context, { who = "canvas", log = (line) => con
     } catch {
       verdict = { write: true, label: `${request.method()} (unreadable request)` };
     }
-    if (!verdict.write) {
+    if (!verdict.write || !writes) {
+      let read;
+      try {
+        read = readVerdict(request, { origins });
+      } catch {
+        read = { refuse: false };
+      }
+      if (refuseRead(read)) {
+        await route.abort("internetdisconnected").catch(() => {});
+        return;
+      }
       await route.fallback().catch(() => {});
       return;
     }
-    const seen = blockedWrites.get(verdict.label) ?? 0;
-    blockedWrites.set(verdict.label, seen + 1);
-    if (seen === 0) log(`${who}: write guard blocked ${verdict.label}`);
+    blocked(verdict.label);
     await route.abort("blockedbyclient").catch(() => {});
+    if (storageState && !stoppedOnRefresh && isSessionRefresh(verdict.label)) {
+      stoppedOnRefresh = true;
+      /* The app whose session it is: the page that asked, or the address it asked when the page is unknown. */
+      let appUrl = originOf(request);
+      try {
+        appUrl ??= new URL(request.url()).origin;
+      } catch {
+        appUrl ??= origins[0];
+      }
+      die(who, sessionRefreshMessage(verdict.label, { storageState, appUrl, otherApp: origins.length > 1 && appUrl !== origins[0] && origins.includes(appUrl) }), SETUP_EXIT, "the saved session has expired");
+    }
   });
 }
 
 /**
- * THE LAST NET: anything that still throws past the catches above ends as one line plus up to three frames of THIS
+ * One socket to the app's own host, sent on to it with its saves held: each message the page sends is read (`socketWriteVerdict`);
+ * a save is counted through `blocked`, never reaches the app, and the page gets the protocol's error reply where it has one. The
+ * binary parts that follow a held Socket.IO event are held with it. The app's messages reach the page as they come.
+ */
+function holdSaves(socket, blocked) {
+  const url = new URL(socket.url());
+  const server = socket.connectToServer();
+  let attachments = 0;
+  socket.onMessage((message) => {
+    if (attachments > 0 && typeof message !== "string") {
+      attachments -= 1;
+      return;
+    }
+    attachments = 0;
+    let verdict;
+    try {
+      verdict = socketWriteVerdict(url, message);
+    } catch {
+      verdict = { write: false };
+    }
+    if (!verdict.write) {
+      server.send(message);
+      return;
+    }
+    blocked(verdict.label);
+    attachments = verdict.attachments ?? 0;
+    if (verdict.reply) socket.send(verdict.reply);
+  });
+}
+
+/**
+ * The last net: anything that still throws past the catches above ends as one line plus up to three frames of this
  * tool's own stack (file and line, no arguments, no options), so a bug in the tool stays findable and a Playwright
  * error stays a sentence. `tail` runs first, so the oracle can close on its FAIL line.
  */
@@ -256,12 +526,14 @@ export function guardCrashes({ who, storageState, tail }) {
 /* ------------------------------------------------------------------ 2. the login redirect */
 
 /**
- * A SIGN-IN ROUTE, by its name. `auth` alone is not here on purpose: an app's own `/auth/...` pages are often real
+ * A sign-in route, by its name. `auth` alone is not here on purpose: an app's own `/auth/...` pages are often real
  * screens, and a false alarm that stops a run is worse than the slow failure it replaces. An app that names its
  * sign-in route something else says so once: `--login-route /welcome` (or `CANVAS_LOGIN_ROUTE=/welcome`), a path
  * prefix, read by the capture and the oracle alike.
  */
 const LOGIN_PATH = /(?:^|\/)(?:log-?in|sign-?in|sign_in|sso|session\/new|users\/sign_in)(?:\/|$)/i;
+/** The same pattern, for a page's own script (an Open's replay tells a sign-in page by it). */
+export const SIGN_IN_PATH = LOGIN_PATH;
 
 const pathOf = (url) => {
   try {
@@ -270,6 +542,12 @@ const pathOf = (url) => {
     return "";
   }
 };
+
+/** Is this address on a sign-in route, by its name or the project's `loginRoute`? */
+export function onSignInRoute(url, loginRoute) {
+  const route = pathOf(url);
+  return Boolean(route) && (LOGIN_PATH.test(route) || Boolean(loginRoute && (route === loginRoute || route.startsWith(`${loginRoute.replace(/\/$/, "")}/`))));
+}
 
 /** Did asking for `requested` end on a sign-in route? Null when not; the two paths when so. */
 export function loginRedirect(requested, landed, loginRoute) {
@@ -285,11 +563,27 @@ export function loginRedirect(requested, landed, loginRoute) {
  * The one line that names the fix, the same for a missing session and for an expired one. With a session and a blocked write
  * before the redirect, the blocked request comes first: an app that checks its session with a POST is logged out by the guard.
  */
-export function loginFixMessage({ from, to }, { storageState, appUrl, blocked = [...blockedWrites.keys()] }) {
+export function loginFixMessage({ from, to }, { storageState, appUrl, app = null, blocked = [...blockedWrites.keys()] }) {
   const file = storageState ?? "design-canvas/auth-state.json";
-  const refresh = `npx playwright open --save-storage=${file} ${appUrl}`;
+  /* The sign-in page itself, on the port the app is served on: the app's root may send the person somewhere else. */
+  let signIn = appUrl;
+  try {
+    signIn = new URL(to, appUrl).href;
+  } catch {
+    signIn = appUrl;
+  }
+  /* Another app a frame is taken from (`apps` in settings.json, such as today's app on a port of its own): one login on that
+     port, saved into the same file, which keeps the session it already holds for the project's app. */
+  if (app && storageState)
+    return (
+      `the ${app} app at ${appUrl} sent ${from} to its sign-in (${to}): sign in once on that port with ` +
+      `"${signInCommand({ file, url: signIn, keep: true })}" (the project's own login stays in the file), then run this again`
+    );
+  if (app)
+    return `the ${app} app at ${appUrl} sent ${from} to its sign-in (${to}) and no saved session is named: sign in once with "${signInCommand({ file, url: signIn })}", then name it as "storageState" in design-canvas/settings.json`;
+  const refresh = signInCommand({ file, url: signIn });
   if (!storageState)
-    return `${from} redirected to the login route (${to}): the session is missing. Log in once with "${refresh}", then pass --storage-state ${file} (or set CANVAS_STORAGE_STATE)`;
+    return `${from} redirected to the login route (${to}): the session is missing. Sign in once with "${refresh}", then pass --storage-state ${file} (or set CANVAS_STORAGE_STATE)`;
   if (blocked.length > 0) {
     const address = blocked.map((label) => /^[A-Z]+ [^/\s]+(\/\S*)/.exec(label)?.[1]).find(Boolean) ?? "<a part of its address>";
     return (
@@ -302,20 +596,62 @@ export function loginFixMessage({ from, to }, { storageState, appUrl, blocked = 
 }
 
 /**
- * LOOK AT WHERE THE FIRST PAGE LANDED, and stop the run if it is a sign-in route. Waits for the load event and then
- * a short grace, because a guard that redirects from client code does it after hydration, not in the response.
- * Returns quietly when everything is fine, and exits with the fix when it is not. Judged by the route's NAME: a
- * password field is not evidence, because a real screen (account security) has one too.
+ * How long the first page must ask for nothing new before its check is over. An app whose saved token has expired asks for a new
+ * one with its first read, after hydration; on a dev server that can come well after the load event and the grace.
  */
-export async function checkLoginRedirect(page, requestedUrl, { who, storageState, appUrl, loginRoute, graceMs = 1500 }) {
+export const FIRST_PAGE_QUIET_MS = 1000;
+
+/**
+ * Look at where the first page landed, and stop the run if it is a sign-in route. Waits for the load event and then
+ * a short grace, because a guard that redirects from client code does it after hydration, not in the response.
+ * Returns quietly when everything is fine, and exits with the fix when it is not. Judged by the route's name: a
+ * password field is not evidence, because a real screen (account security) has one too.
+ *
+ * Then the page's own data, until nothing new has been asked for `FIRST_PAGE_QUIET_MS` (capped as a frame's quiet wait is): the
+ * first page is the proof of the saved session, and an expired one may show only as a session refresh the write guard blocks,
+ * which stops the run there (`guardWrites`) before any other frame opens. The route is looked at once more after it.
+ */
+export async function checkLoginRedirect(page, requestedUrl, { who, storageState, appUrl, app = null, loginRoute, graceMs = 1500 }) {
   await page.waitForLoadState("load", { timeout: 6000 }).catch(() => undefined);
+  const check = () => {
+    const hit = loginRedirect(requestedUrl, page.url(), loginRoute);
+    if (hit) die(who, loginFixMessage(hit, { storageState, appUrl, app }));
+  };
   const until = Date.now() + graceMs;
   for (;;) {
-    const hit = loginRedirect(requestedUrl, page.url(), loginRoute);
-    if (hit) die(who, loginFixMessage(hit, { storageState, appUrl }));
-    if (Date.now() >= until) return;
+    check();
+    if (Date.now() >= until) break;
     await page.waitForTimeout(250);
   }
+  await trackRequests(page)
+    .quiet({ quietMs: FIRST_PAGE_QUIET_MS, capMs: QUIET_CAP_MS })
+    .catch(() => undefined);
+  check();
+}
+
+/**
+ * A first page that never loaded because the app sent it elsewhere: a sign-in (or any redirect) to an address where nothing
+ * answers, usually an auth setting that names another port. The line that says so, or null when the failure is anything else.
+ */
+export function deadRedirectLine(error, appUrl) {
+  const match = /net::(ERR_CONNECTION_REFUSED|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_RESET|ERR_ADDRESS_UNREACHABLE) at (\S+)/.exec(String(error?.message ?? error));
+  if (!match) return null;
+  let target;
+  let served;
+  try {
+    target = new URL(match[2]);
+    served = new URL(appUrl);
+  } catch {
+    return null;
+  }
+  if (target.origin === served.origin) return null;
+  const login = LOGIN_PATH.test(target.pathname);
+  return (
+    `the app sent the first page to ${target.origin}${target.pathname}, where nothing answers (${match[1]}). ` +
+    (login
+      ? `That is its sign-in: the app's auth address names ${target.host}, not ${served.host}, where it is served. Point the auth address at ${served.origin} (often an env value like NEXTAUTH_URL or an auth callback URL), then run this again`
+      : `It was served at ${served.origin}: point the address the app sends it to at ${served.origin}, then run this again`)
+  );
 }
 
 /** The same test for a response fetched from Node (the declaration endpoint), which follows redirects silently. */
@@ -326,7 +662,7 @@ export function checkFetchedLogin(who, requestedUrl, response, { storageState, a
 }
 
 /**
- * A DEV SERVER RELOADS THE DECLARATION A MOMENT AFTER IT IS SAVED, so a run started right after an edit can meet the old one.
+ * A dev server reloads the declaration a moment after it is saved, so a run started right after an edit can meet the old one.
  * `served()` returns the frame ids the server declares now; this asks again every `intervalMs` until every id in `declared`
  * is among them or `timeoutMs` has passed, and returns the ids still unknown (empty when the server caught up).
  */
@@ -344,20 +680,63 @@ export async function waitForServedFrames(served, declared, { timeoutMs = 30_000
 
 /**
  * `design-canvas/dismiss.json`: what to do about the first-run and promo overlays this project's app resurrects in
- * a fresh browser. Committed, written by whoever first sees the overlay, and read by BOTH the capture and the
+ * a fresh browser. Committed, written by whoever first sees the overlay, and read by both the capture and the
  * oracle, so a frame and its Open destination are proved against the same page.
  *
  *   { "*":        [ { "localStorage": { "promo-dismissed": "1" } } ],       // every canvas in the project
- *     "trips":    [ { "click": "Got it" },                                  // this canvas only
+ *     "camera":   [ { "sessionStorage": { "updateLater": "true" } } ],      // this canvas only
+ *     "trips":    [ { "click": "Got it" },
  *                   { "click": "Maybe later", "within": "[role=dialog]" } ] }
  *
- * A bare array is the same as `{ "*": [...] }`. Two kinds of step and nothing else:
+ * A bare array is the same as `{ "*": [...] }`. Three kinds of step and nothing else:
  *
- *   localStorage   key/value pairs planted at the start of EVERY document, before the app's own scripts run, so
- *                  the app reads "already dismissed" the way it would for a returning visitor.
- *   click          the exact accessible name of a button or link (`within`: a CSS selector to look inside). Clicked
- *                  once per load if it is showing, skipped without a word if it is not: an overlay is a condition.
+ *   localStorage    key/value pairs planted at the start of every document, before the app's own scripts run, so
+ *                   the app reads "already dismissed" the way it would for a returning visitor.
+ *   sessionStorage  the same, for an app that keeps a dismissal for the tab's session only.
+ *   click           the exact accessible name of a button or link (`within`: a CSS selector to look inside). Clicked
+ *                   whenever it shows: after every load, before every picture, and before every press a tool makes on
+ *                   the page (`watchDismissals`), so an overlay that arrives seconds after load is closed before the press
+ *                   it covers. Skipped without a word when it is not showing: an overlay is a condition.
+ *
+ * `seeds` is one flat record: a localStorage key as it is, a sessionStorage key behind `SESSION_SEED` (`seedAreas` splits them).
  */
+export const SESSION_SEED = "sessionStorage:";
+const SEED_AREAS = ["localStorage", "sessionStorage"];
+const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * The steps of a dismiss file's contents for one canvas, without stopping anything: `{ seeds, clicks, problem }`, where `problem`
+ * is the first thing wrong with it (null when nothing is). The tools that must not stop on a broken file read it through this.
+ */
+export function parseDismissals(raw, slug) {
+  const lists = Array.isArray(raw) ? [raw] : [raw?.["*"], slug ? raw?.[slug] : undefined];
+  const seeds = {};
+  const clicks = [];
+  let problem = null;
+  for (const list of lists) {
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) {
+      problem ??= `the steps for "${slug}" or "*" must be a list`;
+      continue;
+    }
+    list.forEach((step, at) => {
+      const areas = SEED_AREAS.filter((area) => isRecord(step?.[area]));
+      for (const area of areas)
+        for (const [key, value] of Object.entries(step[area])) {
+          if (area === "localStorage" && key.startsWith(SESSION_SEED)) {
+            problem ??= `step ${at + 1}: a localStorage key may not start with "${SESSION_SEED}"; put it under "sessionStorage" without that start`;
+            continue;
+          }
+          seeds[area === "sessionStorage" ? `${SESSION_SEED}${key}` : key] = typeof value === "string" ? value : JSON.stringify(value);
+        }
+      if (areas.length > 0) return;
+      if (isRecord(step) && typeof step.click === "string" && step.click.trim()) clicks.push({ click: step.click, within: typeof step.within === "string" ? step.within : null });
+      else problem ??= `step ${at + 1} is neither a storage seed ({ "localStorage": {...} } or { "sessionStorage": {...} }) nor { "click": "Button name" }`;
+    });
+  }
+  return { seeds, clicks, problem };
+}
+
 export function loadDismissals(canvasDir, slug, who) {
   const file = path.join(canvasDir, "dismiss.json");
   const none = { seeds: {}, clicks: [], file: null };
@@ -368,84 +747,189 @@ export function loadDismissals(canvasDir, slug, who) {
   } catch (error) {
     return die(who, `design-canvas/dismiss.json is not valid JSON (${String(error.message).split("\n")[0]})`);
   }
-  const lists = Array.isArray(raw) ? [raw] : [raw?.["*"], raw?.[slug]];
-  const seeds = {};
-  const clicks = [];
-  for (const list of lists) {
-    if (list === undefined) continue;
-    if (!Array.isArray(list)) return die(who, `design-canvas/dismiss.json: the steps for "${slug}" or "*" must be a list`);
-    list.forEach((step, at) => {
-      if (step && typeof step === "object" && step.localStorage && typeof step.localStorage === "object" && !Array.isArray(step.localStorage)) {
-        for (const [key, value] of Object.entries(step.localStorage)) seeds[key] = typeof value === "string" ? value : JSON.stringify(value);
-      } else if (step && typeof step === "object" && typeof step.click === "string" && step.click.trim()) {
-        clicks.push({ click: step.click, within: typeof step.within === "string" ? step.within : null });
-      } else {
-        die(who, `design-canvas/dismiss.json: step ${at + 1} is neither { "localStorage": {...} } nor { "click": "Button name" }`);
-      }
-    });
-  }
+  const { seeds, clicks, problem } = parseDismissals(raw, slug);
+  if (problem) return die(who, `design-canvas/dismiss.json: ${problem}`);
   return { seeds, clicks, file };
 }
 
-/** Plant the localStorage seeds at the start of every document in the context, every frame included. */
+/** The seeds by the storage they go in: `{ localStorage: {...}, sessionStorage: {...} }`. */
+export function seedAreas(seeds = {}) {
+  const out = { localStorage: {}, sessionStorage: {} };
+  for (const [key, value] of Object.entries(seeds ?? {}))
+    if (key.startsWith(SESSION_SEED)) out.sessionStorage[key.slice(SESSION_SEED.length)] = value;
+    else out.localStorage[key] = value;
+  return out;
+}
+
+/** Plant the seeds at the start of every document in the context, every frame included, each in its own storage. */
 export async function seedDismissals(context, seeds) {
-  if (Object.keys(seeds).length === 0) return;
-  await context.addInitScript((entries) => {
-    try {
-      for (const [key, value] of Object.entries(entries)) window.localStorage.setItem(key, value);
-    } catch {
-      /* A sandboxed or cross-origin document has no storage to seed, and needs none. */
-    }
-  }, seeds);
+  if (!seeds || Object.keys(seeds).length === 0) return;
+  await context.addInitScript((areas) => {
+    for (const [area, entries] of Object.entries(areas))
+      try {
+        for (const [key, value] of Object.entries(entries)) window[area].setItem(key, value);
+      } catch {
+        /* A sandboxed or cross-origin document has no storage to seed, and needs none. */
+      }
+  }, seedAreas(seeds));
+}
+
+/** A declared click's button or link, the first one showing. */
+const dismissTarget = (page, step) => {
+  const scope = step.within ? page.locator(step.within).first() : page;
+  return scope
+    .getByRole("button", { name: step.click, exact: true })
+    .or(scope.getByRole("link", { name: step.click, exact: true }))
+    .filter({ visible: true })
+    .first();
+};
+
+/**
+ * Keep watching a page for its declared overlays after load: Playwright's locator handlers look for each one before every
+ * action on the page (a press, a fill, a hover) and click it first, so an overlay that arrives later than the load (a card
+ * shown once a camera connects) never takes a press meant for the page. Nothing runs between actions, so a page with no
+ * overlay pays one visibility query per declared click per action. Once per page; returns the page's watch record:
+ * `fired`, the names clicked since `clickDismissals` last reported them, and `paused`, held while a tool presses a declared
+ * button itself (the handler would close it under that press).
+ */
+const WATCHES = new WeakMap();
+export async function watchDismissals(page, clicks) {
+  if (WATCHES.has(page)) return WATCHES.get(page);
+  if (!clicks?.length || typeof page?.addLocatorHandler !== "function") return null;
+  const watch = { fired: [], paused: 0 };
+  WATCHES.set(page, watch);
+  for (const step of clicks) {
+    const target = dismissTarget(page, step);
+    await page
+      .addLocatorHandler(
+        target,
+        async () => {
+          if (watch.paused > 0) return;
+          if (!(await target.click({ timeout: 2000 }).then(() => true, () => false))) return;
+          watch.fired.push(step.click);
+          await target.waitFor({ state: "hidden", timeout: 2000 }).catch(() => undefined);
+        },
+        /* The handler itself waits for the overlay to go; a paused one leaves it, and the press goes on. */
+        { noWaitAfter: true },
+      )
+      .catch(() => undefined);
+  }
+  return watch;
+}
+
+/** Run `work` with the page's watch held, so the press it makes on a declared button is its own. */
+export async function withDismissalsPaused(page, work) {
+  const watch = WATCHES.get(page);
+  if (watch) watch.paused += 1;
+  try {
+    return await work();
+  } finally {
+    if (watch) watch.paused -= 1;
+  }
 }
 
 /**
- * Click whatever declared dismissals are showing on this page RIGHT NOW. Names come back so the run can say what
- * fired: a dismissal that never matches anything is a fact worth seeing, not a silence.
+ * Click whatever declared dismissals are showing on this page right now, and start watching it for the ones that come later.
+ * Names come back so the run can say what fired, the watch's own clicks since the last call included: a dismissal that never
+ * matches anything is a fact worth seeing, not a silence.
  */
 export async function clickDismissals(page, clicks) {
-  const fired = [];
-  for (const step of clicks) {
-    const scope = step.within ? page.locator(step.within).first() : page;
-    for (const role of ["button", "link"]) {
-      const target = scope.getByRole(role, { name: step.click, exact: true }).first();
+  const watch = await watchDismissals(page, clicks);
+  const fired = watch ? watch.fired.splice(0) : [];
+  await withDismissalsPaused(page, async () => {
+    for (const step of clicks) {
+      const target = dismissTarget(page, step);
       if (!(await target.isVisible().catch(() => false))) continue;
-      const done = await target.click({ timeout: 2000 }).then(() => true, () => false);
-      if (done) {
+      if (await target.click({ timeout: 2000 }).then(() => true, () => false)) {
         fired.push(step.click);
         await page.waitForTimeout(250);
-        break;
       }
     }
-  }
+  });
   return fired;
 }
 
 /**
- * THE FRAMEWORK'S DEV OVERLAY IS IN NO PICTURE. Next draws its dev indicator (and its error toast) on dev-server pages only, so a
+ * The page as a failed run left it, written to `file` as a picture (the capture writes these to `rounds/<slug>/failed/`, scratch
+ * the canvas never shows), for whoever fixes what failed. An older file there is removed first, so a picture from an earlier run
+ * is never taken for this one. Null when the page cannot be photographed within `limitMs`.
+ */
+export async function failurePicture(page, file, { scale = 1, quality = 92, mobile = false, limitMs = 10_000 } = {}) {
+  rmSync(file, { force: true });
+  let timer = null;
+  try {
+    const shot = (async () => {
+      /* Safari's engine (a Tauri app's pages) has no DevTools shutter: a PNG screenshot encoded to WebP. */
+      const { isWebKitPage, webkitShot } = await import("./webkit-shot.mjs");
+      if (isWebKitPage(page)) return webkitShot(page, { quality });
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        const laidOut = page.viewportSize();
+        if (laidOut) await cdp.send("Emulation.setDeviceMetricsOverride", { width: laidOut.width, height: laidOut.height, deviceScaleFactor: scale, mobile });
+        const { data } = await cdp.send("Page.captureScreenshot", { format: "webp", quality });
+        return Buffer.from(data, "base64");
+      } finally {
+        await cdp.detach().catch(() => undefined);
+      }
+    })();
+    /* Past the limit the page may be closed under it; that late rejection is expected. */
+    shot.catch(() => undefined);
+    const image = await Promise.race([shot, new Promise((_, reject) => (timer = setTimeout(() => reject(new Error("timed out")), limitMs)))]);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, image);
+    return file;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The framework's dev overlay is in no picture. Next draws its dev indicator (and its error toast) on dev-server pages only, so a
  * frame captured on the dev server and the same frame from a build would differ by it. Added once the page has loaded: a node in
  * the head before hydration is one the framework did not render.
  */
 export const DEV_OVERLAY_CSS = "nextjs-portal, #__next-build-watcher { display: none !important; }";
-export const hideDevOverlay = (page) => page.addStyleTag({ content: DEV_OVERLAY_CSS }).catch(() => undefined);
+/**
+ * The overlays of a project's own stack (`devOverlays` in tool/stack.mjs: Vite's error overlay, webpack's client overlay), as the
+ * rule above; no stack is today's Next rule, and a stack with none adds nothing to the page.
+ */
+export const devOverlayCss = (stack) => (Array.isArray(stack?.devOverlays) ? (stack.devOverlays.length > 0 ? `${stack.devOverlays.join(", ")} { display: none !important; }` : null) : DEV_OVERLAY_CSS);
+export const hideDevOverlay = (page, stack = null) => {
+  const content = devOverlayCss(stack);
+  return content ? page.addStyleTag({ content }).catch(() => undefined) : Promise.resolve(undefined);
+};
+/**
+ * The stack's hot-reload sockets as one pattern for `page.routeWebSocket` (`hmrSockets` in tool/stack.mjs), for a tool that closes
+ * them while it holds a page still; no stack is Next's. Null for a stack that has none.
+ */
+export function hmrSocketPattern(stack) {
+  const list = Array.isArray(stack?.hmrSockets) ? stack.hmrSockets : [/_next\/webpack-hmr|turbopack-hmr|__nextjs_hmr/];
+  if (list.length === 0) return null;
+  return new RegExp(list.map((one) => (one instanceof RegExp ? one.source : String(one))).join("|"));
+}
 
 /**
- * A PICTURE IS TAKEN WHEN TWO SHOTS IN A ROW COME OUT BYTE FOR BYTE IDENTICAL, `STABLE_GAP_MS` apart, at most `STABLE_TRIES` shots:
+ * A picture is taken when two shots in a row come out byte for byte identical, `STABLE_GAP_MS` apart, at most `STABLE_TRIES` shots:
  * a page still loading or moving (a number counting up, a spring) cannot. `shoot` returns the bytes; `before` runs ahead of every
  * shot after the first. Returns the last shot, whether it was stable, and how many were taken. The capture and the design system
  * capture both use it, so their pictures are proved the same way.
  */
 export const STABLE_TRIES = 5;
 export const STABLE_GAP_MS = 600;
-export async function stableShot(page, shoot, { before } = {}) {
+export async function stableShot(page, shoot, { before, gap = STABLE_GAP_MS } = {}) {
   let previous = null;
+  /* Every shot of an unstable run, oldest first: where they differ is what moves on its own (`animated`). */
+  const takes = [];
   for (let tries = 1; ; tries += 1) {
     if (tries > 1 && before) await before();
     const image = await shoot();
     if (previous && Buffer.compare(previous, image) === 0) return { image, stable: true, tries };
     previous = image;
-    await page.waitForTimeout(STABLE_GAP_MS);
-    if (tries >= STABLE_TRIES) return { image, stable: false, tries };
+    takes.push(image);
+    await page.waitForTimeout(gap);
+    if (tries >= STABLE_TRIES) return { image, stable: false, tries, takes };
   }
 }
 
@@ -456,7 +940,7 @@ export function forbidRemedy({ appUrl, storageState, hits }) {
   const file = storageState ?? "design-canvas/auth-state.json";
   return [
     `${hits} frame(s) show text this canvas forbids: an overlay from the app is covering the picture. The remedy, in order:`,
-    `  1. Dismiss it one time in the capture browser's own origin and save the session again: npx playwright open --save-storage=${file} ${appUrl}`,
+    `  1. Dismiss it one time in the sign-in window, which saves the session again as it closes: ${signInCommand({ file, url: appUrl, keep: true })}`,
     `  2. Or declare the dismissal in design-canvas/dismiss.json, which the capture and the oracle both read:`,
     `       { "*": [ { "localStorage": { "<the app's dismissal key>": "1" } }, { "click": "<the button's exact name>" } ] }`,
     `  3. Keep the overlay's text in this canvas's \`forbid\` list either way: it is what catches the next campaign the app ships.`,

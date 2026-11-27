@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pocket</title>
+<style>
+:root {
+  --ink: #1d2433;
+  --muted: #5d6676;
+  --line: #e3e6eb;
+  --brand: #2f6f5e;
+  --brand-ink: #ffffff;
+  --soft: #edf1f4;
+  --page: #f6f7f9;
+  --card: #ffffff;
+  --danger: #b42318;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.4 -apple-system, "Helvetica Neue", Arial, sans-serif; color: var(--ink); background: var(--page); }
+[hidden] { display: none !important; }
+.app { max-width: 480px; margin: 0 auto; min-height: 100vh; padding-bottom: 32px; }
+.top { display: flex; align-items: flex-end; justify-content: space-between; padding: 24px 16px 8px; }
+.top h1 { margin: 0; font-size: 26px; font-weight: 700; }
+.top .sub { margin: 2px 0 0; color: var(--muted); }
+.top a { color: var(--brand); font-weight: 600; text-decoration: none; }
+.tabs { display: flex; gap: 8px; padding: 8px 16px 4px; }
+.filters { display: flex; gap: 8px; padding: 4px 16px 0; }
+.section { margin: 16px 16px 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.actions { display: flex; gap: 8px; padding: 12px 16px 0; }
+.btn { appearance: none; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+.btn.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+.btn:hover { border-color: #c7ccd4; }
+.btn.primary:hover { background: #285f51; }
+.btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.chip { appearance: none; display: inline-flex; align-items: center; border: 0; border-radius: 999px; padding: 6px 14px; background: var(--soft); color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--brand-ink); }
+.pill { appearance: none; display: inline-flex; align-items: center; border: 0; border-radius: 999px; padding: 6px 14px; background: var(--soft); color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; }
+.pill[aria-pressed="true"] { background: var(--ink); color: var(--brand-ink); }
+.list { margin: 0 16px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
+.row:last-child { border-bottom: 0; }
+.row.slim { padding: 8px 16px; font-size: 14px; }
+.row .note { color: var(--muted); font-size: 13px; }
+.row .amount { font-variant-numeric: tabular-nums; font-weight: 600; }
+.field { width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; background: var(--card); color: var(--ink); }
+.label { display: block; margin: 12px 0 6px; font-weight: 600; }
+.error { margin: 6px 0 0; color: var(--danger); font-size: 13px; }
+.scrim { position: fixed; inset: 0; background: rgba(16, 24, 40, 0.4); }
+.sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 480px; margin: 0 auto; padding: 20px 16px 28px; background: var(--card); border-radius: 18px 18px 0 0; box-shadow: 0 -8px 24px rgba(16, 24, 40, 0.12); }
+.sheet h2 { margin: 0; font-size: 20px; }
+.gate { max-width: 360px; margin: 120px auto; padding: 0 16px; text-align: center; }
+.gate h1 { margin: 0 0 8px; font-size: 24px; }
+.gate p { margin: 0; color: var(--muted); }
+</style>
+</head>
+<body>
+<main class="gate" id="gate" hidden>
+  <h1>Pocket is made for phones</h1>
+  <p>Open this page on your phone to see your budget</p>
+</main>
+
+<div class="app" id="app" hidden>
+  <header class="top">
+    <div>
+      <h1 id="month">Pocket</h1>
+      <p class="sub" id="spent"></p>
+    </div>
+    <a href="#/settings">Settings</a>
+  </header>
+
+  <section id="home">
+    <nav class="tabs" aria-label="Sections">
+      <button type="button" class="chip" data-tab="spending" aria-pressed="true">Spending</button>
+      <button type="button" class="chip" data-tab="bills" aria-pressed="false">Bills</button>
+      <button type="button" class="chip" data-tab="savings" aria-pressed="false">Savings</button>
+    </nav>
+
+    <div data-panel="spending">
+      <div class="filters">
+        <button type="button" class="pill" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" class="pill" data-filter="food" aria-pressed="false">Food</button>
+        <button type="button" class="pill" data-filter="travel" aria-pressed="false">Travel</button>
+      </div>
+      <p class="section">This month</p>
+      <div class="list" id="expenses"></div>
+      <div class="actions">
+        <button type="button" class="btn primary" id="add">Add expense</button>
+      </div>
+    </div>
+
+    <div data-panel="bills" hidden>
+      <p class="section">Due this month</p>
+      <div class="list">
+        <div class="row slim"><span>Rent</span><span class="note">Due on the 1st</span><span class="amount">$780.00</span></div>
+        <div class="row slim"><span>Phone</span><span class="note">Due on the 12th</span><span class="amount">$30.00</span></div>
+        <div class="row slim"><span>Internet</span><span class="note">Due on the 20th</span><span class="amount">$35.00</span></div>
+      </div>
+    </div>
+
+    <div data-panel="savings" hidden>
+      <p class="section">Goals</p>
+      <div class="list">
+        <div class="row"><span>Emergency fund</span><span class="note">$1,240 of $3,000</span></div>
+        <div class="row"><span>Summer trip</span><span class="note">$310 of $1,000</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="settings" hidden>
+    <p class="section">Settings</p>
+    <div class="list">
+      <div class="row"><span>Currency</span><span class="note">US dollar</span></div>
+      <div class="row"><span>Week starts on</span><span class="note">Monday</span></div>
+    </div>
+    <div class="actions">
+      <a class="btn" href="#/">Done</a>
+      <button type="button" class="btn" disabled>Sync with bank</button>
+    </div>
+    <div class="actions">
+      <button type="button" id="export" style="appearance: none; border: 1px solid #2f6f5e; background: #2f6f5e; color: #ffffff; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer">Export as CSV</button>
+    </div>
+  </section>
+</div>
+
+<div id="sheet" hidden>
+  <div class="scrim" id="scrim"></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <h2 id="sheet-title">New expense</h2>
+    <label class="label" for="what">What for</label>
+    <input class="field" id="what" placeholder="Groceries">
+    <label class="label" for="amount">Amount</label>
+    <input class="field" id="amount" inputmode="decimal" placeholder="0.00">
+    <p class="error" id="amount-error" hidden>Enter an amount</p>
+    <div class="actions">
+      <button type="button" class="btn" id="cancel">Cancel</button>
+      <button type="button" class="btn primary" id="save">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+var KEY = "pocket.v1";
+var STARTER = {
+  expenses: [
+    { what: "Groceries", kind: "food", amount: 54.2 },
+    { what: "Coffee", kind: "food", amount: 4.5 },
+    { what: "Bus pass", kind: "travel", amount: 30 },
+    { what: "Pharmacy", kind: "other", amount: 12.8 }
+  ]
+};
+var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+function load() {
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY));
+    if (saved && Array.isArray(saved.expenses)) return saved;
+  } catch (error) {}
+  localStorage.setItem(KEY, JSON.stringify(STARTER));
+  return JSON.parse(JSON.stringify(STARTER));
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+function money(value) { return "$" + value.toFixed(2); }
+
+var state = load();
+var filter = "all";
+
+function drawExpenses() {
+  var list = document.getElementById("expenses");
+  list.innerHTML = "";
+  state.expenses.filter(function (one) { return filter === "all" || one.kind === filter; }).forEach(function (one) {
+    var row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = "<span></span><span class=\"amount\"></span>";
+    row.firstChild.textContent = one.what;
+    row.lastChild.textContent = money(one.amount);
+    list.appendChild(row);
+  });
+  var total = state.expenses.reduce(function (sum, one) { return sum + one.amount; }, 0);
+  document.getElementById("spent").textContent = money(total) + " spent so far";
+}
+
+function showTab(name) {
+  document.querySelectorAll("[data-tab]").forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.tab === name)); });
+  document.querySelectorAll("[data-panel]").forEach(function (panel) { panel.hidden = panel.dataset.panel !== name; });
+}
+
+function route() {
+  var settings = location.hash === "#/settings";
+  document.getElementById("home").hidden = settings;
+  document.getElementById("settings").hidden = !settings;
+}
+
+function openSheet(open) {
+  document.getElementById("sheet").hidden = !open;
+  document.getElementById("amount-error").hidden = true;
+  if (open) {
+    document.getElementById("what").value = "";
+    document.getElementById("amount").value = "";
+  }
+}
+
+function start() {
+  /* A big screen with a mouse gets a notice instead of the app; test browsers are let through. */
+  var bigScreen = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  if (bigScreen && !navigator.webdriver) {
+    document.getElementById("gate").hidden = false;
+    return;
+  }
+  document.getElementById("app").hidden = false;
+  document.getElementById("month").textContent = MONTHS[new Date().getMonth()];
+  document.querySelectorAll("[data-tab]").forEach(function (button) { button.addEventListener("click", function () { showTab(button.dataset.tab); }); });
+  document.querySelectorAll("[data-filter]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      filter = button.dataset.filter;
+      document.querySelectorAll("[data-filter]").forEach(function (other) { other.setAttribute("aria-pressed", String(other === button)); });
+      drawExpenses();
+    });
+  });
+  document.getElementById("add").addEventListener("click", function () { openSheet(true); });
+  document.getElementById("cancel").addEventListener("click", function () { openSheet(false); });
+  document.getElementById("scrim").addEventListener("click", function () { openSheet(false); });
+  document.getElementById("save").addEventListener("click", function () {
+    var amount = parseFloat(document.getElementById("amount").value);
+    if (!(amount > 0)) {
+      document.getElementById("amount-error").hidden = false;
+      return;
+    }
+    state.expenses.push({ what: document.getElementById("what").value || "Other", kind: "other", amount: amount });
+    save();
+    drawExpenses();
+    openSheet(false);
+  });
+  document.getElementById("export").addEventListener("click", function () {
+    var lines = state.expenses.map(function (one) { return one.what + "," + one.amount.toFixed(2); });
+    var link = document.createElement("a");
+    link.href = "data:text/csv;charset=utf-8," + encodeURIComponent("What,Amount\n" + lines.join("\n"));
+    link.download = "pocket.csv";
+    link.click();
+  });
+  window.addEventListener("hashchange", route);
+  drawExpenses();
+  route();
+}
+
+start();
+</script>
+</body>
+</html>

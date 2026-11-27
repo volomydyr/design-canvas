@@ -6,22 +6,22 @@
  *   node --test tool/tests/tools.test.mjs
  *
  * The core's tests are a separate suite (vitest, inside a project the canvas is installed into), because they need React.
- *
- * NOT INSTALLED into a project: the installer copies only the files it lists.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { loadDismissals, loginRedirect, safeLine, waitForServedFrames } from "../browser-guards.mjs";
-import { describeChange, inside, plainName, sayChange, snapshotReview, takeLive, vetComments } from "../review-store.mjs";
+import { cameraArgs, gpuArgs, launchBrowser, loadDismissals, loginRedirect, openContext, safeLine, waitForServedFrames } from "../browser-guards.mjs";
+import { closeBrowser } from "../browser-lifecycle.mjs";
+import { describeChange, inside, pageCommentId, plainName, sayChange, snapshotReview, takeLive, vetComments } from "../review-store.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-/* Every folder a test makes is removed when the suite ends. */
 const made = [];
 const scratch = () => {
   const dir = mkdtempSync(path.join(tmpdir(), "canvas-tools-test-"));
@@ -32,7 +32,7 @@ after(() => {
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
 });
 
-/* ------------------------------------------------------------------ item 2: a crash never prints the session */
+/* ------------------------------------------------------------------ a crash never prints the session */
 
 test("safeLine keeps the first line only", () => {
   const error = new Error("browser.newContext: Target closed\nCall log:\n  - options: {\"storageState\":{\"cookies\":[1]}}");
@@ -64,7 +64,7 @@ test("safeLine caps a very long line", () => {
   assert.ok(safeLine(new Error("x".repeat(2000))).length <= 240);
 });
 
-/* ------------------------------------------------------------------ item 4: the login redirect */
+/* ------------------------------------------------------------------ the login redirect */
 
 test("loginRedirect names a redirect to a sign-in route, and only that", () => {
   assert.deepEqual(loginRedirect("http://x/home", "http://x/login?next=/home"), { from: "/home", to: "/login" });
@@ -100,7 +100,7 @@ test("requireStorageState stops a run with exit code 2 and one line, without pri
   const missing = run(path.join(dir, "absent.json"));
   assert.equal(missing.status, 2);
   assert.match(missing.stderr, /does not exist/);
-  assert.match(missing.stderr, /npx playwright open --save-storage=/);
+  assert.match(missing.stderr, /sign in once with "node \S*tool\/sign-in\.mjs --url http:\/\/localhost:3000 --file /);
   assert.equal(missing.stderr.trim().split("\n").length, 1);
   const wrong = run(state);
   assert.equal(wrong.status, 2);
@@ -108,7 +108,7 @@ test("requireStorageState stops a run with exit code 2 and one line, without pri
   assert.equal(wrong.stderr.trim().split("\n").length, 1);
 });
 
-/* ------------------------------------------------------------------ item 5: declared dismissals */
+/* ------------------------------------------------------------------ declared dismissals */
 
 test("loadDismissals reads the bare-array form, the per-canvas form and the wildcard together", () => {
   const dir = scratch();
@@ -149,7 +149,7 @@ test("a dismiss.json step that is neither kind stops the run with exit code 2", 
   assert.match(run.stderr, /step 1 is neither/);
 });
 
-/* ------------------------------------------------------------------ item 1: a stranger's ids never reach a path */
+/* ------------------------------------------------------------------ a stranger's ids never reach a path */
 
 test("plainName accepts letters, digits, dash and underscore and nothing else", () => {
   for (const good of ["p3", "opt-a", "report_open-2", "A1"]) assert.equal(plainName(good), true, good);
@@ -167,12 +167,47 @@ test("vetComments refuses a record whose id, frame or box could do harm, and kee
     { id: "p5", frame: "opt-a", region: { x: 1, y: 2, w: NaN, h: 4 } },
     null,
     { id: "constructor", frame: "opt-b", region },
+    { id: "p6", frame: "opt-b", region },
   ]);
-  assert.deepEqual(usable.map((one) => one.id), ["p1", "constructor"]);
-  assert.equal(refused.length, 5);
-  assert.match(refused[0].why, /id .* is not a plain name/);
+  assert.deepEqual(usable.map((one) => one.id), ["p1", "p6"]);
+  assert.equal(refused.length, 6);
+  assert.match(refused[0].why, /id .* is not one the page mints/);
   assert.match(refused[1].why, /frame .* is not a plain name/);
   assert.match(refused[2].why, /box/);
+  assert.match(refused[5].why, /id .* is not one the page mints/);
+});
+
+test("pageCommentId accepts only the ids the shared page mints, p and a number", () => {
+  for (const good of ["p1", "p3", "p40", "p123456"]) assert.equal(pageCommentId(good), true, good);
+  for (const bad of ["", "p", "P1", "c40", "p1a", "p-1", "p1.png", "p1/..", "../p1", "p1\n", "p1\0", "constructor", "__proto__", "p".concat("1".repeat(13)), 1, null, undefined, {}])
+    assert.equal(pageCommentId(bad), false, JSON.stringify(bad));
+});
+
+test("review-comments refuses a crafted comment id and writes nothing outside its comments folder", () => {
+  const project = scratch();
+  const out = path.join(project, "design-canvas", "review", "t");
+  mkdirSync(out, { recursive: true });
+  const data = { sections: [{ title: "Options", frames: [{ id: "opt-a", label: "A", w: 10, h: 10 }] }] };
+  writeFileSync(path.join(out, "index.html"), `<script id="canvas-data" type="application/json">${JSON.stringify(data)}</script>`);
+  const region = { x: 1, y: 1, w: 5, h: 5 };
+  const live = path.join(project, "live-review.json");
+  writeFileSync(
+    live,
+    JSON.stringify({
+      comments: [
+        { id: "../../../../escaped", frame: "opt-a", region, note: "climb" },
+        { id: "c40", frame: "opt-a", region, note: "a canvas id, not a page id" },
+        { id: "p1", frame: "opt-a", region, note: "answered", answer: { text: "done", at: "2026-10-28T00:00:00Z" } },
+      ],
+    }),
+  );
+  const run = spawnSync(process.execPath, [path.join(HERE, "..", "review-comments.mjs"), "list", "--canvas", "t", "--file", live, "--project", project], { encoding: "utf8" });
+  assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`);
+  assert.match(run.stderr, /REFUSED a record \("\.\.\/\.\.\/\.\.\/\.\.\/escaped"\)/);
+  assert.match(run.stderr, /REFUSED a record \("c40"\)/);
+  assert.match(run.stdout, /no open comments \(1 answered, 2 refused\)/);
+  assert.equal(existsSync(path.join(project, "escaped.png")), false);
+  assert.equal(existsSync(path.join(out, "comments")), false);
 });
 
 test("inside refuses a path that leaves its base", () => {
@@ -180,9 +215,11 @@ test("inside refuses a path that leaves its base", () => {
   assert.equal(inside(base, "shots", "a.webp"), path.join(base, "shots", "a.webp"));
   assert.throws(() => inside(base, "..", "x.png"), /outside/);
   assert.throws(() => inside(base, "comments", "../../x.png"), /outside/);
+  /* The picture path is checked against the comments folder itself, so a name cannot land beside it either. */
+  assert.throws(() => inside(path.join(base, "comments"), "../review.json"), /outside/);
 });
 
-/* ------------------------------------------------------------------ item 7: snapshots and what changed elsewhere */
+/* ------------------------------------------------------------------ snapshots and what changed elsewhere */
 
 test("describeChange and sayChange name what was added, removed and edited, whatever the key order", () => {
   const before = { comments: [{ id: "p1", note: "a", by: "x" }, { id: "p2", note: "b" }, { id: "p3", note: "c" }] };
@@ -268,4 +305,63 @@ test("a run waits for a dev server that has not reloaded the declaration yet, an
   let once = 0;
   assert.deepEqual(await waitForServedFrames(async () => (once++, new Set(["a"])), ["a"]), []);
   assert.equal(once, 1);
+});
+
+/* ------------------------------------------------------------------ the camera */
+
+const cameraProject = process.env.CANVAS_TEST_PROJECT;
+let cameraChromium = null;
+if (cameraProject) {
+  try {
+    cameraChromium = createRequire(path.join(cameraProject, "package.json"))("playwright").chromium;
+  } catch {
+    cameraChromium = null;
+  }
+}
+
+test("the capture browser has a camera: a page that films gets a live track without a prompt", cameraChromium ? {} : { skip: "set CANVAS_TEST_PROJECT to a project that has playwright to run the browser tests" }, async () => {
+  assert.ok(cameraArgs().includes("--use-fake-device-for-media-stream") && cameraArgs().includes("--use-fake-ui-for-media-stream") && cameraArgs().includes("--enable-gpu"));
+  assert.equal(cameraArgs("/p/clip.y4m").at(-1), "--use-file-for-fake-video-capture=/p/clip.y4m");
+  /* Served from this machine's own address, as an app is: a camera is offered only to a secure context. */
+  const server = http.createServer((request, response) => response.writeHead(200, { "content-type": "text/html" }).end("<video autoplay muted playsinline></video>"));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const browser = await launchBrowser(cameraChromium, { who: "camera-test" });
+  try {
+    const context = await openContext(browser, {}, { who: "camera-test" });
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const state = await page.evaluate(async () => {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      const video = document.querySelector("video");
+      video.srcObject = stream;
+      await new Promise((resolve) => (video.onloadeddata = resolve));
+      return { track: stream.getVideoTracks()[0].readyState, width: video.videoWidth };
+    });
+    assert.equal(state.track, "live");
+    assert.ok(state.width > 0, "frames arrive");
+  } finally {
+    await closeBrowser(browser);
+    server.close();
+  }
+});
+
+test("a browser that proves Open has no camera: no fake device, no permission, as a reviewer's may have neither", cameraChromium ? {} : { skip: "set CANVAS_TEST_PROJECT to a project that has playwright to run the browser tests" }, async () => {
+  assert.ok(!gpuArgs().some((one) => one.includes("fake")) && gpuArgs().includes("--enable-gpu"));
+  const server = http.createServer((request, response) => response.writeHead(200, { "content-type": "text/html" }).end("<p>page</p>"));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const browser = await launchBrowser(cameraChromium, { who: "camera-test", cameraFeed: "/p/clip.y4m", camera: false });
+  try {
+    const context = await openContext(browser, {}, { who: "camera-test", camera: false });
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const state = await page.evaluate(async () => ({
+      labels: (await navigator.mediaDevices.enumerateDevices()).filter((one) => one.kind === "videoinput" && one.label).length,
+      permission: (await navigator.permissions.query({ name: "camera" })).state,
+    }));
+    assert.equal(state.labels, 0, "no named camera");
+    assert.notEqual(state.permission, "granted");
+  } finally {
+    await closeBrowser(browser);
+    server.close();
+  }
 });

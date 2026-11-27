@@ -1,0 +1,5 @@
+
+@font-face { font-family: '__Inter_ref'; font-style: normal; font-weight: 100 900; font-display: swap; src: url(/_canvas/inter.woff2) format('woff2'); }
+@font-face { font-family: '__Inter_Fallback_ref'; src: local("Arial"); ascent-override: 90.49%; descent-override: 22.56%; line-gap-override: 0.00%; size-adjust: 107.06%; }
+.__className_ref { font-family: '__Inter_ref', '__Inter_Fallback_ref'; font-style: normal; }
+.__variable_ref { --font-inter: '__Inter_ref', '__Inter_Fallback_ref'; }

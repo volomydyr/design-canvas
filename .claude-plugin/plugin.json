@@ -12,5 +12,6 @@
     "user-flows",
     "playwright",
     "nextjs"
-  ]
+  ],
+  "types": "./hooks/state.d.ts"
 }

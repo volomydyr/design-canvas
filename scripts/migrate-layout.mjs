@@ -1,5 +1,5 @@
 /**
- * design-canvas — MOVE AN OLDER INSTALL TO TODAY'S LAYOUT, once, at install time, so nothing at run time reads an old one.
+ * design-canvas: move an older install to the current layout, once, at install time, so nothing at run time reads an old one.
  *
  *   design-canvas/comments.json + comments/<id>.png   ->  comments/<slug>.json + comments/<slug>/<id>.png
  *   design-canvas/shots/manifest.json + shots/*.webp  ->  shots/<slug>/
@@ -9,7 +9,7 @@
  *
  * `<slug>` is the canvas the flat review file names in its `canvas` field, else `main` (the only canvas a flat install had).
  *
- * NOTHING IS DELETED. Pictures are copied and the originals stay where they were (the flat manifest is renamed to
+ * Nothing is deleted. Pictures are copied and the originals stay where they were (the flat manifest is renamed to
  * `manifest.json.migrated`); a flat review file and its numbered backups move into `comments/.migrated/`, and a review file
  * rewritten in place is copied there first. A target that already exists is never overwritten: that step is skipped and
  * said. Running it again changes nothing.
@@ -151,6 +151,9 @@ export function migrateLayout(canvasDir) {
         said.push(`comments/${name} does not parse, so it was not migrated`);
         continue;
       }
+      /* A signed file was written by a core that already keeps `waiting`, `maxId` and `viewedAt`, and a rewrite here would carry no
+         signature, so the next read would put it back as changed outside the canvas. */
+      if (typeof review.sig === "string") continue;
       const next = { ...review };
       const notes = [];
       if (!next.waiting && (Array.isArray(review.seen) || Array.isArray(review.changed))) {

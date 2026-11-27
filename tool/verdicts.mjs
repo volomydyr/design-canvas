@@ -1,52 +1,64 @@
 #!/usr/bin/env node
 /**
- * design-canvas — WHAT THE REVIEWER DECIDED ABOUT EACH OPTION, and whether the canvas knows it.
+ * design-canvas — the verdict on each option, and whether the canvas knows it.
  *
- * THE FAILURE THIS EXISTS FOR. A verdict is a comment: liking or disliking an option writes a record into
- * `design-canvas/comments/<canvas>.json`, and everything downstream — the hand-off prompt, the next round,
- * what gets refined and what gets dropped — is generated from that file. Which is correct right up until the
- * reviewer says it out loud instead of clicking it. Then the file holds no verdict, the generator reads no
- * verdict, and it does what an empty set implies: it revives an option the reviewer dropped and drops the
- * one they asked for by name. From the outside that looks like the tool ignoring the reviewer.
+ * A verdict is a comment: liking or disliking an option writes a record into `design-canvas/comments/<canvas>.json`, and the
+ * hand-off prompt and the next round are generated from that file. A verdict given in conversation instead of on the canvas
+ * would be missing from it, so it is recorded here and the file and the conversation agree.
  *
- * The reviewer is not the problem. Saying which options to keep in a sentence is faster than clicking, and the
- * canvas cannot hear it. So the gap is closed on this side: before a round is generated, every option must
- * have a RECORDED verdict, and a verdict given in conversation is recorded here with the reviewer's own
- * words attached, so the file and the conversation cannot disagree.
- *
- *   node design-canvas/verdicts.mjs list   --canvas <slug>
- *   node design-canvas/verdicts.mjs check  --canvas <slug>
- *   node design-canvas/verdicts.mjs record --canvas <slug> --screen <id> --value like|dislike \
- *                                          --said-file <a file holding the reviewer's exact words>
- *
- * The words go through a file (`-` reads stdin), never on the command line, where their quotes or `$(` would be run by the
- * shell. `--said "<words>"` is still read, for older notes.
+ *   node <skill>/tool/verdicts.mjs list   --canvas <slug>
+ *   node <skill>/tool/verdicts.mjs check  --canvas <slug>
+ *   node <skill>/tool/verdicts.mjs record --canvas <slug> --screen <id> --value like|dislike
  *
  * `check` exits 1 when any option on the exploration has no verdict, and names them. Run it before
  * generating a round; a round built on an unknown verdict is a guess presented as a decision.
  *
- * `record` is for a verdict given in conversation. It writes the same shape the canvas button writes, so it
- * drains, counts and replaces identically, plus the quote, because a decision without its own words is the
- * paraphrase this whole tool exists to avoid.
+ * Likes and dislikes are the reviewer's until Hand Off, like notes (`handedOffAt`, core/note-state.mjs): `list` and `check` read
+ * only what a Hand Off carried and say how many more there are, without naming them. `--before-handoff` reads them all, only when
+ * the reviewer asked in the chat to have them looked at early, and says so.
+ *
+ * `record` is for a verdict given in conversation. It writes the same shape the canvas button writes, so it drains, replaces
+ * and decides the next round identically; it is marked `recordedBy: "agent"`, so Send to Agent never counts it, and its note
+ * says it came from conversation.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
+import { handedOff } from "../core/note-state.mjs";
+import { coreFile, projectFrom, toolCommand, withoutProject } from "./project-root.mjs";
 
-/* The folder this file sits in IS design-canvas/, so the review is found from any directory: a tool that only worked from the
-   project root asked the person running it to remember where to stand. */
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.dirname(HERE);
+/* The project this run works on (`--project`, else the git top of the working directory) and its canvas folder. */
+const { root: ROOT, canvasDir: CANVAS_DIR } = projectFrom();
+await (await import("../scripts/catch-up.mjs")).startOfRun({ who: "verdicts", root: ROOT });
 const relative = (file) => path.relative(ROOT, file);
 
-const argv = process.argv.slice(2);
+const argv = withoutProject(process.argv.slice(2));
 const mode = argv[0];
 const argOf = (name) => {
   const at = argv.indexOf(`--${name}`);
   return at === -1 ? undefined : argv[at + 1];
 };
+
+/* A flag this tool does not read is refused, never ignored. Every flag it reads takes a value. */
+{
+  const valued = ["canvas", "screens", "screen", "value"];
+  const unknown = [];
+  for (let at = 1; at < argv.length; at += 1) {
+    const name = argv[at].startsWith("--") ? argv[at].slice(2) : null;
+    if (name === "before-handoff") continue;
+    if (name === null || !valued.includes(name)) unknown.push(argv[at]);
+    else at += 1;
+  }
+  if (unknown.length) {
+    console.error(
+      `verdicts: ${unknown.map((one) => JSON.stringify(one)).join(", ")}: not an argument this tool reads. It reads list, check or ` +
+        `record, then --canvas <slug>, --screens <dump-screens output>, and for record --screen <id> --value like|dislike; --before-handoff; and --project <root>`,
+    );
+    process.exit(2);
+  }
+}
 
 const canvas = argOf("canvas") ?? "main";
 if (!/^[a-z0-9][a-z0-9-]*$/.test(canvas)) {
@@ -54,7 +66,7 @@ if (!/^[a-z0-9][a-z0-9-]*$/.test(canvas)) {
   process.exit(1);
 }
 
-const file = path.join(HERE, "comments", `${canvas}.json`);
+const file = path.join(CANVAS_DIR, "comments", `${canvas}.json`);
 if (!existsSync(file)) {
   console.error(`no review file for canvas "${canvas}", looked for:`);
   console.error(`  ${relative(file)}`);
@@ -62,13 +74,25 @@ if (!existsSync(file)) {
   process.exit(1);
 }
 
-const data = JSON.parse(readFileSync(file, "utf8"));
+/* Through the canvas's own reader and writer, so the file stays signed and a changed one is refused (`comment-file.mjs`). */
+const { commentPaths, integrityProblem, readCommentFile, updateCommentFile } = await import(pathToFileURL(coreFile("comment-file.mjs")).href);
+const paths = commentPaths(CANVAS_DIR, canvas);
+const data = await readCommentFile(paths);
+const changedOutside = integrityProblem(data, canvas);
+if (changedOutside) {
+  console.error(changedOutside);
+  process.exit(1);
+}
 const comments = data.comments ?? [];
-const verdictOf = (screenId) =>
-  comments.find((one) => one.screenId === screenId && (one.kind === "like" || one.kind === "dislike"));
+const isVerdict = (one) => one.kind === "like" || one.kind === "dislike";
+/* What the reviewer has not handed off is theirs: read only with --before-handoff, and said when it is. */
+const early = argv.includes("--before-handoff");
+const visible = comments.filter((one) => early || handedOff(one));
+const unsentVerdicts = comments.filter((one) => isVerdict(one) && !one.consumedAt && !handedOff(one));
+const verdictOf = (screenId) => visible.find((one) => one.screenId === screenId && isVerdict(one));
 
 /**
- * WHICH SCREENS ARE OPTIONS. Read from the served declaration when it is there, so this tool does not carry a
+ * Which screens are options. Read from the served declaration when it is there, so this tool does not carry a
  * second idea of what an exploration is. `--screens` accepts the same dump the capture uses, for a project
  * whose declaration lives somewhere this cannot guess.
  */
@@ -79,19 +103,22 @@ function options() {
     const screens = parsed.screens ?? parsed;
     return screens.filter((one) => one.exploration || one.round).map((one) => one.id);
   }
-  /* Fall back to what the reviewer has actually touched: any screen already carrying a verdict, plus any the
-     caller names. Enough for `record`; `check` says so rather than pretending it knows the full list. */
-  return [...new Set(comments.map((one) => one.screenId))];
+  /* Fallback: the screens already carrying a verdict. Enough for `record`; `check` says the list may be partial. */
+  return [...new Set(visible.map((one) => one.screenId))];
 }
 
 if (mode === "list" || mode === "check") {
   const ids = options();
+  if (early && unsentVerdicts.length > 0)
+    console.log(`--before-handoff: ${unsentVerdicts.length} like(s) or dislike(s) the reviewer has not handed off yet are included, because they asked to have them looked at early`);
   const missing = ids.filter((id) => !verdictOf(id));
   for (const id of ids) {
     const verdict = verdictOf(id);
     const said = verdict?.note ? `: ${verdict.note.split("\n")[0].slice(0, 80)}` : "";
     console.log(`  ${verdict ? verdict.kind.padEnd(7) : "none".padEnd(7)} ${id}${said}`);
   }
+  if (!early && unsentVerdicts.length > 0)
+    console.log(`\n${unsentVerdicts.length} more ${unsentVerdicts.length === 1 ? "like or dislike" : "likes or dislikes"} the reviewer has not handed off yet (theirs until they press Hand Off)`);
   if (!argOf("screens")) {
     console.log(
       "\nnote: no --screens dump given, so this lists only screens the reviewer has already touched.\n" +
@@ -102,7 +129,7 @@ if (mode === "list" || mode === "check") {
     console.error(
       `\n${missing.length} option(s) have no recorded verdict: ${missing.join(", ")}\n` +
         "A round generated now would be built on an assumption. If the reviewer decided in conversation, record it:\n" +
-        `  node design-canvas/verdicts.mjs record --canvas ${canvas} --screen <id> --value like|dislike --said-file <a file holding the reviewer's exact words>`,
+        `  ${toolCommand("verdicts.mjs")} record --canvas ${canvas} --screen <id> --value like|dislike`,
     );
     process.exit(1);
   }
@@ -112,51 +139,48 @@ if (mode === "list" || mode === "check") {
 if (mode === "record") {
   const screenId = argOf("screen");
   const value = argOf("value");
-  let said = argOf("said");
-  if (argOf("said-file") !== undefined) {
-    try {
-      said = readFileSync(argOf("said-file") === "-" ? 0 : argOf("said-file"), "utf8").trim();
-    } catch (error) {
-      console.error(`--said-file ${argOf("said-file")} cannot be read (${error.code ?? error.message})`);
-      process.exit(1);
-    }
-  }
   if (!screenId || (value !== "like" && value !== "dislike")) {
-    console.error("record needs --screen <id> and --value like|dislike, plus --said-file <a file holding the reviewer's words>.");
-    process.exit(1);
-  }
-  if (!said) {
-    console.error(
-      "record needs the reviewer's words (--said-file): a verdict recorded without the words it came from is a paraphrase, and this\n" +
-        "tool exists because a paraphrased decision already cost a round.",
-    );
+    console.error("record needs --screen <id> and --value like|dislike.");
     process.exit(1);
   }
 
+  const photographedAt = (id) => {
+    try {
+      const shots = JSON.parse(readFileSync(path.join(CANVAS_DIR, "shots", canvas, "manifest.json"), "utf8")).shots ?? [];
+      const shot = shots.find((one) => one.screenId === id);
+      return typeof shot?.url === "string" ? shot.url.replace(/^https?:\/\/[^/]+/, "") : "";
+    } catch {
+      return "";
+    }
+  };
   const existing = verdictOf(screenId);
   const shape = comments.find((one) => one.screenId === screenId);
   const now = new Date().toISOString();
   /* One verdict per screen: replaced, never appended — the same rule the canvas button follows. */
-  const rest = comments.filter((one) => one !== existing);
-  rest.push({
+  const record = {
     id: existing?.id ?? `v${Date.now().toString(36)}`,
     flowId: existing?.flowId ?? shape?.flowId ?? "",
     screenId,
     kind: value,
     label: existing?.label ?? shape?.label ?? screenId,
-    route: existing?.route ?? shape?.route ?? "",
+    /* The address the frame was photographed at goes into the signed record, so what the verdict judged never rests on an unsigned file. */
+    route: existing?.route || shape?.route || photographedAt(screenId) || "",
     state: existing?.state ?? shape?.state ?? null,
     region: existing?.region ?? shape?.region ?? { x: 0, y: 0, w: 1, h: 1 },
     image: existing?.image ?? shape?.image ?? "",
-    /* The reviewer's words, verbatim, and marked as spoken rather than clicked so nobody later reads it as a click. */
-    note: `${said}\n\n(recorded from conversation, not clicked on the canvas)`,
+    note: `${value === "like" ? "Liked" : "Disliked"} in conversation, not clicked on the canvas.`,
     createdAt: existing?.createdAt ?? now,
     editedAt: existing ? now : undefined,
-  });
+    /* Said to the agent in conversation: handed off as it is recorded, and marked as the agent's record, so the canvas never counts
+       it as the reviewer's to send (core/handoff.ts `handoffPrompt`). */
+    handedOffAt: now,
+    recordedBy: "agent",
+  };
 
-  writeFileSync(file, `${JSON.stringify({ ...data, comments: rest, updatedAt: now }, null, 1)}\n`, "utf8");
+  /* Applied to the file as it is under the lock, so a save on the page meanwhile is kept. */
+  await updateCommentFile(paths, (file) => ({ ...file, comments: [...file.comments.filter((one) => one.id !== record.id), record] }), `${value} on ${screenId}, recorded from conversation`);
   console.log(`  ${value} recorded on ${screenId} in ${relative(file)}`);
-  console.log("  it drains, counts and replaces exactly like a clicked one");
+  console.log("  it drains, replaces and decides the next round like a clicked one; Send to Claude does not count it, since you already have it");
   process.exit(0);
 }
 

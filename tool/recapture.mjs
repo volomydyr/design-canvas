@@ -1,72 +1,115 @@
 #!/usr/bin/env node
 /**
- * design-canvas: KEEP THE PICTURES THE REVIEWER LOOKS AT CURRENT, WITHOUT ANYONE REMEMBERING TO RECAPTURE.
+ * design-canvas: keep the canvas's pictures current without anyone remembering to recapture.
  *
- *   node design-canvas/recapture.mjs [--canvas <slug>]   recapture the out-of-date frames now (every canvas, or one); by hand
- *   node design-canvas/recapture.mjs --plan              say which frames are out of date, per canvas, and why; capture nothing
- *   node design-canvas/recapture.mjs --hook              the Claude Code Stop hook: decide, start the background run, return
- *   node design-canvas/recapture.mjs --focus             the background run for the canvases open now (`round.mjs` starts it)
- *   node design-canvas/recapture.mjs --opened <slug>     the canvas page was just opened: refresh that canvas (the route starts it)
+ *   node <skill>/tool/recapture.mjs [--canvas <slug>]   recapture the out-of-date frames now (every canvas, or one)
+ *   node <skill>/tool/recapture.mjs --plan              say which frames are out of date, per canvas, and why; capture nothing
  *
- * WHICH FRAMES ARE OUT OF DATE. A frame is out of date when a file its picture was made from changed since the picture was taken,
+ * Which frames are out of date. A frame is out of date when a file its picture was made from changed since the picture was taken,
  * when its own declaration changed, or when it has no picture yet. "Made from" is the stamp `capture.mjs` writes on every shot:
  * the content hash of every file in the frame's import closure (`closure.mjs`), its pinned state's file and the global style
  * inputs. This file re-hashes the files a stamp lists and compares, so it reads exactly what the capture recorded.
  *
- * WHEN AND WHAT IS RECAPTURED. Recapturing every out-of-date frame after every turn photographs canvases nobody is looking at
- * and keeps the laptop busy for minutes after a one-line change. So a recapture happens at moments, and takes the frames in focus:
+ * Nothing is captured unasked. Pictures change only in work somebody asked for: a round, or this command run
+ * on purpose, and each says what it re-photographed. Opening a canvas refreshes nothing, and the end of a turn captures nothing.
  *
- *   - the end of an agent turn in which the frames' inputs changed (`--hook`; a turn that changed nothing they are made of starts
- *     nothing, and edits inside a turn trigger nothing, because only the end of a turn is a hook event);
- *   - a review round (`round.mjs` captures the frames it names, then starts `--focus` for the canvases open now);
- *   - a request by hand (the plain command).
+ * What a recapture runs. One `capture.mjs --canvas <slug>` per canvas that has an out-of-date frame or a picture of a frame that
+ * left the declaration. The capture takes the canvas's lock, selects by the same stamps itself and leaves every other picture byte
+ * for byte as it was. A set larger than `LARGE_SET` frames runs `FEW_LANES` at a time, so the machine stays usable. No dev server
+ * answering at the project's `appUrl`, no settings or a declaration that cannot be read: one line says so and the frames stay out
+ * of date, and the next recapture finds them again.
  *
- * In focus at a turn's end or after a round: the frames of every canvas a reviewer has open right now (`openCanvases`, from the
- * reports the canvas page sends while its tab is visible), the frames on screen first, then the rest of that canvas. Every other
- * canvas stays out of date quietly, and the hook says how many frames that is in one line. A canvas refreshes as it is opened
- * (`--opened`, started by the comments route), its frames on screen first, and the pictures land in the Changed Screens queue
- * like any other capture. A set larger than `LARGE_SET` frames runs `FEW_LANES` at a time, so the machine stays usable.
- *
- * WHAT IT RUNS. One `capture.mjs --canvas <slug> --first <ids on screen>` per canvas in focus that has an out-of-date frame or a
- * picture of a frame that left the declaration. The capture takes the canvas's lock, selects by the same stamps itself and leaves
- * every other picture byte for byte as it was, so a round and a refresh of one canvas never write beside each other.
- *
- * WHEN IT DOES NOTHING. No dev server answering at the project's `appUrl` (design-canvas/settings.json), no settings, a
- * declaration that cannot be read, or this machine's answer to the install question is not yes (`--hook`, `--focus` and
- * `--opened`): one line in the log and the frames stay out of date, which a later moment, a manual capture and `check-canvas.mjs`
- * all still see. Nothing is lost by skipping: a background run that captured nothing, or whose capture failed, makes the next
- * turn's end try again even when that turn changed nothing.
- *
- * THE LOG is `design-canvas/rounds/recapture-log.txt` (scratch, gitignored with the rest of `rounds/`): what was found, and the
+ * The log is `design-canvas/rounds/recapture-log.txt` (scratch, gitignored with the rest of `rounds/`): what was found, and the
  * capture's own output.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+import { productText, sourceStamp } from "./pin-stamp.mjs";
+import { nativeApp, projectFrom } from "./project-root.mjs";
+import { slotlessText } from "./steps.mjs";
 
-/** How long the tree has to stay quiet (no other turn ending) before the background run looks. The tests shorten it with
- *  `CANVAS_RECAPTURE_QUIET_MS`; it is not a setting. */
-export const QUIET_MS = 8000;
+const SELF = fileURLToPath(import.meta.url);
+const TOOLS = path.dirname(SELF);
 
-/** The hash a stamp records for one file: the same 16 hex characters `capture.mjs` writes, and "missing" for a file that is gone. */
-export function fileStamp(root, rel) {
-  const at = path.join(root, rel);
-  return existsSync(at) ? createHash("sha256").update(readFileSync(at)).digest("hex").slice(0, 16) : "missing";
+/**
+ * The hash a stamp records for one source: the same 16 hex characters `capture.mjs` writes, "missing" for a file that is gone,
+ * and for a pinned state's key (`states.ts#<id>`) the hash of that one pin's slice (`pin-stamp.mjs`).
+ */
+export const fileStamp = sourceStamp;
+
+/**
+ * A file as a frame that asks for no option draws it, hashed (`stamp.slotless`): without its local lines (`productText` in
+ * pin-stamp.mjs: every line marked `design-canvas:local` and every line of a marked `begin` ... `end` block), then without what
+ * is left of a slot (`slotlessText` in steps.mjs), each line trimmed, and a `;` alone on its line joined to the line before it.
+ * An exploration's slot lines are all local, and a slot renders the app's own element on every frame whose address names no
+ * option, so placing a question's slot (its import, its two lines, the element one step deeper, its `;` moved to a line of its
+ * own) or removing it changes no picture of such a frame. The props on a slot's opening line run on every render, so a prop that
+ * throws breaks every frame of that screen; the exploration's own Today and option frames draw the same screen with the slot in
+ * place, and those are retaken. A file with no local line and no `;` alone on a line hashes as it did before local lines were
+ * left out, so a stamp written earlier still compares; any other file is judged once more on its next edit.
+ */
+export const pictureStamp = (text) =>
+  createHash("sha256")
+    .update(slotlessText(productText(String(text))).replace(/\n;(?=\n|$)/g, ";"))
+    .digest("hex")
+    .slice(0, 16);
+
+/** A frame that draws an exploration option: its slot lines are what it is made of, so its stamp reads them. */
+export const asksForOption = (screen) => /[?&]explore=/.test(screen?.url ?? "") || (screen?.url ?? "").startsWith("/design-canvas/explore/");
+
+/** Storage as the stamp reads it: null for none, a value kept in a file as that file's mark (its contents are a source of the frame). */
+function storageMark(storage, { files }) {
+  const out = {};
+  for (const area of ["local", "session"]) {
+    const keys = Object.keys(storage?.[area] ?? {}).sort();
+    if (keys.length === 0) continue;
+    out[area] = Object.fromEntries(keys.map((key) => {
+      const value = storage[area][key];
+      return [key, value && typeof value === "object" ? { file: files === "named" ? String(value.file) : true } : String(value)];
+    }));
+  }
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 /**
- * THE HASH A STAMP RECORDS FOR A SCREEN'S DECLARATION (`stamp.decl`): everything about the screen that decides what the picture
+ * The parts of a stamp that say what the page is opened with (`declStamp`), each appended only when present, so a frame opened
+ * with none of them keeps the stamp it always had. A settings file's value read from a file is marked as a file, never by its
+ * path: the settings reader makes that path absolute, which differs between checkouts.
+ */
+function openedWith(screen, settings) {
+  const parts = [];
+  if (screen.storage === null) parts.push("storage:none");
+  else {
+    const own = storageMark(screen.storage, { files: "named" });
+    if (own) parts.push({ storage: own });
+  }
+  if (screen.clock) parts.push(`clock:${screen.clock}`);
+  if (!settings) return parts;
+  const shared = screen.storage === null ? null : storageMark(settings.storage, { files: "marked" });
+  if (shared) parts.push({ settingsStorage: shared });
+  if (!screen.clock && settings.clock) parts.push(`settingsClock:${settings.clock}`);
+  if (["phone", "tablet"].includes(screen.device) && settings.devices?.[screen.device]?.touch === true) parts.push("touch");
+  return parts;
+}
+
+/**
+ * The hash a stamp records for a screen's declaration (`stamp.decl`): everything about the screen that decides what the picture
  * contains, with the canvas-wide network rules. `label`, `note` and `kind` are left out: renaming a tile does not change the page
  * under it. An empty or default value counts as absent, so a declaration in the served route's shape (which fills defaults)
  * stamps the same as one read from the file. `capture.mjs` writes it and this file compares it, so the two cannot disagree.
+ *
+ * What the page is opened with counts too: the screen's own `storage` (null, nothing planted, is its own picture) and `clock`, and,
+ * when `settings` is given, the project's that reach this frame (`storage` unless the screen plants nothing, `clock` unless the
+ * screen names its own, touch on a phone or tablet frame), so changing one of them puts exactly the frames it reaches out of date.
+ * Every caller passes the same `settings` (the project's, as `loadSettings` reads them), or none.
  */
-export function declStamp(screen, declaration) {
+export function declStamp(screen, declaration, settings) {
   return createHash("sha256")
     .update(
       JSON.stringify([
@@ -84,9 +127,14 @@ export function declStamp(screen, declaration) {
         screen.oneViewport || null,
         /* Appended only when present, so a screen without them keeps the stamp it always had. `writes` is left out of the
            canvas-wide list: blocking saves changes no picture. */
+        ...(screen.fullPage ? ["fullPage"] : []),
+        /* The app it is taken from, when not the project's own: another app is another picture. */
+        ...(screen.app ? [`app:${screen.app}`] : []),
+        ...(screen.scopeWords?.length ? [screen.scopeWords] : []),
         ...(screen.steps?.length ? [screen.steps] : []),
         ...(screen.network?.length ? [screen.network] : []),
         ...((declaration?.network ?? []).some((rule) => !("writes" in rule)) ? [(declaration.network ?? []).filter((rule) => !("writes" in rule))] : []),
+        ...openedWith(screen, settings),
       ]),
     )
     .digest("hex")
@@ -94,24 +142,53 @@ export function declStamp(screen, declaration) {
 }
 
 /**
- * THE EDITED FILES, MAPPED TO THE FRAMES THEY ARE PART OF.
+ * A frame photographed from another app (`app`, an app in settings `apps`): that app's own checkout draws it, so no file of this
+ * project is part of its picture, its pinned state and global inputs included. Its stamp is its declaration alone (`stampOf` in
+ * capture.mjs). Read from the frame, because a stamp written before this rule still lists the global inputs. A frame naming an
+ * app the settings do not list is never photographed: every tool refuses it before a page opens (`unknownApps`).
+ */
+export const fromOtherApp = (screen) => Boolean(screen?.app);
+
+/**
+ * The edited files, mapped to the frames they are part of.
  *
  *   frames   the canvas's declared frames: { id, frozen?, explain? }
  *   shots    the manifest's shots: { screenId, stamp: { sources: { <repo-relative file>: <hash> } } }
  *   hashOf   (rel) => the file's hash now; `fileStamp` bound to the project root, a stub in tests
  *   declOf   (frame) => its `declStamp` now; left out, a declaration is not compared
+ *   pictureOf (rel) => the file's `pictureStamp` now; left out, read from the file under `root`
+ *   root     the project, for `pictureOf`
  *
  * Returns { stale: [{ id, files, why }], edited: [<file>] }. `why` is "edited" (with the files), "declaration" (its own
  * declaration changed, and no file) or "no picture". A frozen frame
  * is history and is never listed, an explanation frame has no picture to take, and a shot taken before stamps existed has nothing
- * to compare, so it is left to a full capture. Each file is hashed once however many frames list it.
+ * to compare, so it is left to a full capture. A frame from another app (`fromOtherApp`) is judged by its declaration alone,
+ * whatever files its stamp lists. Each file is hashed once however many frames list it.
  */
-export function staleFrames({ frames, shots, hashOf, declOf }) {
+export function staleFrames({ frames, shots, hashOf, declOf, pictureOf, root }) {
   const shotOf = new Map((shots ?? []).map((shot) => [shot.screenId, shot]));
   const now = new Map();
   const hash = (rel) => {
     if (!now.has(rel)) now.set(rel, hashOf(rel));
     return now.get(rel);
+  };
+  const pictures = new Map();
+  const picture = (rel) => {
+    if (!pictures.has(rel)) {
+      let value = null;
+      try {
+        value = pictureOf ? pictureOf(rel) : root ? pictureStamp(readFileSync(path.join(root, rel), "utf8")) : null;
+      } catch {
+        /* A file that is gone draws something else: the raw hash already says it changed. */
+      }
+      pictures.set(rel, value);
+    }
+    return pictures.get(rel);
+  };
+  /* Only local lines changed, on a frame that asks for no option: the same picture (`pictureStamp`), as capture.mjs judges it. */
+  const sameDrawing = (frame, shot, rel) => {
+    const was = shot.stamp?.slotless?.[rel];
+    return Boolean(was) && !asksForOption(frame) && picture(rel) === was;
   };
   const edited = new Set();
   const stale = [];
@@ -124,9 +201,9 @@ export function staleFrames({ frames, shots, hashOf, declOf }) {
     }
     const sources = shot.stamp?.sources;
     if (!sources) continue;
-    const files = Object.entries(sources)
-      /* A wireframe's stamp is its served HTML, not a file in this tree; the capture re-reads it on every run. */
-      .filter(([rel, was]) => !rel.startsWith("wireframe:") && hash(rel) !== was)
+    const files = Object.entries(fromOtherApp(frame) ? {} : sources)
+      /* A `wireframe:` key names no file in this tree: skipped, as capture.mjs skips it. */
+      .filter(([rel, was]) => !rel.startsWith("wireframe:") && hash(rel) !== was && !sameDrawing(frame, shot, rel))
       .map(([rel]) => rel)
       .sort();
     const declChanged = Boolean(declOf) && declOf(frame) !== shot.stamp.decl;
@@ -138,117 +215,86 @@ export function staleFrames({ frames, shots, hashOf, declOf }) {
 }
 
 /**
- * A FINGERPRINT OF EVERYTHING THE PICTURES ARE MADE OF, NOW: every frame's declaration and the current hash of every file its
- * stamp lists, and which pictures exist. Two turns with the same fingerprint changed nothing any picture shows, so the second one
- * starts no recapture. `hashOf` and `declOf` as for `staleFrames`.
+ * The edited files of `staleFrames`, each with the frames it reaches, the widest first (ties by name): one shared file, such as
+ * the global stylesheet every stamp lists, can put every frame of a canvas out of date, and this says which file did. `ids`
+ * limits it to the frames a run takes; left out, every out-of-date frame counts.
  */
-export function inputsDigest({ frames, shots, hashOf, declOf }) {
-  const hash = createHash("sha256");
-  const shotOf = new Map((shots ?? []).map((shot) => [shot.screenId, shot]));
-  for (const frame of [...frames].sort((a, b) => (a.id < b.id ? -1 : 1))) {
-    hash.update(`${frame.id}\0${declOf ? declOf(frame) : ""}\0`);
-    const sources = shotOf.get(frame.id)?.stamp?.sources ?? {};
-    for (const rel of Object.keys(sources).sort()) hash.update(`${rel}=${rel.startsWith("wireframe:") ? sources[rel] : hashOf(rel)}\0`);
+export function filesByReach(stale, ids = null) {
+  const taken = ids ? new Set(ids) : null;
+  const reach = new Map();
+  for (const one of stale ?? []) {
+    if (taken && !taken.has(one.id)) continue;
+    for (const file of one.files ?? []) {
+      if (!reach.has(file)) reach.set(file, []);
+      reach.get(file).push(one.id);
+    }
   }
-  for (const id of [...shotOf.keys()].sort()) hash.update(`shot:${id}\0`);
-  return hash.digest("hex").slice(0, 16);
+  return [...reach]
+    .map(([file, frames]) => ({ file, frames }))
+    .sort((a, b) => b.frames.length - a.frames.length || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+}
+
+/** One canvas's plan from its frames, as `planCanvases` describes it. */
+function planOf(canvasDir, slug, frames, declOf, hashOf) {
+  let shots = [];
+  try {
+    shots = JSON.parse(readFileSync(path.join(canvasDir, "shots", slug, "manifest.json"), "utf8")).shots ?? [];
+  } catch {
+    /* Never captured: every frame has no picture, which the plan says. */
+  }
+  const { stale, edited } = staleFrames({ frames, shots, hashOf, declOf, root: path.dirname(canvasDir) });
+  const declared = new Set(frames.map((one) => one.id));
+  const removed = shots.map((shot) => shot.screenId).filter((id) => !declared.has(id));
+  return { slug, stale, edited, removed };
 }
 
 /**
- * One canvas's plan: { slug, stale, edited, removed, digest }. Each canvas is judged by its own frames: a declaration edit puts
+ * One canvas's plan: { slug, stale, edited, removed }. Each canvas is judged by its own frames: a declaration edit puts
  * out of date only the frames whose own declaration changed (`declStamp`, read from the served shape the capture reads), and
  * `removed` is the pictures of frames the declaration no longer has, which a capture prunes (and moves their comments to a
  * successor). `only` limits the plan to one canvas.
  */
 async function planCanvases(canvasDir, only = null) {
   const root = path.dirname(canvasDir);
-  const { declarationFor, loadDeclarations, slugsOf } = await import("./declarations.mjs");
-  const { project } = await import("./dump-screens.mjs");
-  const loaded = await loadDeclarations(canvasDir);
   const hashes = new Map();
   const hashOf = (rel) => {
     if (!hashes.has(rel)) hashes.set(rel, fileStamp(root, rel));
     return hashes.get(rel);
   };
+  const { declarationFor, loadDeclarations, slugsOf } = await import("./declarations.mjs");
+  const { project } = await import("./dump-screens.mjs");
+  /* The settings every frame is opened with, read as the capture reads them, so the two stamps agree. */
+  const { readSettingsSafe } = await import("./project-settings.mjs");
+  const settings = readSettingsSafe(canvasDir).settings ?? undefined;
+  const loaded = await loadDeclarations(canvasDir);
   return slugsOf(loaded)
     .filter((slug) => !only || slug === only)
     .map((slug) => {
       const picked = declarationFor(loaded, slug);
-      if (picked.error) return { slug, error: picked.error, stale: [], edited: [], removed: [], digest: "error" };
+      if (picked.error) return { slug, error: picked.error, stale: [], edited: [], removed: [] };
       const declaration = project(picked.declaration);
-      let shots = [];
-      try {
-        shots = JSON.parse(readFileSync(path.join(canvasDir, "shots", slug, "manifest.json"), "utf8")).shots ?? [];
-      } catch {
-        /* Never captured: every frame has no picture, which the plan says. */
-      }
-      const declOf = (frame) => declStamp(frame, declaration);
-      const frames = declaration.screens;
-      const { stale, edited } = staleFrames({ frames, shots, hashOf, declOf });
-      const declared = new Set(frames.map((one) => one.id));
-      const removed = shots.map((shot) => shot.screenId).filter((id) => !declared.has(id));
-      return { slug, stale, edited, removed, digest: inputsDigest({ frames, shots, hashOf, declOf }) };
+      return planOf(canvasDir, slug, declaration.screens, (frame) => declStamp(frame, declaration, settings), hashOf);
     });
 }
 
 const why = (one) => (one.why === "edited" ? one.files.join(", ") : one.why === "declaration" ? "its declaration" : "no picture");
-const describe = (plan, open) => {
+const describe = (plan) => {
   const parts = [];
   if (plan.stale.length > 0) parts.push(`${plan.stale.length} frame(s) out of date: ${plan.stale.map((one) => `${one.id} (${why(one)})`).join(", ")}`);
   if (plan.removed.length > 0) parts.push(`${plan.removed.length} picture(s) of frames the declaration no longer has: ${plan.removed.join(", ")}`);
-  return `${plan.slug}${open ? " (open)" : ""}: ${parts.length > 0 ? parts.join("; ") : "up to date"}`;
+  return `${plan.slug}: ${parts.length > 0 ? parts.join("; ") : "up to date"}`;
 };
 const due = (plan) => !plan.error && (plan.stale.length > 0 || plan.removed.length > 0);
 
-/* ------------------------------------------------------------------ the canvases open now */
-
-/**
- * How long a canvas page's report that it is open counts. The page sends one while its tab is visible: on opening, when what is on
- * screen changes, and once a minute; a hidden tab sends that it is gone. A report older than this is a tab that closed without
- * saying so. The comments route judges "just opened" by the same span.
- */
-export const VIEWING_TTL_MS = 2 * 60 * 1000;
-export const viewingFile = (canvasDir) => path.join(canvasDir, "rounds", "viewing.json");
-
-/**
- * The canvases a reviewer has open right now: Map slug => { visible: [frame ids on screen, newest report first], tabs: [...] }.
- * Every fresh report counts, so two open tabs (two canvases, or one canvas twice) are both in focus. Unreadable means none.
- */
-export function openCanvases(canvasDir, now = Date.now()) {
-  let viewers = {};
-  try {
-    viewers = JSON.parse(readFileSync(viewingFile(canvasDir), "utf8")).viewers ?? {};
-  } catch {
-    return new Map();
-  }
-  const fresh = Object.values(viewers)
-    .filter((one) => one && typeof one.canvas === "string" && now - Date.parse(one.at) < VIEWING_TTL_MS)
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  const open = new Map();
-  for (const one of fresh) {
-    const entry = open.get(one.canvas) ?? { visible: [], tabs: [] };
-    for (const id of Array.isArray(one.visible) ? one.visible : []) if (typeof id === "string" && !entry.visible.includes(id)) entry.visible.push(id);
-    if (typeof one.tab === "string" && !entry.tabs.includes(one.tab)) entry.tabs.push(one.tab);
-    open.set(one.canvas, entry);
-  }
-  return open;
-}
-
-/** Above this many frames a background capture runs `FEW_LANES` at a time, so the rest of the machine stays responsive. */
+/** Above this many frames a recapture runs `FEW_LANES` at a time, so the rest of the machine stays responsive. */
 export const LARGE_SET = 10;
 export const FEW_LANES = 2;
 /** The lanes for a capture of `count` frames: undefined is the capture's own default. `CANVAS_LANES` always wins. */
 export const lanesFor = (count, env = process.env) => (env.CANVAS_LANES ? undefined : count > LARGE_SET ? FEW_LANES : undefined);
 
-/** The frames to photograph first: the ones on screen that are out of date, in the order the page reported them. */
-export const firstFrames = (plan, visible = []) => {
-  const stale = new Set(plan.stale.map((one) => one.id));
-  return visible.filter((id) => stale.has(id));
-};
-
 /**
  * Does the app answer? Any HTTP response counts; a refused connection or a timeout does not. The wait is long because a dev
- * server compiles a route on its first request, and this runs in the background, where waiting costs nobody anything.
+ * server compiles a route on its first request.
  */
 async function answers(url) {
   try {
@@ -268,20 +314,19 @@ async function reachableApp(canvasDir, say) {
     return null;
   }
   if (!(await answers(settings.appUrl))) {
-    say(`nothing answers at ${settings.appUrl}, so nothing was captured; the next moment tries again`);
+    say(`nothing answers at ${settings.appUrl}, so nothing was captured: start the app and run this again`);
     return null;
   }
   return settings.appUrl;
 }
 
-/** One canvas's capture, its frames on screen first. Returns the exit status. */
-function captureCanvas(canvasDir, plan, visible, say) {
-  const first = firstFrames(plan, visible);
+/** One canvas's capture. Returns the exit status. */
+function captureCanvas(canvasDir, plan, say) {
   const lanes = lanesFor(plan.stale.length);
-  say(`capturing ${plan.slug}: ${plan.stale.length} frame(s)${first.length > 0 ? `, ${first.length} on screen first` : ""}${lanes ? `, ${lanes} at a time` : ""}`);
+  say(`capturing ${plan.slug}: ${plan.stale.length} frame(s)${lanes ? `, ${lanes} at a time` : ""}`);
   const run = spawnSync(
     process.execPath,
-    [path.join(canvasDir, "capture.mjs"), "--canvas", plan.slug, ...(first.length > 0 ? ["--first", first.join(",")] : []), ...(lanes ? ["--lanes", String(lanes)] : [])],
+    [path.join(TOOLS, "capture.mjs"), "--canvas", plan.slug, ...(lanes ? ["--lanes", String(lanes)] : []), "--project", path.dirname(canvasDir)],
     { cwd: path.dirname(canvasDir), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   say(`${(run.stdout ?? "").trim()}\n${(run.stderr ?? "").trim()}`.trim());
@@ -290,36 +335,32 @@ function captureCanvas(canvasDir, plan, visible, say) {
 }
 
 /**
- * Capture the canvases `pick` keeps. `pick(plan, open)` says whether a canvas with work is captured now; the rest stay out of
- * date. Returns { captured, failed, left }: the canvases a capture ran for, whether anything stopped the work, and the frames
- * left out of date per canvas ([{ slug, count }]).
+ * Capture every canvas with work (or `only` that one). Returns { captured, failed }: the canvases a capture ran for, and whether
+ * anything stopped the work.
  */
-async function recaptureWhere(canvasDir, say, { only = null, pick = () => true } = {}) {
+async function recaptureWhere(canvasDir, say, { only = null } = {}) {
   let plans;
   try {
     plans = await planCanvases(canvasDir, only);
   } catch (error) {
     say(`the declaration could not be read: ${String(error?.message ?? error).split("\n")[0]}`);
-    return { captured: 0, failed: true, left: [] };
+    return { captured: 0, failed: true };
   }
   if (only && plans.length === 0) {
     say(`"${only}" is no canvas of this project`);
-    return { captured: 0, failed: true, left: [] };
+    return { captured: 0, failed: true };
   }
-  const open = openCanvases(canvasDir);
-  for (const plan of plans) say(plan.error ? `${plan.slug}: ${plan.error}` : describe(plan, open.has(plan.slug)));
-  const now = plans.filter((plan) => due(plan) && pick(plan, open));
-  const left = plans.filter((plan) => due(plan) && !now.includes(plan) && plan.stale.length > 0).map((plan) => ({ slug: plan.slug, count: plan.stale.length }));
-  if (left.length > 0) say(`left out of date until opened: ${left.map((one) => `${one.slug} ${one.count}`).join(", ")}`);
-  if (now.length === 0) return { captured: 0, failed: plans.some((plan) => plan.error), left };
-  if (!(await reachableApp(canvasDir, say))) return { captured: 0, failed: true, left };
+  for (const plan of plans) say(plan.error ? `${plan.slug}: ${plan.error}` : describe(plan));
+  const now = plans.filter(due);
+  if (now.length === 0) return { captured: 0, failed: plans.some((plan) => plan.error) };
+  if (!(await reachableApp(canvasDir, say))) return { captured: 0, failed: true };
   let failed = false;
-  for (const plan of now) if (captureCanvas(canvasDir, plan, open.get(plan.slug)?.visible ?? [], say) !== 0) failed = true;
-  return { captured: now.length, failed, left };
+  for (const plan of now) if (captureCanvas(canvasDir, plan, say) !== 0) failed = true;
+  return { captured: now.length, failed };
 }
 
 /**
- * REFRESH ONE CANVAS BEFORE IT IS SHARED (`review-build.mjs`): its out-of-date frames are captured now, open or not. Returns
+ * Refresh one canvas before it is shared (`review-build.mjs`): its out-of-date frames are captured now. Returns
  * { refreshed, left }: how many frames were out of date, and the ids still out of date afterwards (none when the refresh
  * worked), so the caller decides what may be shared.
  */
@@ -339,13 +380,10 @@ export async function refreshCanvas(canvasDir, slug, say = () => {}) {
   return { refreshed: was.length - left.length, left };
 }
 
-/* ------------------------------------------------------------------ the background run */
+/* ------------------------------------------------------------------ the files a recapture keeps */
 
 const roundsDir = (canvasDir) => path.join(canvasDir, "rounds");
 const lockFile = (canvasDir) => path.join(roundsDir(canvasDir), "recapture.lock");
-const againFile = (canvasDir) => path.join(roundsDir(canvasDir), "recapture.again");
-/** The fingerprint of the inputs at the end of the last turn that started a run (`inputsDigest`, per canvas). */
-const inputsFile = (canvasDir) => path.join(roundsDir(canvasDir), "recapture-inputs.json");
 export const logFile = (canvasDir) => path.join(roundsDir(canvasDir), "recapture-log.txt");
 const logLine = (canvasDir) => (line) => {
   if (line) appendFileSync(logFile(canvasDir), `[${new Date().toISOString()}] ${line}\n`);
@@ -416,155 +454,51 @@ export function lockHolder(file) {
   }
 }
 
-/**
- * The background run for the canvases open now. A turn that ended while another run holds the lock leaves the `again` mark and
- * stops; the holder sees the mark, waits for quiet again and looks again, so the last turn of a batch is never missed. The open
- * canvases are read after the wait, so a canvas opened meanwhile is in focus too.
- */
-async function worker(canvasDir) {
-  const say = logLine(canvasDir);
-  writeFileSync(againFile(canvasDir), "");
-  /* The outer loop closes the gap between the holder's last look at the mark and its release of the lock. */
-  while (existsSync(againFile(canvasDir))) {
-    if (!takeLock(lockFile(canvasDir))) return;
-    try {
-      while (existsSync(againFile(canvasDir))) {
-        /* Wait for quiet: every turn that ends meanwhile leaves the mark again, and the wait starts over. */
-        do {
-          rmSync(againFile(canvasDir), { force: true });
-          await new Promise((resolve) => setTimeout(resolve, Number(process.env.CANVAS_RECAPTURE_QUIET_MS ?? QUIET_MS)));
-        } while (existsSync(againFile(canvasDir)));
-        const { failed } = await recaptureWhere(canvasDir, say, { pick: (plan, open) => open.has(plan.slug) });
-        /* Nothing answered, or a capture failed: the frames are still out of date, so the next turn's end tries again even when
-           it changed nothing. A run that worked leaves the fingerprint, and an unchanged turn after it starts nothing. */
-        if (failed) rmSync(inputsFile(canvasDir), { force: true });
-      }
-    } finally {
-      rmSync(lockFile(canvasDir), { force: true });
-    }
-  }
-}
-
-/** Start the background run detached, its output in the log, so it outlives the process that asked for it. */
-function startWorker(canvasDir, args = ["--worker"]) {
-  mkdirSync(roundsDir(canvasDir), { recursive: true });
-  const out = openSync(logFile(canvasDir), "a");
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...args], {
-    cwd: path.dirname(canvasDir),
-    detached: true,
-    stdio: ["ignore", out, out],
-  });
-  child.unref();
-  closeSync(out);
-}
-
-/** This machine's yes to the install question, which is what turns the background recapture on. */
-async function answeredYes(canvasDir) {
-  try {
-    const { readAnswer } = await import("./checks-answer.mjs");
-    return readAnswer(path.dirname(canvasDir))?.checksHook === true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The Stop hook. It compares the inputs' fingerprint with the one the last turn left: the same means this turn changed nothing a
- * picture is made of, and nothing starts. Otherwise it starts the background run for the open canvases and returns at once, and
- * prints one line for the person at the screen (`systemMessage`) when canvases that are not open now hold out-of-date frames.
- * It fails open: whatever goes wrong, it exits 0, and the reason is in the log.
- */
-async function hook(canvasDir) {
-  try {
-    readFileSync(0);
-  } catch {
-    /* The hook's input is not needed: which frames are out of date is read from the files themselves. */
-  }
-  mkdirSync(roundsDir(canvasDir), { recursive: true });
-  const say = logLine(canvasDir);
-  let plans;
-  try {
-    plans = await planCanvases(canvasDir);
-  } catch (error) {
-    say(`the declaration could not be read: ${String(error?.message ?? error).split("\n")[0]}`);
-    return;
-  }
-  const digest = Object.fromEntries(plans.map((plan) => [plan.slug, plan.digest]));
-  let before = null;
-  try {
-    before = JSON.parse(readFileSync(inputsFile(canvasDir), "utf8"));
-  } catch {
-    /* The first turn: nothing to compare with, so it counts as a change. */
-  }
-  if (JSON.stringify(before) === JSON.stringify(digest)) return;
-  writeFileSync(inputsFile(canvasDir), `${JSON.stringify(digest)}\n`);
-  startWorker(canvasDir);
-  const open = openCanvases(canvasDir);
-  const elsewhere = plans.filter((plan) => !plan.error && !open.has(plan.slug) && plan.stale.length > 0).map((plan) => ({ slug: plan.slug, count: plan.stale.length }));
-  const { afterTurn } = await import("./reminders.mjs");
-  const line = afterTurn({ elsewhere });
-  if (line) process.stdout.write(JSON.stringify({ systemMessage: line }));
-}
-
 /* ------------------------------------------------------------------ command line */
 
 /* Run as a command only when this file is the one started (compared with symlinks resolved, so a linked checkout works). */
 const started = (() => {
   try {
-    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(SELF);
   } catch {
     return false;
   }
 })();
+/* No top-level await: `declarations.mjs` imports this file, and a module still in its top-level await would hold that import (and
+   the command that made it) forever. */
 if (started) {
-  const args = process.argv.slice(2);
-  const argOf = (name) => {
-    const at = args.indexOf(`--${name}`);
-    return at === -1 ? undefined : args[at + 1];
-  };
-  const stopped = (error) => {
-    try {
-      appendFileSync(logFile(HERE), `[${new Date().toISOString()}] stopped: ${String(error?.message ?? error).split("\n")[0]}\n`);
-    } catch {
-      /* Nowhere to say it. */
+  (async () => {
+    const args = process.argv.slice(2);
+    /* The project this run works on (`--project`, else the git top of the working directory) and its canvas folder. */
+    const { root, canvasDir } = projectFrom();
+    await (await import("../scripts/catch-up.mjs")).startOfRun({ who: "recapture", root });
+    /* A React Native app is photographed in the iOS Simulator by hand (capture-sim.mjs): a background refresh would photograph
+       its web build instead, a different picture of the product. */
+    if (nativeApp(root)) process.exit(0);
+    const argOf = (name) => {
+      const at = args.indexOf(`--${name}`);
+      return at === -1 ? undefined : args[at + 1];
+    };
+    if (args.includes("--plan")) {
+      try {
+        for (const plan of await planCanvases(canvasDir, argOf("canvas") ?? null)) console.log(plan.error ? `${plan.slug}: ${plan.error}` : describe(plan));
+      } catch (error) {
+        console.error(`recapture: ${String(error?.message ?? error).split("\n")[0]}`);
+        process.exit(1);
+      }
+    } else {
+      /* By hand: every out-of-date frame now. One recapture at a time. */
+      if (!takeLock(lockFile(canvasDir))) {
+        console.error("recapture: another recapture is capturing right now; its log is design-canvas/rounds/recapture-log.txt");
+        process.exit(1);
+      }
+      try {
+        const { captured, failed } = await recaptureWhere(canvasDir, (line) => console.log(line), { only: argOf("canvas") ?? null });
+        if (captured === 0 && !failed) console.log("nothing to capture");
+        if (failed) process.exitCode = 1;
+      } finally {
+        rmSync(lockFile(canvasDir), { force: true });
+      }
     }
-  };
-  if (args.includes("--hook")) {
-    process.on("uncaughtException", () => process.exit(0));
-    await hook(HERE).catch(stopped);
-    process.exitCode = 0;
-  } else if (args.includes("--worker")) {
-    await worker(HERE).catch(stopped);
-  } else if (args.includes("--focus")) {
-    /* A round's moment: the open canvases, through the same background run as a turn's end. */
-    if (await answeredYes(HERE)) startWorker(HERE);
-  } else if (args.includes("--opened")) {
-    const slug = argOf("opened");
-    if (slug && /^[a-z0-9][a-z0-9-]*$/.test(slug)) {
-      mkdirSync(roundsDir(HERE), { recursive: true });
-      if (await answeredYes(HERE)) await recaptureWhere(HERE, logLine(HERE), { only: slug }).catch(stopped);
-      else logLine(HERE)(`${slug} was opened; nothing refreshed, because this machine's answer to the install question is not yes`);
-    }
-  } else if (args.includes("--plan")) {
-    try {
-      const open = openCanvases(HERE);
-      for (const plan of await planCanvases(HERE, argOf("canvas") ?? null)) console.log(plan.error ? `${plan.slug}: ${plan.error}` : describe(plan, open.has(plan.slug)));
-    } catch (error) {
-      console.error(`recapture: ${String(error?.message ?? error).split("\n")[0]}`);
-      process.exit(1);
-    }
-  } else {
-    /* By hand: every out-of-date frame now, open or not. The same lock as the background run, so the two never capture at once. */
-    if (!takeLock(lockFile(HERE))) {
-      console.error("recapture: a background run is capturing right now; its log is design-canvas/rounds/recapture-log.txt");
-      process.exit(1);
-    }
-    try {
-      const { captured, failed } = await recaptureWhere(HERE, (line) => console.log(line), { only: argOf("canvas") ?? null });
-      if (captured === 0 && !failed) console.log("nothing to capture");
-      if (failed) process.exitCode = 1;
-    } finally {
-      rmSync(lockFile(HERE), { force: true });
-    }
-  }
+  })();
 }

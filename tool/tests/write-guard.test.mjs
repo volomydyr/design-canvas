@@ -1,5 +1,5 @@
 /**
- * THE WRITE GUARD: every context a canvas tool opens blocks what the app could write (`guardWrites` in browser-guards.mjs, the
+ * The write guard: every context a canvas tool opens blocks what the app could write (`guardWrites` in browser-guards.mjs, the
  * verdict `writeVerdict` in network.mjs). The reason it exists and is on by default: a capture against a shared account must
  * never create records there, and an opt-in guard cannot rule that out.
  *
@@ -17,7 +17,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 
-import { guardWrites, loginFixMessage, openContext, sessionFor, writeGuardSummary } from "../browser-guards.mjs";
+import { deadRedirectLine, guardWrites, loginFixMessage, openContext, sessionFor, writeGuardSummary } from "../browser-guards.mjs";
 import { allowWrites, applyNetwork, mergeNetwork, parseNetwork, writeVerdict } from "../network.mjs";
 import { loadSettings } from "../project-settings.mjs";
 
@@ -85,6 +85,20 @@ test("a login redirect after a blocked write names the request and the setting; 
   assert.match(blocked, /may have expired/, "the session stays the second explanation");
   assert.match(loginFixMessage(hit, { ...where, blocked: [] }), /^\/dashboard redirected to the login route \(\/login\): the saved session in .* has expired/);
   assert.match(loginFixMessage(hit, { appUrl: where.appUrl, blocked: ["POST localhost:4000/api/auth/verify"] }), /the session is missing/, "no session at all is still said first");
+});
+
+test("the sign-in command opens the sign-in page on the port the app is served on, not the app's root", () => {
+  const line = loginFixMessage({ from: "/dashboard", to: "/auth/login" }, { storageState: "design-canvas/auth-state.json", appUrl: "http://localhost:4000", blocked: [] });
+  assert.match(line, /node \S*tool\/sign-in\.mjs --url http:\/\/localhost:4000\/auth\/login --file design-canvas\/auth-state\.json"/);
+});
+
+test("a first page sent to an address where nothing answers is named, with the port it should use; anything else is not", () => {
+  const signIn = deadRedirectLine(new Error("page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:3000/auth/login?next=%2Fdashboard"), "http://localhost:4000");
+  assert.match(signIn, /localhost:3000\/auth\/login, where nothing answers/);
+  assert.match(signIn, /names localhost:3000, not localhost:4000/);
+  assert.match(deadRedirectLine(new Error("net::ERR_CONNECTION_REFUSED at http://localhost:3000/welcome"), "http://localhost:4000"), /point the address the app sends it to at http:\/\/localhost:4000/);
+  assert.equal(deadRedirectLine(new Error("net::ERR_CONNECTION_REFUSED at http://localhost:4000/dashboard"), "http://localhost:4000"), null, "the app itself down is another line");
+  assert.equal(deadRedirectLine(new Error("Timeout 30000ms exceeded"), "http://localhost:4000"), null);
 });
 
 test("sessionFor gives the capture's origin the localStorage saved for the same host on another port, and changes nothing else", () => {
@@ -171,14 +185,15 @@ needsProject("in a real browser, openContext lets a read through and blocks ever
   }
 });
 
-test("a canvas that declares writes allow opens an unguarded context", async () => {
+test("a canvas that declares writes allow opens a context whose writes go through and whose reads from other hosts are still refused", async () => {
   parseNetwork([{ writes: "allow" }], "the canvas", { canvas: true });
   let routed = 0;
   const context = { route: async () => (routed += 1) };
   const browser = { newContext: async (options) => ({ ...context, options }) };
   const opened = await openContext(browser, { viewport: { width: 1, height: 1 } }, { who: "test" });
-  assert.equal(routed, 0);
-  assert.equal(opened.options.serviceWorkers, undefined, "service workers are left as the caller asked");
+  assert.equal(routed, 1, "the read guard routes the whole context; its writes pass (security-wave3b.test.mjs)");
+  assert.equal(opened.options.serviceWorkers, "block", "a service worker's reads would escape the read guard");
+  routed = 0;
   parseNetwork([], "the canvas", { canvas: true });
   const guarded = await openContext(browser, {}, { who: "test" });
   assert.equal(routed, 1, "the default routes the whole context");

@@ -8,12 +8,10 @@
  *
  * The mode and the option checks need nothing. The parity check reads code with the TypeScript compiler, which a project
  * carries and the skill does not: point CANVAS_TEST_PROJECT at a project that has it, or those tests are skipped by name.
- *
- * NOT INSTALLED into a project: the installer copies only the files it lists.
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -142,6 +140,18 @@ test("a prototype screen over mock data is in simple mode, and the line says why
   );
 });
 
+test("options drawn from a question map are simple mode, and a real screen shown around them does not change that", () => {
+  const root = project(PROTOTYPE);
+  const screens = [
+    { id: "q-1-a", view: "exploration", url: "/trips?explore=trips/q/1-a&state=default" },
+    { id: "q-camera", view: "exploration", url: "/camera", context: true },
+  ];
+  const result = explorationMode({ root, exploration: { id: "q", screens: [{ id: "q-1-a" }, { id: "q-camera" }] }, screens });
+  assert.equal(result.mode, "simple");
+  assert.equal(result.forced, true);
+  assert.match(result.why, /built from the question map/);
+});
+
 test("a screen whose files fetch, mutate and check a role is in real-code mode, naming where", () => {
   const root = project(TEAM);
   const result = explorationMode({ root, exploration: exploration(), screens: [ORIGINAL] });
@@ -151,12 +161,12 @@ test("a screen whose files fetch, mutate and check a role is in real-code mode, 
   assert.match(modeLine(result), /^exploration "team layout": real-code mode, because .*\. Options are UI-only files over its hooks and handlers, the chosen one is folded into its files, and the parity check gates every round$/);
 });
 
-test("real-code set in the declaration wins; simple over real logic counts only on the reviewer's recorded words", () => {
+test("real-code set in the declaration wins; simple over real logic counts only once recorded", () => {
   const root = project(TEAM);
   const handSet = explorationMode({ root, exploration: exploration({ mode: "simple" }), screens: [ORIGINAL] });
   assert.equal(handSet.mode, "real-code");
-  assert.match(handSet.why, /its declaration sets mode: "simple", which over real logic counts only with the reviewer's words: node design-canvas\/parity\.mjs --canvas <slug> --exploration <its id> --mode simple --said-file/);
-  assert.ok(recordMode({ canvasDir: path.join(root, "design-canvas"), exploration: "team layout", said: "This page needs no parity check" }).entry);
+  assert.match(handSet.why, /its declaration sets mode: "simple", which over real logic counts only once recorded: node \S+\/parity\.mjs --canvas <slug> --exploration <its id> --mode simple$/);
+  assert.ok(recordMode({ canvasDir: path.join(root, "design-canvas"), exploration: "team layout" }).entry);
   assert.equal(explorationMode({ root, exploration: exploration(), screens: [ORIGINAL] }).mode, "simple", "recorded, it is simple without any declaration line");
   const proto = project(PROTOTYPE);
   const forced = explorationMode({ root: proto, exploration: { id: "x", original: "trips", mode: "real-code" }, screens: [{ id: "trips", view: "flow", source: ["app/trips/page.tsx"] }] });
@@ -352,38 +362,32 @@ withTs("an exception without a location is refused; one whose location does not 
   assert.deepEqual(fixed.excused.map((one) => `${one.kind} ${one.movedTo}`), ["condition components/team-danger.tsx:2", "key components/team-danger.tsx:3"]);
 });
 
-withTs("a removal with the reviewer's words excuses exactly that unit; one with no words is refused, and the recorder refuses to write without them", () => {
+withTs("a recorded removal excuses exactly that unit, an older one carrying words still counts, and the recorder writes one entry", () => {
   const gate = `{canEdit && (\n        <DeleteButton onClick={onDelete} label={t("team.delete")} />\n      )}`;
   const { root, record } = folded(RESTYLED.replace(gate, ""));
   const condition = "{ canEdit && <…> }  (gates <DeleteButton>)";
   assert.deepEqual(lost(parityOf({ ts, root, record })), [`condition ${condition}`, 'key "team.delete"']);
   const removal = (extra) => ({ exploration: "team layout", file: "components/team-page.tsx", kind: "condition", removed: condition, ...extra });
-  const words = "Drop the delete button from this page, nobody deletes a team here";
   const canvasDir = path.join(root, "design-canvas");
-  const accepted = parityOf({ ts, root, record, exceptions: [signRecord(removal({ said: words }))] });
-  assert.deepEqual(lost(accepted), ['key "team.delete"'], "only the unit the entry names is excused");
-  assert.deepEqual(accepted.excused.map((one) => [one.kind, one.said]), [["condition", words]]);
-  assert.match(parityLines(accepted).summary, /1 lost, 1 removed on request$/);
-  for (const said of [undefined, "", "   "]) {
-    const refused = parityOf({ ts, root, record, exceptions: [removal(said === undefined ? {} : { said })] });
-    assert.equal(refused.refused.length, 1, `said: ${JSON.stringify(said)}`);
-    assert.match(refused.refused[0], /a removal carries no "said"/);
-    assert.deepEqual(lost(refused), lost(parityOf({ ts, root, record })));
+  for (const extra of [{ said: "" }, { said: "Drop the delete button from this page" }]) {
+    const accepted = parityOf({ ts, root, record, exceptions: [signRecord(removal(extra))] });
+    assert.deepEqual(lost(accepted), ['key "team.delete"'], "only the unit the entry names is excused");
+    assert.deepEqual(accepted.excused.map((one) => [one.kind, one.removedOnRequest]), [["condition", true]]);
+    assert.match(parityLines(accepted).summary, /1 lost, 1 removed on request$/);
   }
 
-  /* The recorder: no words, no write; a name matching nothing is refused; then exactly one entry, with the words. */
+  /* The recorder: a name matching nothing is refused; then exactly one entry. */
   mkdirSync(path.join(canvasDir, "project"), { recursive: true });
   const file = path.join(canvasDir, "project", "parity-exceptions.json");
-  assert.match(recordRemoval({ ts, root, canvasDir, record, removed: condition, said: "" }).error, /needs the reviewer.s exact words \(--said-file/);
-  assert.match(recordRemoval({ ts, root, canvasDir, record, removed: "no such unit", said: words }).error, /is no loss of "team layout" now/);
+  assert.match(recordRemoval({ ts, root, canvasDir, record, removed: "no such unit" }).error, /is no loss of "team layout" now/);
   assert.throws(() => readFileSync(file), "nothing written");
   const line = parityOf({ ts, root, record }).failures.find((one) => one.kind === "condition").line;
-  const twoOnALine = recordRemoval({ ts, root, canvasDir, record, removed: `components/team-page.tsx:${line}`, said: words }).error;
+  const twoOnALine = recordRemoval({ ts, root, canvasDir, record, removed: `components/team-page.tsx:${line}` }).error;
   assert.equal(twoOnALine, `"components/team-page.tsx:${line}" matches 2 losses; name one: components/team-page.tsx:${line}#1 ({ canEdit && <…> }  (gates <DeleteButton>)), components/team-page.tsx:${line}#2 ("team.delete")`, "the gate and its key share a line, so the hint numbers them");
-  assert.match(recordRemoval({ ts, root, canvasDir, record, removed: `components/team-page.tsx:${line}#3`, said: words }).error, /is no loss of "team layout" now/);
-  const written = recordRemoval({ ts, root, canvasDir, record, removed: `components/team-page.tsx:${line}#1`, said: words, at: "2026-10-19T00:00:00.000Z" });
+  assert.match(recordRemoval({ ts, root, canvasDir, record, removed: `components/team-page.tsx:${line}#3` }).error, /is no loss of "team layout" now/);
+  const written = recordRemoval({ ts, root, canvasDir, record, removed: `components/team-page.tsx:${line}#1`, at: "2026-10-19T00:00:00.000Z" });
   const { sig, ...fields } = written.entry;
-  assert.deepEqual(fields, { exploration: "team layout", file: "components/team-page.tsx", kind: "condition", removed: condition, said: words, at: "2026-10-19T00:00:00.000Z" });
+  assert.deepEqual(fields, { exploration: "team layout", file: "components/team-page.tsx", kind: "condition", removed: condition, said: "", at: "2026-10-19T00:00:00.000Z" });
   assert.match(sig, /^[0-9a-f]{64}$/, "signed by the tool");
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), [written.entry]);
   assert.deepEqual(lost(parityOf({ ts, root, record, exceptions: JSON.parse(readFileSync(file, "utf8")) })), ['key "team.delete"']);
@@ -550,13 +554,12 @@ test("a base is not moved under a running capture of its canvas: the line names 
 
 test("through the hook: a pull run by the agent moves the base and says so after the command", async () => {
   const { dev, des, canvasDir } = pulledPair();
-  for (const name of readdirSync(TOOL_DIR).filter((one) => one.endsWith(".mjs"))) put(canvasDir, name, readFileSync(path.join(TOOL_DIR, name), "utf8"));
   put(dev, "app/tasks/page.tsx", "export default function Page() { return 2; }\n");
   gitIn(dev, "commit", "-qam", "change");
   gitIn(dev, "push", "-q");
   const tip = gitIn(dev, "rev-parse", "HEAD");
   const hook = (event) =>
-    execFileSync(process.execPath, [path.join(canvasDir, "hook.mjs")], {
+    execFileSync(process.execPath, [path.join(TOOL_DIR, "hook.mjs"), "--project", des], {
       cwd: des,
       env: GIT_ENV,
       encoding: "utf8",
@@ -782,40 +785,34 @@ test("an original with no source, or one not on the canvas, is a problem unless 
   assert.match(report(exploration({ original: "tema" }), [ORIGINAL]).problems[0], /its original "tema" is no screen on this canvas/);
   assert.deepEqual(report(exploration({ mode: "simple" }), [{ ...ORIGINAL, source: [] }]).problems, []);
   assert.deepEqual(report({ id: "new idea" }, [ORIGINAL]).problems, [], "an exploration over nothing that exists is simple");
-  assert.match(report(exploration({ mode: "simple" }), [ORIGINAL]).modes[0], /real-code mode, because the files of today's screen "team" hold real logic \(useTeamQuery at components\/team-page\.tsx:\d+.*; its declaration sets mode: "simple", which over real logic counts only with the reviewer's words/);
+  assert.match(report(exploration({ mode: "simple" }), [ORIGINAL]).modes[0], /real-code mode, because the files of today's screen "team" hold real logic \(useTeamQuery at components\/team-page\.tsx:\d+.*; its declaration sets mode: "simple", which over real logic counts only once recorded/);
 });
 
-withTs("through the command: the reviewer's words said in conversation are passed in a file, quotes and $( ) untouched, or taken from their comment", () => {
+withTs("through the command: a removal is recorded from the command alone, one loss at a time", () => {
   const gate = `{canEdit && (\n        <DeleteButton onClick={onDelete} label={t("team.delete")} />\n      )}`;
   const { root, record } = folded(RESTYLED.replace(gate, ""));
   const canvasDir = path.join(root, "design-canvas");
-  for (const name of readdirSync(TOOL_DIR).filter((one) => one.endsWith(".mjs"))) put(canvasDir, name, readFileSync(path.join(TOOL_DIR, name), "utf8"));
   symlinkSync(path.join(PROJECT, "node_modules"), path.join(root, "node_modules"));
   const flows = { main: { title: "Team", viewport: { w: 800, h: 600 }, flows: [{ id: "teams", title: "Teams", screens: [ORIGINAL] }], explorations: [] } };
   put(canvasDir, "project/flows.ts", `export const CANVASES = ${JSON.stringify(flows)};\n`);
   put(canvasDir, "shots/main/manifest.json", JSON.stringify({ shots: [], bases: { "team layout": record } }));
-  const parity = (...args) => spawnSync(process.execPath, [path.join(canvasDir, "parity.mjs"), "--canvas", "main", "--exploration", "team layout", ...args], { cwd: root, encoding: "utf8" });
+  const parity = (...args) => spawnSync(process.execPath, [path.join(TOOL_DIR, "parity.mjs"), "--canvas", "main", "--exploration", "team layout", ...args, "--project", root], { cwd: root, encoding: "utf8" });
   const line = parityOf({ ts, root, record }).failures.find((one) => one.kind === "condition").line;
-  const words = 'Drop the "delete" button $(nobody uses it) `ever`';
-  put(root, "said.txt", `${words}\n`);
-  const first = parity("--remove", `components/team-page.tsx:${line}#1`, "--said-file", "said.txt");
+  const stray = parity("--remove", `components/team-page.tsx:${line}#1`, "--said-file", "said.txt");
+  assert.equal(stray.status, 2, stray.stderr + stray.stdout);
+  assert.match(stray.stderr, /"--said-file", "said\.txt": not an argument this tool reads/);
+  assert.ok(!existsSync(path.join(canvasDir, "project", "parity-exceptions.json")), "nothing recorded");
+  const first = parity("--remove", `components/team-page.tsx:${line}#1`);
   assert.equal(first.status, 1, first.stderr + first.stdout);
   assert.match(first.stdout, /is recorded as removed on request/);
-  assert.equal(JSON.parse(readFileSync(path.join(canvasDir, "project", "parity-exceptions.json"), "utf8"))[0].said, words);
-  /* No words at all: refused, nothing written. */
-  const none = parity("--remove", `components/team-page.tsx:${line}`);
-  assert.equal(none.status, 2);
-  assert.match(none.stderr, /needs the reviewer's exact words/);
-  /* A comment's words, by its id. */
-  put(canvasDir, "comments/main.json", JSON.stringify({ comments: [{ id: "c3", screenId: "team", note: "Take the delete key out too" }] }));
   /* The gate is excused now, so the key is the one loss left on that line. */
-  const fromComment = parity("--remove", `components/team-page.tsx:${line}`, "--said-from", "c3");
-  assert.equal(fromComment.status, 0, fromComment.stderr + fromComment.stdout);
-  assert.deepEqual(JSON.parse(readFileSync(path.join(canvasDir, "project", "parity-exceptions.json"), "utf8")).map((one) => one.said), [words, "Take the delete key out too"]);
-  assert.match(fromComment.stdout, /PARITY PASS/);
+  const second = parity("--remove", `components/team-page.tsx:${line}`);
+  assert.equal(second.status, 0, second.stderr + second.stdout);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(canvasDir, "project", "parity-exceptions.json"), "utf8")).map((one) => [one.kind, one.said]), [["condition", ""], ["key", ""]]);
+  assert.match(second.stdout, /PARITY PASS/);
 });
 
-withTs("a removal written by hand, by any route, is refused by the check; one the command recorded passes; a word changed after is refused", () => {
+withTs("a removal written by hand, by any route, is refused by the check; one the command recorded passes; a field changed after is refused", () => {
   const gate = `{canEdit && (\n        <DeleteButton onClick={onDelete} label={t("team.delete")} />\n      )}`;
   const { root, record } = folded(RESTYLED.replace(gate, ""));
   const canvasDir = path.join(root, "design-canvas");
@@ -854,18 +851,18 @@ withTs("a removal written by hand, by any route, is refused by the check; one th
     write();
     const result = checked();
     assert.equal(result.refused.length, 1, `${route}: ${JSON.stringify(result.refused)}`);
-    assert.match(result.refused[0], /was not recorded by parity\.mjs on this machine, or was changed after .*--remove <file:line> --said-file/, route);
+    assert.match(result.refused[0], /was not recorded by parity\.mjs on this machine, or was changed after .*--remove <file:line>$/, route);
     assert.ok(lost(result).includes(`condition ${condition}`), `${route}: the loss stays a loss`);
   }
   rmSync(file, { force: true });
   const line = parityOf({ ts, root, record }).failures.find((one) => one.kind === "condition").line;
-  const written = recordRemoval({ ts, root, canvasDir, record, removed: `components/team-page.tsx:${line}#1`, said: "Drop the delete button" });
+  const written = recordRemoval({ ts, root, canvasDir, record, removed: `components/team-page.tsx:${line}#1` });
   assert.ok(written.entry, written.error);
   assert.deepEqual(checked().refused, []);
   assert.ok(!lost(checked()).includes(`condition ${condition}`), "recorded through the command, it excuses the unit");
   assert.equal(recordProblem(written.entry), null);
-  writeFileSync(file, readFileSync(file, "utf8").replace("Drop the delete button", "Drop the delete button and the members list"));
-  assert.match(checked().refused[0] ?? "", /was changed after/, "a word changed after recording");
+  writeFileSync(file, readFileSync(file, "utf8").replace('"said": ""', '"said": "added later"'));
+  assert.match(checked().refused[0] ?? "", /was changed after/, "a field changed after recording");
   const unit = { ...written.entry, removed: 'key "team.delete"' };
   assert.match(recordProblem(unit), /no valid "sig"/, "the digest covers the unit too");
 });

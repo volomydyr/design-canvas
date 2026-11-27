@@ -9,34 +9,52 @@
  * the edges, so a ring never detaches from its control at any pan or zoom.
  */
 
-import { ORIGIN_ACCENT } from "./canvas-edges";
+import { DIM, DIM_TRANSITION, flowKeys, ORIGIN_ACCENT } from "./canvas-edges";
 import type { LaidOutGroup } from "./graph-layout";
 
-export function CanvasOriginLayer({ groups }: { groups: LaidOutGroup[] }) {
+/**
+ * A ring is pressed to focus its press, as its arrow's line and label are: the two screens it joins stay, the rest of the flow
+ * steps back until the same press again or a click elsewhere (canvas-view.tsx reads the ring under the pointer, because the canvas
+ * surface takes the pointer itself). `focus` is the press in focus (`flowKeys`); `pressable` is off while a comment is being drawn,
+ * so a ring never takes the drag that draws one.
+ */
+export function CanvasOriginLayer({
+  groups,
+  focus = null,
+  pressable = false,
+}: {
+  groups: LaidOutGroup[];
+  focus?: string | null;
+  pressable?: boolean;
+}) {
   return (
     <>
-      {groups.flatMap((group) =>
-        group.edges.map((edge, index) => {
+      {groups.flatMap((group) => {
+        const keys = flowKeys(group.edges);
+        return group.edges.map((edge, index) => {
           if (!edge.originBox) return null;
           const box = edge.originBox;
           return (
             <div
               key={`origin-${group.id}-${edge.from}-${edge.to}-${index}`}
-              className="pointer-events-none absolute rounded-[6px]"
+              className={pressable ? "pointer-events-auto absolute cursor-pointer rounded-[6px]" : "pointer-events-none absolute rounded-[6px]"}
               style={{
                 left: box.x,
                 top: box.y,
                 width: box.w,
                 height: box.h,
                 border: `3px solid ${ORIGIN_ACCENT}`,
-                background: "hsl(28 95% 55% / 0.16)",
+                background: "hsl(262 83% 66% / 0.16)",
+                opacity: focus && focus !== keys[index] ? DIM : 1,
+                transition: DIM_TRANSITION,
               }}
               data-canvas-origin={`${edge.from}->${edge.to}`}
               data-canvas-origin-spec={edge.origin}
+              data-canvas-flow={pressable ? keys[index] : undefined}
             />
           );
-        }),
-      )}
+        });
+      })}
     </>
   );
 }
