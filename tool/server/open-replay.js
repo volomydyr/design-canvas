@@ -99,16 +99,17 @@
     };
   }
 
-  /* ---- data from other hosts (`reads`: `{ own, allowed }`, the hosts of the app and the other apps, and allowReads): a fetch, an
-     XHR, an event stream, a socket or a beacon to any other host is refused here, as the capture's browser refuses it, so the page
-     shows the offline state its frame shows. The page's own host and this machine always pass. A frame's data rule (below) answers
-     first, since it wraps what is installed here. */
+  /* ---- other hosts (`reads`: `{ own, allowed }`, the hosts of the app and the other apps, and allowReads): a read (a GET, HEAD
+     or OPTIONS fetch or XHR, an event stream) passes, and anything else sent to another host (a write, a socket, a beacon) is
+     refused here, as the capture's browser does it, so the page shows what its frame shows. The page's own host and this machine
+     always pass. A frame's data rule (below) answers first, since it wraps what is installed here. */
   if (open.reads) {
     const own = new Set([String(location.hostname).toLowerCase(), ...(open.reads.own ?? []).map((one) => String(one).toLowerCase())]);
     const allowed = (open.reads.allowed ?? []).map((one) => String(one).toLowerCase());
     const loopback = (host) => host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || host === "0.0.0.0" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
-    /** The host a request to `address` would reach when it is refused, else null. */
-    const refusedHost = (address) => {
+    const READS = new Set(["GET", "HEAD", "OPTIONS"]);
+    /** The host a request to `address` would reach when it is refused, else null. `method` is a read's, or null for a socket or a beacon. */
+    const refusedHost = (address, method = null) => {
       let url;
       try {
         url = new URL(String(address), location.href);
@@ -116,6 +117,7 @@
         return null;
       }
       if (!/^(?:https?|wss?):$/.test(url.protocol)) return null;
+      if (method && READS.has(String(method).toUpperCase()) && /^https?:$/.test(url.protocol)) return null;
       const host = url.hostname.toLowerCase();
       if (loopback(host) || own.has(host)) return null;
       if (allowed.some((entry) => (entry.includes(":") ? entry === url.host.toLowerCase() : entry === host))) return null;
@@ -127,7 +129,7 @@
       report.refused += 1;
       if (named.has(host)) return;
       named.add(host);
-      say(`refused data from ${host}, another host, as the capture does: a host the app's backend lives on is listed in design-canvas/settings.json as "allowReads"`);
+      say(`refused a request to ${host}, another host, as the capture does (only reads reach other hosts): a host the app's backend lives on is listed in design-canvas/settings.json as "allowReads"`);
     };
     /* A refused channel fails as one that could not connect: an error, then for a socket its close. */
     const deadChannel = (address, closeCode) => {
@@ -146,8 +148,9 @@
       return channel;
     };
     const innerFetch = window.fetch;
-    window.fetch = function (input) {
-      const host = refusedHost(input instanceof Request ? input.url : input);
+    window.fetch = function (input, init) {
+      const method = (init && init.method) || (input instanceof Request ? input.method : "GET");
+      const host = refusedHost(input instanceof Request ? input.url : input, method);
       if (!host) return innerFetch.apply(this, arguments);
       refuse(host);
       return Promise.reject(new TypeError("Failed to fetch"));
@@ -155,7 +158,7 @@
     const innerOpen = XMLHttpRequest.prototype.open;
     const innerSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (method, url) {
-      this.__designCanvasReadHost = refusedHost(url);
+      this.__designCanvasReadHost = refusedHost(url, method || "GET");
       return innerOpen.apply(this, arguments);
     };
     XMLHttpRequest.prototype.send = function () {
@@ -172,7 +175,7 @@
       const Real = window[name];
       if (typeof Real !== "function") continue;
       const Guarded = function (address, options) {
-        const host = refusedHost(address);
+        const host = refusedHost(address, name === "EventSource" ? "GET" : null);
         if (!host) return arguments.length > 1 ? new Real(address, options) : new Real(address);
         refuse(host);
         return deadChannel(address, closeCode);

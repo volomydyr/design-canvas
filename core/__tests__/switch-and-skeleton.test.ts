@@ -85,6 +85,12 @@ describe("a switch and a loading frame", () => {
   const shown = () => [...host.querySelectorAll("[data-canvas-world] figure[data-canvas-screen]")].map((one) => one.getAttribute("data-canvas-screen"));
   const veil = () => host.querySelector("[data-canvas-veil]");
   const camera = () => (host.querySelector("[data-canvas-world]") as HTMLElement).style.transform;
+  /** The x, y and zoom of a camera transform, moving (`translate3d`) or at rest (`translate`). */
+  const place = (transform: string) => {
+    const at = /translate(?:3d)?\((-?[\d.e-]+)px, (-?[\d.e-]+)px/.exec(transform);
+    const zoom = /scale\((-?[\d.e-]+)\)/.exec(transform);
+    return [Number(at?.[1]), Number(at?.[2]), Number(zoom?.[1])];
+  };
   const press = (selector: string) => act(async () => (host.querySelector(selector) as HTMLButtonElement).click());
 
   it("fades the old device out, places the camera on the new one under the veil, then fades it in", async () => {
@@ -109,8 +115,8 @@ describe("a switch and a loading frame", () => {
       await act(async () => runFrame());
       await wait(16);
       /* No move a person could see: within half a screen pixel, and a thousandth of the zoom. */
-      const [, x, y, , z] = (camera().match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g) ?? []).map(Number);
-      const [, px, py, , pz] = (placed.match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g) ?? []).map(Number);
+      const [x, y, z] = place(camera());
+      const [px, py, pz] = place(placed);
       expect(Math.abs(x - px)).toBeLessThan(0.5);
       expect(Math.abs(y - py)).toBeLessThan(0.5);
       expect(Math.abs(z - pz)).toBeLessThan(0.001);

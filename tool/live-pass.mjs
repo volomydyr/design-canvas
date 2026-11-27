@@ -37,6 +37,11 @@
  * proof's version and whether the project films, with a fingerprint of its camera clip. A proof of another version, or made
  * before the clip was named, changed or lost, is not trusted: the next check opens that frame again.
  *
+ * A frame owed a visit may already be proved by this run's exploration (`exploredProofs`): the explorer opened it on the very
+ * address Open lands on, pressed the steps it declares, read its claims, and the capture adopted that picture. Such a frame is
+ * recorded proved with the kind `exploredKind` and not opened again; a few samples per canvas still are, because the explorer
+ * never takes the canvas server's way in. Under `--only` or `--live-all`, and on a device, every frame is visited as before.
+ *
  * DELETE WITH: the design-canvas/ folder.
  */
 import { createHash } from "node:crypto";
@@ -106,6 +111,9 @@ export const readProvenOn = (canvasDir, slug) => readRecord(canvasDir, slug).pro
 
 /** Frame id to how its last clean live visit proved it (`proofKind`). A frame with no entry was proved by an older check. */
 export const readProvenHow = (canvasDir, slug) => readRecord(canvasDir, slug).provenHow;
+
+/** Frame id to the Open stamp it was last captured with (`openStamp`). */
+export const readOpenOf = (canvasDir, slug) => readRecord(canvasDir, slug).openOf;
 
 /** Written whole and renamed into place, so a capture killed mid-write cannot leave half a list for the oracle to read. */
 function write(canvasDir, slug, { frames, provenOn, provenHow, openOf = new Map() }) {
@@ -395,7 +403,7 @@ export function chooseLive({ screens, only = [], all = false, later = false, unp
     mode = "changed";
     const here = address ? addressOf(address) : null;
     const elsewhere = (id) => here !== null && provenOn.get(id) !== here;
-    const otherWay = (id) => how !== null && provenHow.get(id) !== how;
+    const otherWay = (id) => how !== null && provenHow.get(id) !== how && provenHow.get(id) !== exploredKind(how);
     visit = eligible.filter((screen) => unproven.has(screen.id) || elsewhere(screen.id) || otherWay(screen.id));
     const moved = visit.filter((screen) => !unproven.has(screen.id)).length;
     const away = visit.filter((screen) => !unproven.has(screen.id) && elsewhere(screen.id)).length;
@@ -412,11 +420,71 @@ export function chooseLive({ screens, only = [], all = false, later = false, unp
   return { visit, left: eligible.length - visit.length, eligible: eligible.length, unknown, unopenable, why, mode };
 }
 
+/* ------------------------------------------------------------------ Open proved by the exploration */
+
+/**
+ * How a frame proved by exploring is recorded: the check's own kind with that said, so a later check of the same kind keeps it
+ * (`chooseLive`) and a check of another kind visits it as it visits any other proof.
+ */
+export const exploredKind = (how) => `${how}, by exploring`;
+
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * Why the explorer's visit of this frame does not prove its Open, or null when it does. It does when every one holds:
+ *   - the explorer explored the address Open lands on: the hand-over's `base`, the explored declaration's `appUrl` and the
+ *     settings' `appUrl` are all `base` (a server snap built for the explorer is another address, so its frames are visited);
+ *   - the explorer declared this frame on the same route with the same steps the frame declares now;
+ *   - the capture adopted the explorer's picture as this frame's (the manifest entry is the hand-over's: taken at, hash, stamp),
+ *     settled and with every claim met;
+ *   - the frame's Open is the one it was captured with (`openOf`, `openStamp`);
+ *   - nothing the explorer does not prove applies: a pinned state, `opens`, another app, its own network rules, words it must
+ *     not show or a selector, a canvas that forbids text, a project that films.
+ * A frame shown again on purpose (`repeats`) is passed the hand-over of the frame it repeats, whose picture its own is a copy of.
+ */
+export function exploredMiss(screen, { shot, hand, exploredFrame, exploredAppUrl, appUrl, base, openOf, network = [], forbid = [], films = false }) {
+  if (!base) return "no app address";
+  const here = addressOf(base);
+  if (!appUrl || addressOf(appUrl) !== here) return "Open lands on another address than the settings' appUrl";
+  if (!exploredAppUrl || addressOf(exploredAppUrl) !== here) return "explored on another address";
+  if (films) return "the project films";
+  if (forbid.length > 0) return "the canvas forbids text";
+  if (!hasOpenDestination(screen)) return "no Open destination";
+  if (screen.state || screen.opens || screen.app) return "a pinned state, an own address or another app";
+  if (screen.network?.length) return "network rules of its own";
+  if (screen.expectMissing?.length || screen.expectSelector) return "words it must not show, or a selector";
+  if (!hand || addressOf(hand.base) !== here) return "not explored on this address";
+  if (!exploredFrame) return "not a frame the explorer declared";
+  if ((exploredFrame.route ?? null) !== (screen.route ?? null) || !same(exploredFrame.steps ?? [], screen.steps ?? [])) return "steps or route other than the explorer's";
+  const entry = hand.entry ?? {};
+  if (!shot || !shot.capturedAt || shot.capturedAt !== entry.capturedAt || shot.hash !== entry.hash || !same(shot.stamp, entry.stamp)) return "its picture is not the explorer's";
+  if (!entry.stable || !Array.isArray(entry.claims) || entry.claims.some((claim) => !claim.met)) return "the explorer's picture did not settle or missed a claim";
+  if ((entry.url ?? null) !== (screen.url ?? null)) return "the explorer's picture is of another address";
+  if (!openOf || openOf !== openStamp(screen, { network })) return "its Open changed since its capture";
+  return null;
+}
+
+/**
+ * Splits the frames a check would visit (`visit`) into those this run's exploration proves (`proven`, `exploredMiss`) and those
+ * still visited. Proven frames are visited anyway where the explorer never takes their Open path (through the canvas server, its
+ * replay of the steps): the one with the most steps (the first when none has steps), and the fleeting one with the most steps,
+ * whose moment the replay holds its own way. `samples` names them; a sample that fails leaves the rest owed (check-canvas.mjs).
+ */
+export function exploredProofs(visit, context) {
+  const proven = visit.filter((screen) => exploredMiss(screen, context.of(screen)) === null);
+  const most = (list) => list.reduce((best, screen) => ((screen.steps?.length ?? 0) > (best?.steps?.length ?? -1) ? screen : best), null);
+  const samples = [...new Set([most(proven), most(proven.filter((screen) => screen.fleeting))].filter(Boolean))];
+  const kept = proven.filter((screen) => !samples.includes(screen));
+  return { proven: kept.map((screen) => screen.id), visit: visit.filter((screen) => !kept.includes(screen)), samples: samples.map((screen) => screen.id) };
+}
+
 /** The one line the oracle prints about it, so a skipped frame is said out loud and the flag that opens it is named. */
 export function describeLive(choice, { waiting = 0 } = {}) {
   /* Frames whose device was off or without the app were not visited: they are counted apart, never as visited. */
   const visited = Math.max(0, choice.visit.length - waiting);
-  const base = `${visited} of ${choice.eligible} live Open destination(s) visited${waiting > 0 ? `, ${waiting} wait for their device` : ""}: ${choice.why}`;
+  const explored = choice.explored ?? 0;
+  const byExploring = explored > 0 ? `, ${explored} proved by this run's exploration (the explorer opened them on this address with the same steps, and the capture adopted its pictures)${choice.samples?.length ? `, ${choice.samples.join(" and ")} visited anyway to prove the Open path` : ""}` : "";
+  const base = `${visited} of ${choice.eligible} live Open destination(s) visited${waiting > 0 ? `, ${waiting} wait for their device` : ""}${byExploring}: ${choice.why}`;
   if (choice.left === 0) return base;
   return choice.mode === "changed"
     ? `${base}; ${choice.left} left alone, because their Open goes to the same address with the same presses as at their last live visit, photographed again or not (--live-all opens every frame)`

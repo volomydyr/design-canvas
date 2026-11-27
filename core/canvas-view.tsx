@@ -743,8 +743,8 @@ export function CanvasView({
    * the device a canvas has no screens for opens on what to ask for (`teach`).
    */
   const SWITCH_DEVICES = CANVAS_DEVICES;
-  /* A phone-only app opens on the phone, where its journeys are (`openingDevice`); a reload, on the kept device, one with nothing on
-     its tab included: it comes back with its empty message, as it was. */
+  /* A canvas opens on the device that holds most of its screens, so a phone-only app opens on the phone (`openingDevice`); a
+     reload, on the kept device, one with nothing on its tab included: it comes back with its empty message, as it was. */
   const [device, setDevice] = useState<CanvasDevice>(() =>
     kept && CANVAS_DEVICES.includes(kept.device as CanvasDevice) ? (kept.device as CanvasDevice) : openingDevice(declaration),
   );
@@ -1106,6 +1106,7 @@ export function CanvasView({
           title: one.title,
           section: one.section ?? null,
           /* The Design System canvas holds parts, not screens: its count is its parts, once read. */
+          order: one.order ?? null,
           frames: one.system ? (system ? partFrames.length : null) : drawn.length,
           /* What `waitingOn` counts over: every frame but the explanation panels, which are never reviewed; on the Design
              System canvas, its parts. */

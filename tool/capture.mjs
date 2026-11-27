@@ -35,6 +35,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { routeStaticFiles } from "./static-files.mjs";
+import { brokenLoadWhat, brokenLoads, DroppedLoadError, fewerLanes, fewerLanesLine, loadDropped, outsideLoads, outsideLoadsLine, watchLoads } from "./load-failures.mjs";
 import { pageBrowser } from "./page-engine.mjs";
 import { isWebKitPage, webkitShot } from "./webkit-shot.mjs";
 import { checkLoginRedirect, clickDismissals, closeBrowser, deadRedirectLine, die, forbidRemedy, guardCrashes, hmrSocketPattern, launchBrowser, loadDismissals, openContext, requireStorageState, SETUP_EXIT, seedDismissals } from "./browser-guards.mjs";
@@ -334,6 +335,8 @@ const LANES = (() => {
   if (!Number.isInteger(count) || count < 1 || count > 16) die("capture", `--lanes (or CANVAS_LANES) takes a whole number from 1 to 16, not "${asked}"`);
   return count;
 })();
+/** The pages open at once now: `LANES`, halved for the rest of the run each time a server drops a page's files under it. */
+let lanesNow = LANES;
 
 function argOf(name) {
   const index = process.argv.indexOf(`--${name}`);
@@ -1395,6 +1398,9 @@ async function captureOne(screen, secondPass = false, lane = null, retakes = nul
   if (!reuse) await closeHeld(lane);
   const own = reuse ? lane.held.own : await frameContext(screen);
   const page = reuse ? lane.held.page : await own.newPage();
+  /* Its stylesheets, scripts and fonts that a server under load dropped (`watchLoads`), and how many pages were open beside it. */
+  watchLoads(page, baseOf(screen));
+  const lanesWhenOpened = lanesNow;
   /* Its requests in flight, from the first one, for the hold on a page that still shows a loading mark (`holdWhileLoading`). */
   trackInflight(page);
   /* A frame with steps watches how still its page is, before the page's own scripts, so a wait on a page that cannot change may end
@@ -1455,6 +1461,48 @@ async function captureOne(screen, secondPass = false, lane = null, retakes = nul
   /* What the write guard stopped on this frame's page, said on its line (`heldClause`). */
   const writes = watchWrites(page);
   const held = () => heldClause(writes);
+  /**
+   * The page drew without a stylesheet, script or font the server dropped: never a picture to keep, nor a verdict on its steps.
+   * The first such frame under the current number of pages at once halves it for the rest of the run (`fewerLanes`). The page is
+   * never kept for the next frame, which would draw without the same file.
+   */
+  const brokenLoadWhy = () => {
+    const failed = brokenLoads(page);
+    if (failed.length === 0) {
+      const outside = outsideLoadsLine(screen.id, outsideLoads(page));
+      if (outside && !retakes) console.log(outside);
+      return null;
+    }
+    keep = false;
+    if (!pastBatch && lanesWhenOpened === lanesNow && lanesNow > 1) {
+      const from = lanesNow;
+      lanesNow = fewerLanes(lanesNow);
+      console.log(fewerLanesLine(from, lanesNow, failed, baseOf(screen)));
+    }
+    return { what: brokenLoadWhat(failed, baseOf(screen)) };
+  };
+  /** A frame whose page had not loaded: taken again alone, or, on its last try, failed by name with nothing written. */
+  const notLoadedTry = (unloaded) => {
+    const tries = (unloadedTries.get(screen.id) ?? 0) + 1;
+    unloadedTries.set(screen.id, tries);
+    if (!lastTry && tries < LOAD_TRIES) {
+      tryAgainAlone(screen);
+      console.log(
+        secondPass
+          ? `hold ${screen.id.padEnd(28)} ${unloaded.what} (try ${taken.get(screen.id)}), taken a last time alone after a longer wait${held()}`
+          : `hold ${screen.id.padEnd(28)} ${unloaded.what}, taken again alone after this batch${held()}`,
+      );
+      return;
+    }
+    unkeepPicture(screen.id);
+    const kept = shotOfPrevious.get(screen.id);
+    const keptExists = Boolean(kept && existsSync(path.join(SHOTS, kept.file)));
+    if (keptExists && !shots.includes(kept)) shots.push(kept);
+    const line = `never finished loading in ${taken.get(screen.id)} tries: on the last one it ${unloaded.what.replace(/^still /, "was still ")}, so ${keptExists ? "its previous picture was kept" : "no picture was written"}${unloaded.twin ? " (if the two really show one picture, name the frame it repeats with `repeats`)" : ""}`;
+    neverLoadedFrames.set(screen.id, line);
+    failures.push(`${screen.id}: ${line}`);
+    console.log(`FAIL ${screen.id.padEnd(28)} never finished loading in ${taken.get(screen.id)} tries, ${keptExists ? "previous picture left in place" : "no picture written"}${held()}`);
+  };
   /* Taken now: a cause that trips on its page stops it while it waits on that same step (`cutFrames`), and the frame is then left
      out ("skip") or taken in the second pass ("later") instead of failing. Its held requests are aborted before the page closes. */
   let cutAs = null;
@@ -1491,9 +1539,12 @@ async function captureOne(screen, secondPass = false, lane = null, retakes = nul
   const ready = async (wholePage, timeout) => {
     await page.evaluate(EAGER).catch(() => undefined);
     /* A near-blank state (`sparse`) and a loading state (`loading`) may print no text at all. */
-    await page.waitForFunction(LOADED, { wholePage, textless: Boolean(screen.sparse || screen.loading) }, { timeout }).catch(() => {
+    /* A file the server dropped ends the wait at once: the page will not load without it, and the frame is taken again. */
+    const loaded = page.waitForFunction(LOADED, { wholePage, textless: Boolean(screen.sparse || screen.loading) }, { timeout }).catch(() => {
       neverLoaded = true;
     });
+    await Promise.race([loaded, loadDropped(page)]);
+    if (brokenLoads(page).length > 0) throw new DroppedLoadError();
   };
   /** After the load and after the steps: arrived, settled, declared overlays dismissed, and the page's data in. */
   const arrive = async (when) => {
@@ -1620,32 +1671,15 @@ async function captureOne(screen, secondPass = false, lane = null, retakes = nul
        twin written earlier in this run is taken again too: the same picture under two states is that loading screen. */
     taken.set(screen.id, (taken.get(screen.id) ?? 0) + 1);
     /* A pinned state that does not exist is its own verdict below, never a page still loading. */
-    const unloaded = unknownState || shot.unknownState ? null : notLoadedWhy(screen, shot);
+    /* A page that drew without a file the server dropped is judged first, and its picture is not recorded for the twin check. */
+    const unloaded = brokenLoadWhy() ?? (unknownState || shot.unknownState ? null : notLoadedWhy(screen, shot));
     if (unloaded && retakes) return;
     if (unloaded) {
       /* A written twin not yet judged unloaded itself: its picture is that same screen, so it is taken again too. */
       if (unloaded.twin && writtenThisRun.has(unloaded.twin.id) && !unloadedTries.has(unloaded.twin.id) && tryAgainAlone(unloaded.twin)) {
         console.log(`hold ${unloaded.twin.id.padEnd(28)} its picture is the same as ${screen.id}'s, so it is taken again alone too${held()}`);
       }
-      const tries = (unloadedTries.get(screen.id) ?? 0) + 1;
-      unloadedTries.set(screen.id, tries);
-      if (!lastTry && tries < LOAD_TRIES) {
-        tryAgainAlone(screen);
-        console.log(
-          secondPass
-            ? `hold ${screen.id.padEnd(28)} ${unloaded.what} (try ${taken.get(screen.id)}), taken a last time alone after a longer wait${held()}`
-            : `hold ${screen.id.padEnd(28)} ${unloaded.what}, taken again alone after this batch${held()}`,
-        );
-        return;
-      }
-      unkeepPicture(screen.id);
-      const kept = shotOfPrevious.get(screen.id);
-      const keptExists = Boolean(kept && existsSync(path.join(SHOTS, kept.file)));
-      if (keptExists && !shots.includes(kept)) shots.push(kept);
-      const line = `never finished loading in ${taken.get(screen.id)} tries: on the last one it ${unloaded.what.replace(/^still /, "was still ")}, so ${keptExists ? "its previous picture was kept" : "no picture was written"}${unloaded.twin ? " (if the two really show one picture, name the frame it repeats with `repeats`)" : ""}`;
-      neverLoadedFrames.set(screen.id, line);
-      failures.push(`${screen.id}: ${line}`);
-      console.log(`FAIL ${screen.id.padEnd(28)} never finished loading in ${taken.get(screen.id)} tries, ${keptExists ? "previous picture left in place" : "no picture written"}${held()}`);
+      notLoadedTry(unloaded);
       return;
     }
     if (shot.unknownState) unknownState = true;
@@ -1827,7 +1861,12 @@ async function captureOne(screen, secondPass = false, lane = null, retakes = nul
     const before = shotOfPrevious.get(screen.id);
     const sameSteps = Boolean(before?.stamp?.decl) && JSON.stringify(before.stamp.decl) === JSON.stringify(stamp.decl);
     const newOnDev = !before && error instanceof StepError && !secondPass && browser.isConnected() && (await onDevServer(screen));
-    if (cutAs && browser.isConnected()) {
+    /* A page that drew without a file the server dropped failed for that, not for its steps or its words: taken again alone. */
+    const dropped = !cutAs && browser.isConnected() && !(opening && !opened.has(routeOf(screen))) ? brokenLoadWhy() : null;
+    if (dropped) {
+      taken.set(screen.id, (taken.get(screen.id) ?? 0) + 1);
+      notLoadedTry(error instanceof DroppedLoadError ? dropped : { what: `${dropped.what}, and then ${String(error?.message ?? error).split("\n")[0]}` });
+    } else if (cutAs && browser.isConnected()) {
       /* Stopped while it waited on a step its page's cause stopped (`cutFrames`): left out, or taken in the second pass. */
       if (!leftOut(screen, cutAs === "skip")) needsSecondPass.push(screen);
     } else if (!browser.isConnected()) {
@@ -1975,9 +2014,10 @@ for (const screen of screens) {
   else queue.push({ option, screens: [screen] });
 }
 await Promise.all(
-  Array.from({ length: Math.min(LANES, queue.length) }, async () => {
+  Array.from({ length: Math.min(LANES, queue.length) }, async (_, index) => {
     const lane = { held: null };
-    for (let next = queue.shift(); next; next = queue.shift())
+    /* A lane past the current number of pages at once (`lanesNow`, lowered when a server drops files) takes no more frames. */
+    for (let next = index < lanesNow ? queue.shift() : null; next; next = index < lanesNow ? queue.shift() : null)
       for (const screen of next.screens) {
         if (!browser.isConnected()) {
           stopped.add(screen.id);
@@ -2187,7 +2227,7 @@ if (!process.argv.includes("--no-delta")) {
       const takes = new Map();
       const left = ids.map((id) => declared.find((screen) => screen.id === id)).filter(Boolean);
       await Promise.all(
-        Array.from({ length: Math.min(LANES, left.length) }, async () => {
+        Array.from({ length: Math.min(lanesNow, left.length) }, async () => {
           for (let screen = left.shift(); screen; screen = left.shift()) {
             if (!browser.isConnected()) return;
             await captureOne(screen, false, null, takes).catch(() => undefined);

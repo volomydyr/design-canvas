@@ -256,10 +256,14 @@ export const CanvasSurface = forwardRef<
     const node = worldRef.current;
     if (!node) return;
     const { x, y, z } = current.current;
-    node.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${z})`;
     /* While it moves, the GPU scales what is already drawn instead of drawing every picture again at each step of the zoom; at rest
        the hint comes off and the pictures are drawn sharp once at the new size. Only while moving: kept on, the whole canvas is one
-       layer past the maximum texture size, which is the slow path. */
+       layer past the maximum texture size, which is the slow path. At rest the transform is 2D as well: WebKit keeps an element
+       with a 3D transform on its own layer, drawn at the scale it was first drawn at, and only scales that drawing after a large
+       zoom change, which shows as a blurred canvas until a reload. */
+    node.style.transform = settled
+      ? `translate(${x}px, ${y}px) scale(${z})`
+      : `translate3d(${x}px, ${y}px, 0) scale(${z})`;
     node.style.willChange = settled ? "" : "transform";
     /* Any change, not a threshold: these writes are cheap, and a skipped one shows as the comment box resizing. */
     if (z !== varsAt.current) {

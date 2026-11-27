@@ -9,6 +9,7 @@
  * (`tool/serve.mjs`). The declaration below is plain data an agent can produce by reading a repo's routes.
  */
 
+
 /** The query key a screen's pinned state travels on. The core only appends it; what it means is the
  *  project adapter's business, and a project with no adapter simply never declares a state. */
 export const CANVAS_STATE_PARAM = "canvas";
@@ -91,6 +92,12 @@ export type CanvasScreen = {
    * and a declaration that has it still reads, but no check reads it now: no tool fails a section of one screen.
    */
   soloKind?: boolean;
+  /**
+   * This frame's place in its section of Grouped Screens, lower first: the surface at rest, then its variations, then messages
+   * and errors. The explorer writes it from the order it organizes a section in; frames that share a section and leave it out
+   * keep the order they are declared in (`stateOrder` in graph-layout.ts).
+   */
+  stateRank?: number;
   /**
    * Drawn in the user flows only, and left out of the grouped screens.
    *
@@ -965,6 +972,12 @@ export type CanvasDeclaration = {
    */
   section?: string;
   /**
+   * Where the canvas stands in the project's list of canvases, lowest first: for a canvas of the whole app, snap writes 0 for the
+   * first run, then the app's main navigation in its order, settings last. The home page and the canvas switcher list the
+   * canvases with an order first by it, then the rest A to Z (`byCanvasOrder`). Optional.
+   */
+  order?: number;
+  /**
    * The project's Design System canvas: one per project, added by the canvas's own server once the Design System is
    * photographed (`DESIGN_SYSTEM_SLUG`). It draws the Design System view alone. Never written in a declaration.
    */
@@ -1087,6 +1100,32 @@ export type CanvasDeclaration = {
  */
 export type CanvasRegistry = Record<string, CanvasDeclaration>;
 
+/** What `byCanvasOrder` reads from a canvas. */
+export type OrderedCanvas = { title: string; order?: number | null; system?: boolean };
+
+/**
+ * The one order the project's canvases are listed in, on the home page and in the canvas switcher alike: the Design System
+ * first, then the canvases with an `order` by it (ties by title), then the rest A to Z by title. A comparator for `Array.sort`.
+ */
+export function byCanvasOrder(a: OrderedCanvas, b: OrderedCanvas): number {
+  if (Boolean(a.system) !== Boolean(b.system)) return a.system ? -1 : 1;
+  const ordered = (one: OrderedCanvas) => typeof one.order === "number" && Number.isFinite(one.order);
+  if (ordered(a) !== ordered(b)) return ordered(a) ? -1 : 1;
+  if (ordered(a) && a.order !== b.order) return (a.order as number) - (b.order as number);
+  return a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" });
+}
+
+/**
+ * The screen a canvas's home card shows before its first cover is taken: in its first section (Grouped Screens order), the first
+ * pictured screen that is a page at rest, one reached with no steps (a sheet or a dialog over a dimmed page is opened by steps);
+ * then the first such screen in a later section; then the first pictured screen at all. Explanation panels are never one.
+ */
+export function restingScreen<S extends { id: string; steps?: unknown[]; explain?: string }>(sections: S[][], pictured: (id: string) => boolean): S | null {
+  const shown = sections.map((one) => one.filter((screen) => !screen.explain && pictured(screen.id)));
+  const atRest = (screen: S) => !screen.steps || screen.steps.length === 0;
+  return shown[0]?.find(atRest) ?? shown.flat().find(atRest) ?? shown.flat()[0] ?? null;
+}
+
 /** Rejects anything that cannot be both a URL segment and a directory name. */
 export const CANVAS_SLUG = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -1135,15 +1174,21 @@ export function devicesOf(declaration: CanvasDeclaration): CanvasDevice[] {
 }
 
 /**
- * The device a canvas opens on: the first whose screens are in a journey (`isJourney`), so a phone-only app, whose desktop holds
- * only the page a desktop visitor meets, opens on the phone; else the first device with screens.
+ * The device a canvas opens on: the one that holds most of its screens, so a phone-only app, whose desktop holds only the page a
+ * desktop visitor meets, opens on the phone; on a tie, the first of them in the switch's order (`CANVAS_DEVICES`). Explanation
+ * frames are no screens of the app and are not counted. A reviewer's kept place, and a phone app's Design System, are decided by
+ * the canvas view before this.
  */
 export function openingDevice(declaration: CanvasDeclaration): CanvasDevice {
-  const devices = devicesOf(declaration);
-  const followed = new Set(
-    declaration.flows.filter(isJourney).flatMap((flow) => flow.screens.map((screen) => screen.device ?? DEFAULT_DEVICE)),
-  );
-  return devices.find((one) => followed.has(one)) ?? devices[0] ?? DEFAULT_DEVICE;
+  const counts = new Map<CanvasDevice, number>();
+  for (const { screen, view } of allScreens(declaration)) {
+    if (view === "explain") continue;
+    const device = screen.device ?? DEFAULT_DEVICE;
+    counts.set(device, (counts.get(device) ?? 0) + 1);
+  }
+  let best: CanvasDevice | null = null;
+  for (const one of CANVAS_DEVICES) if ((counts.get(one) ?? 0) > (best ? counts.get(best) ?? 0 : 0)) best = one;
+  return best ?? DEFAULT_DEVICE;
 }
 
 /** A device's name as the switch and its hints say it. */

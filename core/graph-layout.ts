@@ -827,6 +827,42 @@ export function versionOrder<T>(items: T[], screenOf: (item: T) => CanvasScreen)
 }
 
 /**
+ * A section's frames in the order their `stateRank` declares, lower first; ties and frames without one keep their declared
+ * order. A section where no frame declares one is returned as it is.
+ */
+export function stateOrder<T>(items: T[], screenOf: (item: T) => CanvasScreen): T[] {
+  if (!items.some((item) => typeof screenOf(item).stateRank === "number")) return items;
+  const rankOf = (item: T) => screenOf(item).stateRank ?? 0;
+  return items.map((item, index) => ({ item, index })).sort((a, b) => rankOf(a.item) - rankOf(b.item) || a.index - b.index).map((one) => one.item);
+}
+
+/**
+ * Where a section's screen leads to another canvas: the boundary card (`explainKind: "canvas:<slug>"`) its journey ends on in
+ * User Flows, drawn again at the end of that section in Grouped Screens, once per section and canvas. A press from a frame
+ * shown again (`repeats`) counts for the section it is drawn in. Each card keeps its own screen, so it looks and opens exactly
+ * as in the flow; its group is told apart by section, since one card can end several sections.
+ */
+function boundaryEnds(declaration: CanvasDeclaration, sections: Set<string>): Map<string, Array<{ screen: CanvasScreen; flow: CanvasFlow }>> {
+  const ends = new Map<string, Array<{ screen: CanvasScreen; flow: CanvasFlow }>>();
+  const placed = new Set<string>();
+  for (const flow of declaration.flows) {
+    if (flow.reference) continue;
+    const byId = new Map(flow.screens.map((screen) => [screen.id, screen]));
+    for (const edge of flow.edges) {
+      const card = byId.get(edge.to);
+      const from = byId.get(edge.from);
+      if (!card?.explain || !(card.explainKind ?? "").startsWith("canvas:") || !from || from.explain) continue;
+      const kind = from.kind ?? "Other";
+      const key = `${kind}\n${card.explainKind}`;
+      if (!sections.has(kind) || placed.has(key)) continue;
+      placed.add(key);
+      ends.set(kind, [...(ends.get(kind) ?? []), { screen: card, flow: { ...flow, id: `${flow.id}|${kind}` } }]);
+    }
+  }
+  return ends;
+}
+
+/**
  * The by-kind view: the same frames regrouped by what they are, one row per kind, no edges. Side by side,
  * near-identical states show the inconsistencies that flow order scatters.
  */
@@ -850,9 +886,13 @@ export function layoutKinds(
     }
   }
 
-  /* The sections in `kindOrder`'s order. A kind needs two screens: `check-canvas.mjs` fails a kind of one unless it is
-     claimed `soloKind`. */
-  const ordered = kindOrder([...byKind.keys()], declaration.kinds).map((kind) => [kind, versionOrder(byKind.get(kind) ?? [], (item) => item.screen)] as const);
+  /* The sections in `kindOrder`'s order, each in its declared state order (`stateOrder`), then the boundary cards of the
+     canvases its screens lead to (`boundaryEnds`). A kind needs two screens: `check-canvas.mjs` fails a kind of one unless it
+     is claimed `soloKind`. */
+  const ends = boundaryEnds(declaration, new Set(byKind.keys()));
+  const ordered = kindOrder([...byKind.keys()], declaration.kinds).map(
+    (kind) => [kind, [...versionOrder(stateOrder(byKind.get(kind) ?? [], (item) => item.screen), (item) => item.screen), ...(ends.get(kind) ?? [])]] as const,
+  );
 
   const groups: LaidOutGroup[] = [];
   let originY = 0;
@@ -871,6 +911,7 @@ export function layoutKinds(
         h: size.h,
         rank: index,
         ...(typeof screen.redesigns === "string" ? { today: screen.redesigns } : {}),
+        ...(screen.explain ? { explain: true } : {}),
       };
       x += Math.max(size.w, chromeWidth(screen, declaration, captured)) + KIND_GAP;
       tallest = Math.max(tallest, size.h);

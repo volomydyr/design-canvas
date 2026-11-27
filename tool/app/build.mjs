@@ -67,12 +67,17 @@ const pageBesideCore = {
   },
 };
 
+/* The page is compiled with these settings only: a tsconfig.json placed in the skill folder (Claude Code writes one there for
+   mods when the folder is loaded with --plugin-dir) must never change how the page compiles. */
+const OWN_TSCONFIG = { compilerOptions: {} };
+
 export async function build(out = DIST) {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
 
   await esbuild.build({
     absWorkingDir: SKILL,
+    tsconfigRaw: OWN_TSCONFIG,
     entryPoints: [path.join(HERE, "src", "main.tsx")],
     bundle: true,
     outfile: path.join(out, "canvas.js"),
@@ -93,6 +98,7 @@ export async function build(out = DIST) {
 
   await esbuild.build({
     absWorkingDir: SKILL,
+    tsconfigRaw: OWN_TSCONFIG,
     entryPoints: [path.join(HERE, "src", "api.ts")],
     bundle: true,
     outfile: path.join(out, "api.mjs"),
@@ -105,6 +111,7 @@ export async function build(out = DIST) {
   /* The tools run under bare node, so the core's hand-off wording reaches them as a plain module rather than a second copy. */
   await esbuild.build({
     absWorkingDir: SKILL,
+    tsconfigRaw: OWN_TSCONFIG,
     stdin: {
       contents:
         'export { handoffPrompt, replyPrompt, requestClosing, requestDone, requestProblem, requestPrompt } from "./core/handoff";\nexport { allScreens, twinPlan } from "./core/types";\n',

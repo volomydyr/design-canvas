@@ -26,7 +26,7 @@
  * DELETE WITH: the design-canvas/ folder.
  */
 
-import { capSections } from "./section-cap.mjs";
+import { capSections, familyOf } from "./section-cap.mjs";
 import { datedText } from "./explore-pages.mjs";
 
 /** The sets of surfaces kept once, by the kind the explorer recorded. */
@@ -77,6 +77,24 @@ const DESTRUCTIVE = /^(erase|delete|remove|discard|wipe|reset|destroy)\b/i;
 /** A date in a control's name ("Select all on Fri 13 Nov"): what tells one day's control from another's. */
 const MONTH_WORD = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
 const DATE_PHRASE = new RegExp(`\\b(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\\.?\\s+)?\\d{1,2}\\s+${MONTH_WORD}\\b`, "i");
+/** Words that only carry data: an amount, a number, a month or a day. */
+const dataWord = (word) => MONEY.test(word) || /^[A-Za-z]\d{1,2}$/.test(word) || /^[−+\-–]?[\d.,%]+$/.test(word) || CALENDAR.test(word.replace(/[.,:;]+$/, "")) || /^[–—-]$/.test(word);
+/**
+ * A name with its data taken out, for a feature shown once whatever record or period it shows ("July wrapped" is Wrapped, "You saved
+ * $903 for Savings" is You saved for Savings): its words alone, small words left hanging at either end dropped, five words at most.
+ * Empty when nothing but data is left.
+ */
+export function dataOut(text) {
+  const kept = plain(text)
+    .split(" ")
+    .filter((word) => !dataWord(word))
+    .join(" ")
+    .replace(/\s*[,;:·]\s*/g, " ")
+    .replace(/(?:\s+(?:on|of|in|at|for|to|by|from|with|and|or|the|a|an|about))+$/i, "")
+    .trim();
+  const cut = words(kept).slice(0, 5).join(" ");
+  return worded(cut) ? `${cut.charAt(0).toUpperCase()}${cut.slice(1)}` : "";
+}
 /** A short message a press brought up ("Type an amount first", "Could not get a rate right now."): words only. */
 const MESSAGE = /^\p{Lu}[\p{L}'’ ]+[.!]?$/u;
 
@@ -278,12 +296,17 @@ export function onePage(screens, app, recorded = []) {
     return notes.length > 1 && notes.every((note) => note && note === notes[0]) ? `${notes[0].charAt(0).toUpperCase()}${notes[0].slice(1)} ${tab.toLowerCase()}` : `${tab} after the first run`;
   };
 
+  const tabbed = screens.some((one) => one.tab);
   const areas = new Map();
+  /* Where a chain of presses first shows a tab's page: the page an app that opens on a welcome reaches after its first run. */
+  const firstTabAt = (chain) => chain.findIndex((step) => Boolean(tabOf(step)));
   const areaOf = (one) => {
     if (areas.has(one)) return areas.get(one);
     let area;
     const chain = chainOf(one);
     if (pressedSomewhere && perDevice.get(deviceOf(one)) === 1) area = { key: `alone ${deviceOf(one)}`, name: app, alone: true, single: true };
+    /* An empty start: the app shows no tab yet, while its other states do (a welcome before any data). It is the first run. */
+    else if (!inFirstRun(one) && !tabOf(one) && tabbed) area = { key: "first run", name: FIRST_RUN, firstRun: true };
     else if (inFirstRun(one)) {
       /* The example data's own states: its page and what its rows open. A sheet one of its buttons opens (the first income) is the first run's. */
       const at = chain.findIndex((step) => restarts.has(step));
@@ -293,7 +316,9 @@ export function onePage(screens, app, recorded = []) {
       let door = null;
       for (let at = 1; at < chain.length; at += 1) {
         if (tabPressed(chain[at])) door = null;
-        else if (at === 1 && chain[at].frame && inSurface(chain[at])) door = chain[at];
+        /* A door is pressed in the app's frame from the page the app opens on, or, for an app that opens on a welcome first, from
+           the first tab page its first run leads to, with nothing open over it. A press on another tab's own page stays that tab's. */
+        else if (chain[at].frame && inSurface(chain[at]) && (at === 1 || (at - 1 === firstTabAt(chain) && !inSurface(chain[at - 1])))) door = chain[at];
       }
       /* A door's sheets are the door's; the page a press in them closes back to is its tab's. */
       if (door && inSurface(one)) {
@@ -310,10 +335,28 @@ export function onePage(screens, app, recorded = []) {
 
   /* Each state's section, before kinds and sets are gathered. */
   const decks = new Set(screens.filter((one) => inSurface(one) && tapped(one)).map((one) => `${areaOf(one).key}|${titleOf(one)}`));
-  const deckName = (one) => plain(pressOf(openerOf(one))).split(/\s*[,;·]\s*/)[0] || titleOf(one);
+  /* A story is named by its feature, its period or record left out: each period's story is the same one shown once. */
+  /* A choice made on a card of a story shown once in another instance's place: its way in is the other instance's, so it has no
+     door of its own; it belongs to the story the surface's doors name. */
+  const midStory = (one) => openerOf(one) === one && (tapped(one) || (one.steps ?? []).slice(0, -1).some((step) => ["dialog", "alertdialog"].includes(step.role)));
+  const doorName = (one) => {
+    const door = plain(pressOf(openerOf(one))).split(/\s*[,;·]\s*/)[0];
+    return dataOut(door) || door || titleOf(one);
+  };
+  const deckName = (one) => {
+    if (!midStory(openerOf(one))) return doorName(one);
+    const other = screens.find((state) => state !== one && inSurface(state) && titleOf(state) === titleOf(one) && openerOf(state) === state && !midStory(state) && tabOf(state) === tabOf(one));
+    return other ? doorName(other) : doorName(one);
+  };
+  /* A story's card is named by what it shows: its heading, its data left out ("Stayed on budget", "In short"). */
+  const cardName = (one) => {
+    const label = plain(one.label);
+    const heading = label && label !== plain(titleOf(one)) ? label : plain((one.expect ?? []).find((line) => worded(line) && !MONEY.test(line)) ?? "");
+    return dataOut(heading).toLowerCase();
+  };
   const plan = screens.map((one) => {
     const area = areaOf(one);
-    if (area.single || !inSurface(one) || (area.door && titleOf(one) === titleOf(area.door))) return { key: area.key, name: area.name, area };
+    if (area.alone || !inSurface(one) || (area.door && titleOf(one) === titleOf(area.door))) return { key: area.key, name: area.name, area };
     const title = titleOf(one);
     /* A story's door names it, its state left out ("October wrapped, not watched yet" is October wrapped). */
     if (decks.has(`${area.key}|${title}`)) return { key: `deck ${area.key}|${deckName(one)}`, name: deckName(one), area, deck: true };
@@ -364,8 +407,18 @@ export function onePage(screens, app, recorded = []) {
   }
   const size = new Map();
   for (const one of plan) size.set(one.key, (size.get(one.key) ?? 0) + 1);
-  for (const one of plan)
-    if (one.kind && size.get(one.key) < 2) Object.assign(one, { key: `set ${one.area.key}|${one.kind}`, name: `${one.area.name} ${SET_OF[one.kind].toLowerCase()}`, set: SET_OF[one.kind], kind: undefined });
+  /*
+   * A section never holds one screen: a surface shown once joins the section of what it opened over, the sheet it was opened
+   * from when that sheet has a section of its own, else the page.
+   */
+  const planAt = new Map(screens.map((one, at) => [one, at]));
+  plan.forEach((one, at) => {
+    if (!one.kind || size.get(one.key) >= 2) return;
+    const parent = chainOf(openerOf(screens[at])).at(-2);
+    const up = parent ? plan[planAt.get(parent)] : null;
+    const into = up && up.area === one.area && inSurface(parent) && up.kind && size.get(up.key) >= 2 ? up : null;
+    Object.assign(one, into ? { key: into.key, name: into.name, kind: into.kind, title: into.title } : { key: one.area.key, name: one.area.name, kind: undefined, title: undefined });
+  });
 
   /* The sections in order: the device's own page, the page at rest's tab, the other tabs, the doors, the first run and its example
      data; in each, the tab first, then its kinds and surfaces as met, then the sets. */
@@ -374,22 +427,40 @@ export function onePage(screens, app, recorded = []) {
     if (!firstAt.has(one.key)) firstAt.set(one.key, at);
     if (!firstAt.has(one.area.key)) firstAt.set(one.area.key, at);
   });
-  const rootArea = areaOf(screens.find((one) => chainOf(one).length === 1 && !one.network && !areaOf(one).alone) ?? screens[0]).key;
-  const areaRank = (area) => (area.alone ? 0 : area.key === rootArea ? 1 : area.tab ? 2 : area.door ? 3 : area.firstRun ? 4 : 5);
-  const keyRank = (one) => (one.key === one.area.key ? 0 : one.set ? 2 : 1);
-  const setRank = (one) => (one.set ? Object.values(SET_OF).indexOf(one.set) : 0);
+  const isRoot = (one) => chainOf(one).length === 1 && !one.network && !areaOf(one).alone && !areaOf(one).firstRun && !areaOf(one).restart;
+  const byPresses = [...screens].sort((a, b) => (a.steps ?? []).length - (b.steps ?? []).length);
+  const rootArea = areaOf(screens.find(isRoot) ?? byPresses.find((one) => areaOf(one).tab) ?? byPresses.find((one) => !areaOf(one).alone) ?? screens[0]).key;
+  /*
+   * Canvases, in the order a person meets them: the first run (its example data with it), the page at rest's tab, the other tabs
+   * as the navigation shows them, then the doors beside them (settings and the rest). The page a device shows alone (a phone-only
+   * app's desktop) belongs to the page at rest's canvas.
+   */
+  const canvasKeyOf = (area) => (area.alone ? rootArea : area.firstRun || area.restart ? FIRST_RUN : area.key);
+  const canvasRank = (area) => (area.firstRun || area.restart ? 0 : canvasKeyOf(area) === rootArea ? 1 : area.tab ? 2 : 3);
+  plan.forEach((one) => {
+    if (!firstAt.has(`canvas ${canvasKeyOf(one.area)}`)) firstAt.set(`canvas ${canvasKeyOf(one.area)}`, firstAt.get(one.area.key));
+  });
+  const areaRank = (area) => (area.alone || area.firstRun ? 0 : area.restart ? 2 : 1);
+  const keyRank = (one) => (one.key === one.area.key ? 0 : 1);
   const keys = [...new Map(plan.map((one) => [one.key, one])).values()].sort(
-    (a, b) => areaRank(a.area) - areaRank(b.area) || firstAt.get(a.area.key) - firstAt.get(b.area.key) || keyRank(a) - keyRank(b) || setRank(a) - setRank(b) || firstAt.get(a.key) - firstAt.get(b.key),
+    (a, b) =>
+      canvasRank(a.area) - canvasRank(b.area) ||
+      firstAt.get(`canvas ${canvasKeyOf(a.area)}`) - firstAt.get(`canvas ${canvasKeyOf(b.area)}`) ||
+      areaRank(a.area) - areaRank(b.area) ||
+      firstAt.get(a.area.key) - firstAt.get(b.area.key) ||
+      keyRank(a) - keyRank(b) ||
+      firstAt.get(a.key) - firstAt.get(b.key),
   );
-  /* One name a section: a surface named like a tab or another tab's surface takes its tab's name after it ("Categories in Settings"). */
+  /* One name a section in its canvas: a surface named like a tab or another tab's surface takes its tab's name after it. */
   const nameOf = new Map();
   const used = new Map();
-  for (const one of keys) if (one.key === one.area.key) used.set(one.name, one.key);
+  const inCanvas = (one, name) => `${canvasKeyOf(one.area)}\n${name}`;
+  for (const one of keys) if (one.key === one.area.key) used.set(inCanvas(one, one.name), one.key);
   for (const one of keys) {
     let name = one.name;
-    if (used.has(name) && used.get(name) !== one.key) name = `${one.name} in ${one.area.name}`;
-    for (let n = 2, base = name; used.has(name) && used.get(name) !== one.key; n += 1) name = `${base} ${n}`;
-    used.set(name, one.key);
+    if (used.has(inCanvas(one, name)) && used.get(inCanvas(one, name)) !== one.key) name = `${one.name} in ${one.area.name}`;
+    for (let n = 2, base = name; used.has(inCanvas(one, name)) && used.get(inCanvas(one, name)) !== one.key; n += 1) name = `${base} ${n}`;
+    used.set(inCanvas(one, name), one.key);
     nameOf.set(one.key, name);
   }
   const belongs = (one) => {
@@ -477,7 +548,9 @@ export function onePage(screens, app, recorded = []) {
     const parent = chain.at(-2) ?? null;
     const press = pressOf(one);
     const pressed = plain(press);
-    if (p.deck) return `card ${1 + stepsSince(one, openerOf(one)).filter((step) => ["dialog", "alertdialog"].includes(step.role)).length}`;
+    /* A choice made on a card shows that card with the choice selected. */
+    if (p.deck && !tapped(one) && (openerOf(one) !== one || midStory(one))) return "selected";
+    if (p.deck) return cardName(one) || `card ${1 + stepsSince(one, openerOf(one)).filter((step) => ["dialog", "alertdialog"].includes(step.role)).length}`;
     if (one.network) return lowered(plain(String(one.label ?? "").replace(String(chain[0]?.label ?? ""), "")));
     if (inSurface(one) && openerOf(one) === one) return openerDifference(one, p, subject);
     const rest = chain.length === 1 || (tabPressed(one) && stepsSince(one, chain[0]).length === 1) || one.firstRun || p.area.restart === one;
@@ -602,6 +675,66 @@ export function onePage(screens, app, recorded = []) {
   /* Nothing in words tells them apart (two states alike but for their data): the later ones say which they are, in words. */
   const ORDINALS = ["second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
   for (const group of groupsOf()) group.forEach((at, n) => (labels[at] = n === 0 ? labels[at] : `${labels[at]}, ${ORDINALS[n - 1] ?? `number ${n + 1}`}`));
+
+  /*
+   * Frame names, state first, never saying the section's name again: the section's own surface at rest is Default, its other
+   * states say what differs ("Filled", "After Save", "Card 2"); a surface shown once inside another one's section keeps its own
+   * title ("Password"). What caused a state is said only when two of a section's names would read the same ("Filled, $12"),
+   * and a message keeps the product's own words, an error led by "Error". The long names above stay the journeys' words.
+   */
+  const ownOf = (p) => (p.key === p.area.key ? (p.area.door ? titleOf(p.area.door) : p.area.name) : p.deck || p.kindOf ? p.name : (p.title ?? p.name));
+  const capital = (text) => (text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : text);
+  const restOf = (at) => {
+    const label = labels[at];
+    const subject = subjects[at];
+    return label === subject ? "" : label.startsWith(`${subject}, `) ? label.slice(subject.length + 2) : label.startsWith(`${subject} `) ? label.slice(subject.length + 1) : null;
+  };
+  /* Where each tab or door is entered: its page state reached by the fewest presses, which is its Default. */
+  const entryOf = new Map();
+  for (const one of screens) {
+    const p = plan[planAt.get(one)];
+    if (inSurface(one) || one.network || p.key !== p.area.key) continue;
+    const held = entryOf.get(p.area.key);
+    if (!held || (one.steps ?? []).length < (held.steps ?? []).length) entryOf.set(p.area.key, one);
+  }
+  const differsFrom = (one, rest) => {
+    const had = new Set((rest?.expect ?? []).map((line) => plain(line).toLowerCase()));
+    const line = (one.expect ?? []).find((text) => worded(text) && !had.has(plain(text).toLowerCase()) && dataOut(text));
+    return line ? `${dataOut(line).charAt(0)}${dataOut(line).slice(1).toLowerCase()}` : "";
+  };
+  const stated = screens.map((one, at) => {
+    const p = plan[at];
+    const rest = restOf(at);
+    if (p.area.alone || rest === null || plain(subjects[at]).toLowerCase() !== plain(ownOf(p)).toLowerCase()) return { bare: labels[at], full: labels[at] };
+    /* A surface opened by its first door, as it opens: its Default, whatever its door says. */
+    const firstDoor = (inSurface(one) && openerOf(one) === one && (openersBy.get(surfaceKey(one)) ?? [])[0] === one) || entryOf.get(p.area.key) === one;
+    if (rest && p.deck) return { bare: capital(rest), full: capital(rest) };
+    if (!rest || (firstDoor && !p.kindOf)) return { bare: "Default", full: rest ? capital(rest) : "Default" };
+    /* Left by a press (closed back from a sheet, a tab pressed after one): never named by the press. The notice it shows, else the
+       first line it shows that the place at rest does not. */
+    if (/^(?:in|after) /.test(rest)) {
+      const named = one.notice ? plain(one.notice) : differsFrom(one, entryOf.get(p.area.key)) || "Success";
+      /* The cause is added only to tell two apart ("Success, copy backup"). */
+      return { bare: named, full: `${named}, ${rest.replace(/^(?:in|after) /, "").toLowerCase()}` };
+    }
+    const typedRun = rest.match(/^(.+?) typed\b(.*)$/);
+    if (typedRun) return { bare: "Filled", full: `Filled, ${typedRun[1]}${typedRun[2]}` };
+    const full = capital(rest);
+    if (familyOf(full) === "errors" && !/^error\b/i.test(full)) return { bare: `Error: ${rest}`, full: `Error: ${rest}` };
+    return { bare: full, full };
+  });
+  const names = stated.map((one) => one.bare);
+  {
+    const seen = new Map();
+    names.forEach((name, at) => {
+      const key = `${sectionOf[at]}\n${name}`;
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+    });
+    names.forEach((name, at) => {
+      if (seen.get(`${sectionOf[at]}\n${name}`) > 1) names[at] = stated[at].full;
+    });
+  }
+  const familyAt = names.map((name) => familyOf(name));
 
   /*
    * Journeys, for the User Flows: each tab, each door beside the tabs and the first run is one, followed from where it starts. A state
@@ -852,13 +985,19 @@ export function onePage(screens, app, recorded = []) {
     });
   const versions = screens.filter(versionOnly);
 
+  const canvasTitle = (key) => (key === FIRST_RUN ? FIRST_RUN : (keys.find((one) => one.area.key === key)?.area.name ?? app));
   return {
     sections: sectionOf,
-    labels,
+    labels: names,
+    journeyLabels: labels,
+    families: familyAt,
     subjects,
-    order: keys.map((one) => ({ id: nameOf.get(one.key), whatBelongs: belongs(one) })),
+    order: keys.map((one) => ({ id: nameOf.get(one.key), whatBelongs: belongs(one), canvas: canvasKeyOf(one.area) })),
+    canvases: [...new Set(keys.map((one) => canvasKeyOf(one.area)))].map((key) => ({ key, title: canvasTitle(key), root: key === rootArea })),
+    canvasOf: plan.map((p) => canvasKeyOf(p.area)),
     journeys: journeys.map((journey) => ({
       name: journey.name,
+      canvas: canvasKeyOf(journey.area),
       members: journey.members.map((one) => indexOf.get(one)).sort((a, b) => a - b),
       begins: [...journey.begins].map((one) => one.id),
       ...(journey.area.alone ? { alone: true } : {}),
@@ -979,7 +1118,16 @@ export function pageCanvases(explored, { taken = [], single = null } = {}) {
       from.edges.push(edge);
       if (!String(edge.label ?? "").startsWith("When")) from.pressed = true;
     }
-  const pages = [...byRoute.values()];
+  /* One detail page per item (`/websites/<id>`, another id) is one template: the first one met stands for all of them. */
+  const templateOf = (page) => (page.byPresses ? null : partsOf(page.route).map((part) => (DATA_PART.test(part) ? ":id" : part)).join("/"));
+  const seenTemplates = new Set();
+  const pages = [...byRoute.values()].filter((page) => {
+    const template = templateOf(page);
+    if (!template || !template.includes(":id")) return true;
+    if (seenTemplates.has(template)) return false;
+    seenTemplates.add(template);
+    return true;
+  });
   /* The page's first state is its page at rest: the one reached by no press. */
   const headingOf = (page) => (page.screens.find((one) => (one.steps ?? []).length === 0 && !one.network) ?? page.screens[0])?.label ?? "";
   /* A page reached by presses shares its address with the page it was reached from, so its own heading names it. */
@@ -1002,22 +1150,25 @@ export function pageCanvases(explored, { taken = [], single = null } = {}) {
     }
   }
   const used = new Set(taken);
-  return pages.map((page, at) => {
+  /* `order` is each canvas's place in the list of canvases: a one-page app's First run first, then its navigation in its order, its
+     doors last (`onePage`); pages in the order the explorer met them. */
+  const numbered = (canvases) => canvases.map((one, n) => ({ ...one, order: n }));
+  return numbered(pages.flatMap((page, at) => {
     const title = names[at];
     /* A one-page app's canvas keeps the address its page had, so its comments and links stay where they are. */
     let slug = single && pages.length === 1 ? single : slugOf(apps[at] && !hashRouted(page.route) ? pageName(page.route, headingOf(page)) : title);
     if (!(single && pages.length === 1)) for (let n = 2, base = slug; used.has(slug); n += 1) slug = `${base}-${n}`;
     used.add(slug);
-    if (apps[at]) return onePageCanvas(explored, page, { slug, title, app: apps[at] });
+    if (apps[at]) return onePageCanvases(explored, page, { slug, title, app: apps[at], used });
     const found = sectionsOf(page.screens, title);
     const sets = found.sets;
-    /* No section holds more than a dozen screens (tool/section-cap.mjs); a split section's parts stay one set. */
-    const sections = capSections(found.sections, page.screens.map((one) => one.surface ?? null), page.screens.map((one) => one.device ?? "desktop"));
-    for (const name of sections) if (!found.sections.includes(name) && sets.has(name.replace(/, \d+ of \d+$/, ""))) sets.add(name);
+    /* A section over the cap splits by state family (tool/section-cap.mjs); a split set's parts stay one set. */
+    const sections = capSections(found.sections, page.screens.map((one) => familyOf(one.label)), page.screens.map((one) => one.device ?? "desktop"));
+    for (const name of sections) if (!found.sections.includes(name) && sets.has(name.replace(/: (?:messages|errors)$/, ""))) sets.add(name);
     const size = new Map();
     for (const name of sections) size.set(name, (size.get(name) ?? 0) + 1);
     /* The page first, then each surface in its versions, the sets of the rest last. */
-    const whole = (name) => name.replace(/, \d+ of \d+$/, "");
+    const whole = (name) => name.replace(/: (?:messages|errors)$/, "");
     const rank = (name) => (whole(name) === title ? 0 : sets.has(name) ? 2 : 1);
     const order = page.screens.map((_, index) => index).sort((a, b) => rank(sections[a]) - rank(sections[b]) || a - b);
     const screens = order.map((index) => page.screens[index]).map((one, at) => [one, sections[order[at]]]).map(([one, section]) => {
@@ -1049,7 +1200,7 @@ export function pageCanvases(explored, { taken = [], single = null } = {}) {
         flows: [flow],
       },
     };
-  });
+  }));
 }
 
 /** A journey of the User Flows is split at its next branching press past this many states; a press leading to this few stays in it. */
@@ -1082,17 +1233,23 @@ export function closingTaps(screens, edges) {
 }
 
 /** The fields the explorer records for grouping alone: the canvas reads the section (`kind`) and the name (`label`) made of them. */
-const GROUPING_ONLY = ["soloKind", "stateKind", "surface", "appName", "tab", "frame", "firstRun", "group"];
+const GROUPING_ONLY = ["soloKind", "stateKind", "surface", "appName", "tab", "frame", "firstRun", "group", "notice"];
 
-/** A one-page app's canvas: its states in the sections `onePage` gives them, in their order, each named by it. */
-function onePageCanvas(explored, page, { slug, title, app }) {
+/**
+ * A one-page app's canvases: one per place its navigation leads (`onePage` canvases), its states in the sections `onePage` gives
+ * them, in their order, each named by it. Screens that repeat one template with other data are shown once (`collapseTemplates`).
+ * The page at rest's canvas keeps the run's address, so its comments and links stay where they are.
+ */
+function onePageCanvases(explored, rawPage, { slug, title, app, used }) {
+  const returned = mergeReturns(rawPage.screens, rawPage.edges);
+  const page = { ...rawPage, ...collapseTemplates(returned.screens, returned.edges) };
   const laid = onePage(page.screens, app, page.edges);
   const { labels, subjects, journeys, versions, edges: kept } = laid;
-  /* No section holds more than a dozen screens (tool/section-cap.mjs); each part of a split section ranks where the section did. */
-  const sections = capSections(laid.sections, laid.subjects, page.screens.map((one) => one.device ?? "desktop"));
+  /* A section over the cap splits by state family (tool/section-cap.mjs); each part ranks where the section did. */
+  const sections = capSections(laid.sections, laid.families, page.screens.map((one) => one.device ?? "desktop"));
   const order = laid.order.flatMap((one) => {
     const parts = [...new Set(sections.filter((name, at) => laid.sections[at] === one.id && name !== one.id))];
-    return parts.length > 0 ? parts.map((id) => ({ ...one, id })) : [one];
+    return [one, ...parts.map((id) => ({ ...one, id }))].filter((part) => sections.includes(part.id));
   });
   const drawn = closingTaps(page.screens, kept);
   const rank = new Map(order.map((one, at) => [one.id, at]));
@@ -1102,18 +1259,31 @@ function onePageCanvas(explored, page, { slug, title, app }) {
     if (!firstOf.has(`${name}\n${subjects[at]}`)) firstOf.set(`${name}\n${subjects[at]}`, at);
   });
   const subjectAt = (at) => firstOf.get(`${sections[at]}\n${subjects[at]}`);
-  const indexes = page.screens.map((_, at) => at).sort((a, b) => rank.get(sections[a]) - rank.get(sections[b]) || subjectAt(a) - subjectAt(b) || a - b);
+  /* In a section: the surface at rest first, then its other states, then messages, then errors. */
+  const stateRank = (at) => (labels[at] === "Default" ? 0 : laid.families[at] === "messages" ? 2 : laid.families[at] === "errors" ? 3 : 1);
+  const ownFirst = (at) => (/^(?:Default|Filled|Error|After|Card)\b/.test(labels[at]) || !labels[at].startsWith(subjects[at]) ? 0 : 1);
+  const indexes = page.screens
+    .map((_, at) => at)
+    .sort((a, b) => rank.get(sections[a]) - rank.get(sections[b]) || ownFirst(a) - ownFirst(b) || subjectAt(a) - subjectAt(b) || stateRank(a) - stateRank(b) || a - b);
+  /* Sections are counted per canvas: two canvases may each have a section of one name. */
+  const sectionKey = (at) => `${laid.canvasOf[at]}\n${sections[at]}`;
   const size = new Map();
-  for (const name of sections) size.set(name, (size.get(name) ?? 0) + 1);
+  sections.forEach((_, at) => size.set(sectionKey(at), (size.get(sectionKey(at)) ?? 0) + 1));
   const screenAt = (at) => {
     const rest = Object.fromEntries(Object.entries(page.screens[at]).filter(([key]) => !GROUPING_ONLY.includes(key)));
     /* A section of one screen stands alone on purpose: the desktop's one page, a set with one dialog. */
-    return { ...rest, label: labels[at], kind: sections[at], ...(size.get(sections[at]) === 1 ? { soloKind: true } : {}) };
+    return { ...rest, label: labels[at], kind: sections[at], ...(size.get(sectionKey(at)) === 1 ? { soloKind: true } : {}) };
   };
-  const screens = indexes.map(screenAt);
+  /* Each frame's place in its section, in the order above, so Grouped Screens shows a section in that order (`stateRank`). */
+  const placeIn = new Map();
+  const screens = indexes.map((at) => {
+    const place = placeIn.get(sections[at]) ?? 0;
+    placeIn.set(sections[at], place + 1);
+    return { ...screenAt(at), stateRank: place };
+  });
   /* A page with no press is a set to compare, as any page's is. */
   if (!page.pressed)
-    return pageCanvas(explored, page, { slug, title, screens, kinds: order, flows: [{ id: `page-${slug}`, title, note: `What ${app} shows`, screens, edges: [], groupedOnly: true }] });
+    return [pageCanvas(explored, page, { slug, title, screens, kinds: order, flows: [{ id: `page-${slug}`, title, note: `What ${app} shows`, screens, edges: [], groupedOnly: true }] })];
   /*
    * One flow a journey (`onePage`), its screens in the order the sections show them. A press into a journey from a screen of another
    * one is drawn from that screen shown again at the journey's way in (`repeats`, in the flows only), so every press is an arrow of
@@ -1217,7 +1387,319 @@ function onePageCanvas(explored, page, { slug, title, app }) {
     const list = [...versions].sort((a, b) => place.get(a) - place.get(b)).map((at) => screens[place.get(at)]);
     flows.push({ id: `page-${slug}-versions`, title: `${title} versions`, note: `${title} with other data`, screens: list, edges: [], groupedOnly: true });
   }
-  return pageCanvas(explored, page, { slug, title, screens, kinds: order, flows });
+  return splitCanvases(explored, page, { slug, app, used, laid, sections, order, screens, indexes, flows });
+}
+
+/**
+ * A journey's frames in the order the User Flows diagram places them best: a frame that leads on to more frames first. The
+ * diagram gives each column's frames their rows in the order the flow lists them, the first nearest the frame it is pressed from,
+ * so a press that opens more screens takes the middle rows and its own branches have room around it, while a fan of single
+ * screens fills the edges. Ties keep their order. Only the diagram reads this order: Grouped Screens orders a section by
+ * `stateRank`.
+ */
+export function branchOrder(screens, edges) {
+  const next = new Map();
+  for (const edge of edges) next.set(edge.from, [...(next.get(edge.from) ?? []), edge.to]);
+  const reach = (id) => {
+    const seen = new Set([id]);
+    for (const queue = [id]; queue.length > 0; ) for (const to of next.get(queue.shift()) ?? []) if (!seen.has(to)) seen.add(to) && queue.push(to);
+    return seen.size - 1;
+  };
+  const size = new Map(screens.map((one) => [one.id, reach(one.id)]));
+  return screens.map((one, at) => ({ one, at })).sort((a, b) => size.get(b.one.id) - size.get(a.one.id) || a.at - b.at).map(({ one }) => one);
+}
+
+/** Each journey's frames in `branchOrder`; sets to compare keep theirs. */
+const diagramOrder = (flows) => flows.map((flow) => (flow.groupedOnly ? flow : { ...flow, screens: branchOrder(flow.screens, flow.edges) }));
+
+/**
+ * The one-page app's flows and sections, taken apart into one canvas per place (`laid.canvases`). A flow goes to the canvas its
+ * journey starts in; a frame of another canvas in it is drawn as one boundary card per canvas it continues in, whose Open Canvas
+ * goes there. A frame no flow of its own canvas holds is compared in that canvas's Grouped Screens.
+ */
+function splitCanvases(explored, page, { slug, app, used, laid, sections, order, screens, indexes, flows }) {
+  const places = laid.canvases;
+  /* Only one place: the app's one canvas, as before. */
+  if (places.length <= 1) return [pageCanvas(explored, page, { slug, title: app, screens, kinds: order, flows: diagramOrder(flows) })];
+  const slugOfPlace = new Map();
+  for (const place of places) {
+    let own = place.root ? slug : slugOf(place.title);
+    for (let n = 2, base = own; used.has(own) && !place.root; n += 1) own = `${base}-${n}`;
+    used.add(own);
+    slugOfPlace.set(place.key, own);
+  }
+  const placeOfId = new Map(indexes.map((at) => [page.screens[at].id, laid.canvasOf[at]]));
+  const titleOfPlace = new Map(places.map((place) => [place.key, place.title]));
+  /* A flow's home is the canvas its journey starts in when frames of its own are there (shown again frames aside), else the
+     canvas holding most of them. */
+  const flowPlace = (flow) => {
+    const counts = new Map();
+    for (const one of flow.screens) {
+      const place = placeOfId.get(one.repeats ?? one.id);
+      if (place && !one.repeats) counts.set(place, (counts.get(place) ?? 0) + 1);
+    }
+    const start = laid.journeys.find((one) => one.name === flow.title)?.canvas;
+    if (start && counts.has(start)) return start;
+    return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? start ?? places[0].key;
+  };
+  const byPlace = new Map(places.map((place) => [place.key, []]));
+  /* One name a journey in a canvas: a part named like a journey already there joins it, one boundary card a canvas. */
+  const addFlow = (part, flow) => {
+    const held = byPlace.get(part).find((one) => !one.groupedOnly && one.title === flow.title);
+    if (!held) return byPlace.get(part).push(flow);
+    const same = new Map();
+    for (const one of flow.screens) {
+      const card = one.explain && held.screens.find((other) => other.explainKind === one.explainKind && other.device === one.device);
+      if (card) same.set(one.id, card.id);
+      else if (!held.screens.some((other) => other.id === one.id)) held.screens.push(one);
+    }
+    for (const edge of flow.edges) {
+      const moved = { ...edge, from: same.get(edge.from) ?? edge.from, to: same.get(edge.to) ?? edge.to };
+      if (!held.edges.some((other) => other.from === moved.from && other.to === moved.to)) held.edges.push(moved);
+    }
+  };
+  for (const flow of flows) {
+    const home = flowPlace(flow);
+    /* Grouped-only flows (versions, keys typed) split by where each frame belongs. */
+    if (flow.groupedOnly) {
+      for (const place of places) {
+        const own = flow.screens.filter((one) => placeOfId.get(one.id) === place.key);
+        if (own.length > 0) byPlace.get(place.key).push({ ...flow, id: place.key === home ? flow.id : `${flow.id}-${slugOfPlace.get(place.key)}`, screens: own });
+      }
+      continue;
+    }
+    /*
+     * A journey that crosses canvases is drawn in each canvas holding frames of its own: there it keeps those frames, and the
+     * frames of each other canvas become one boundary card for that canvas. The part in its home canvas keeps the journey's
+     * name; a part in another canvas is named by that canvas and the journey it continues ("History, from Rent"). A part with
+     * no frame of its own is no journey: the parts it connects to already draw the way across.
+     */
+    const parts = [home, ...places.map((place) => place.key).filter((key) => key !== home)];
+    for (const part of parts) {
+      const swap = new Map();
+      const boundaries = new Map();
+      for (const one of flow.screens) {
+        const place = placeOfId.get(one.repeats ?? one.id);
+        if (!place || place === part) continue;
+        if (!boundaries.has(place)) {
+          const target = slugOfPlace.get(place);
+          const name = titleOfPlace.get(place);
+          boundaries.set(place, {
+            id: `${flow.id}${part === home ? "" : `-${slugOfPlace.get(part)}`}-to-${target}${one.device ? `--${one.device}` : ""}`,
+            label: name,
+            note: `Carries on in the ${name} canvas`,
+            explain: `This step carries on in the ${name} canvas`,
+            explainKind: `canvas:${target}`,
+            ...(one.device ? { device: one.device } : {}),
+          });
+        }
+        swap.set(one.id, boundaries.get(place).id);
+      }
+      const kept = flow.screens.filter((one) => !swap.has(one.id));
+      if (!kept.some((one) => !one.repeats)) continue;
+      const edges = flow.edges
+        .map((edge) => ({ ...edge, from: swap.get(edge.from) ?? edge.from, to: swap.get(edge.to) ?? edge.to }))
+        .filter((edge, at, all) => edge.from !== edge.to && all.findIndex((other) => other.from === edge.from && other.to === edge.to) === at);
+      const named = part === home ? {} : { id: `${flow.id}-${slugOfPlace.get(part)}`, title: `${titleOfPlace.get(part)}, from ${flow.title}` };
+      addFlow(part, { ...flow, ...named, screens: [...kept, ...boundaries.values()], edges });
+    }
+  }
+  /* A canvas's flows in the order their frames show in its sections, so each section starts with its surface at rest. */
+  const shownAt = new Map(screens.map((one, at) => [one.id, at]));
+  const firstShown = (flow) => Math.min(...flow.screens.filter((one) => !one.repeats && !one.explain).map((one) => shownAt.get(one.id) ?? Infinity));
+  return places.map((place, n) => {
+    const own = screens.filter((one) => placeOfId.get(one.id) === place.key);
+    const placeFlows = byPlace.get(place.key).sort((a, b) => Number(Boolean(a.groupedOnly)) - Number(Boolean(b.groupedOnly)) || firstShown(a) - firstShown(b));
+    const shown = new Set(placeFlows.flatMap((flow) => flow.screens.map((one) => one.id)));
+    const left = own.filter((one) => !shown.has(one.id));
+    const placeSlug = slugOfPlace.get(place.key);
+    if (left.length > 0) placeFlows.push({ id: `page-${placeSlug}-other`, title: `${place.title}, other states`, note: `${place.title} states no journey of this canvas reaches`, screens: left, edges: [], groupedOnly: true });
+    /* The first flow of each canvas carries the canvas's own flow id. */
+    const first = placeFlows.findIndex((flow) => !flow.groupedOnly);
+    if (first >= 0) {
+      const id = `page-${placeSlug}`;
+      const holder = placeFlows.findIndex((flow, at) => at !== first && flow.id === id);
+      if (holder >= 0) placeFlows[holder] = { ...placeFlows[holder], id: placeFlows[first].id };
+      placeFlows[first] = { ...placeFlows[first], id };
+    }
+    const kinds = order.filter((one) => one.canvas === place.key && own.some((screen) => screen.kind === one.id)).map(({ canvas, ...one }) => one);
+    return { ...pageCanvas(explored, page, { slug: placeSlug, title: place.title, screens: own, kinds, flows: diagramOrder(placeFlows) }), order: n };
+  });
+}
+
+/* ------------------------------------------------------------------ one template, other data */
+
+/** A surface's lines with their numbers masked: what two instances of one template share. */
+const maskedLines = (one) => new Set((one.expect ?? []).map((line) => plain(line).replace(/\d+([.,]\d+)*/g, "#")).filter(Boolean));
+/** A surface's layout, line by line: an amount, a number or words, whatever the words say. */
+const shapeOf = (one) => (one.expect ?? []).map((line) => (MONEY.test(line) || AMOUNT_LINE.test(plain(line)) ? "amount" : /^[\d\s.,%+−-]+$/.test(plain(line)) ? "number" : "words")).join(" ");
+const overlap = (a, b) => {
+  const union = new Set([...a, ...b]).size;
+  return union === 0 ? 1 : [...a].filter((line) => b.has(line)).length / union;
+};
+/** Data in a name: a date, a number. */
+const unData = (text) => plain(text).toLowerCase().replace(DATE_PHRASE, "#date").replace(/\d+([.,]\d+)*/g, "#");
+/** Two names of one pattern: the same words but one (a month, an item's name, a period), dates and numbers aside. */
+const titlePattern = (a, b) => {
+  const x = words(unData(a));
+  const y = words(unData(b));
+  return x.length === y.length && x.filter((word, at) => word !== y[at]).length <= 1 && (x.length > 1 || x[0] === y[0]);
+};
+/** How much two instances must share, line by line, to be one template. */
+const SAME_TEMPLATE = 0.6;
+
+/**
+ * Screens that are one template filled with other data (a recap per month, a detail sheet per row, one row selected after
+ * another) are shown once. An instance is a surface opened from a page or another surface, or a page state a row's press made,
+ * with every state reached through it. Two instances are one template when they open from the same place on one device as one
+ * kind of state, by presses on one list's rows or under names of one pattern, and share their layout: most of their lines alike
+ * with numbers masked, or, under one title, the same lines of the same kinds (words, amounts, numbers). The first one met stays;
+ * another one stays where it shows something the kept one does not: a different layout, or nothing in it while the kept one has
+ * data. The structure decides, never the words a title holds.
+ */
+export function collapseTemplates(screens, edges = []) {
+  const key = (one, steps) => `${one.device ?? "desktop"}|${JSON.stringify(steps)}`;
+  const bySteps = new Map(screens.map((one) => [key(one, one.steps ?? []), one]));
+  const parentOf = (one) => {
+    const steps = one.steps ?? [];
+    for (let n = steps.length - 1; n >= 0; n -= 1) {
+      const hit = bySteps.get(key(one, steps.slice(0, n)));
+      if (hit && hit !== one) return hit;
+    }
+    return null;
+  };
+  const surfaced = (one) => Boolean(SET_OF[one?.stateKind]);
+  const placeOf = (one) => (one ? `${one.tab ?? ""}|${surfaced(one) ? plain(one.surface) : "page"}` : "");
+  const openers = screens.filter((one) => {
+    if (one.network || (one.steps ?? []).length === 0) return false;
+    const parent = parentOf(one);
+    if (!surfaced(one)) return Boolean(parent && !surfaced(parent) && one.stateKind === parent.stateKind && one.tab && one.tab === parent.tab);
+    return !(parent && surfaced(parent) && plain(parent.surface) === plain(one.surface));
+  });
+  const zero = (one) => {
+    const amounts = (one.expect ?? []).join(" ").match(/\d+(?:[.,]\d+)*/g) ?? [];
+    return amounts.length > 0 && amounts.every((number) => Number(number.replace(/,/g, "")) === 0);
+  };
+  /* Rows of one list: the press that opened each was made on one list's rows, by place. */
+  const sameList = (a, b) => {
+    const [x, y] = [cssOf(a), cssOf(b)];
+    return Boolean(x && y && listOf(x) === listOf(y) && x !== y);
+  };
+  const named = (one) => (surfaced(one) ? one.surface : pressNamed(one));
+  const alike = (a, b) => {
+    const [x, y] = [maskedLines(a), maskedLines(b)];
+    if (overlap(x, y) >= SAME_TEMPLATE && [...x].filter((line) => y.has(line)).length >= 2) return true;
+    return surfaced(a) && plain(a.surface) === plain(b.surface) && (a.expect ?? []).length > 0 && shapeOf(a) === shapeOf(b);
+  };
+  const kept = new Map();
+  const dropped = [];
+  for (const one of openers) {
+    const parent = parentOf(one);
+    const group = `${one.device ?? "desktop"}|${one.stateKind}|${surfaced(one) ? placeOf(parent) : parent.id}`;
+    const reps = kept.get(group) ?? [];
+    /* One feature by its door: the same surface opened by doors whose names differ by their data alone ("July wrapped", "Q3 wrapped"). */
+    const doorOf = (state) => dataOut(plain(pressNamed(state)).split(/\s*[,;·]\s*/)[0]);
+    const sameDoor = (rep) => surfaced(one) && plain(rep.surface) === plain(one.surface) && Boolean(doorOf(rep)) && doorOf(rep) === doorOf(one);
+    const same = reps.find((rep) => (((sameList(rep, one) || titlePattern(named(rep), named(one))) && alike(rep, one)) || sameDoor(rep)) && zero(rep) === zero(one));
+    if (same) dropped.push([one, same]);
+    else kept.set(group, [...reps, one]);
+  }
+  if (dropped.length === 0) return { screens, edges };
+  const prefixOf = (one, of) => (one.device ?? "desktop") === (of.device ?? "desktop") && JSON.stringify((one.steps ?? []).slice(0, (of.steps ?? []).length)) === JSON.stringify(of.steps ?? []) && (one.steps ?? []).length >= (of.steps ?? []).length;
+  const within = (of) => screens.filter((one) => prefixOf(one, of));
+  /* A card's heading with its data out ("A few things about July" and "about Jul – Sept" are one heading). */
+  const headOf = (one) => dataOut((one.expect ?? []).find((line) => worded(line) && !MONEY.test(line)) ?? "");
+  /* One state of the template: the same kind of state under one title, laid out alike. */
+  const sameState = (a, b, [rep, one]) =>
+    a.stateKind === b.stateKind &&
+    (plain(a.surface ?? "") === plain(b.surface ?? "") || titlePattern(a.surface ?? "", b.surface ?? "") || (plain(a.surface ?? "") === plain(rep.surface ?? "") && plain(b.surface ?? "") === plain(one.surface ?? ""))) &&
+    (overlap(maskedLines(a), maskedLines(b)) >= SAME_TEMPLATE || shapeOf(a) === shapeOf(b) || (Boolean(headOf(a)) && headOf(a) === headOf(b)));
+  const gone = new Set();
+  /* In a story, a card on the way to one the kept story never showed, that the kept one shows too (its first card), is drawn as the
+     kept one's: its presses lead there, and it is not shown twice. */
+  const reused = new Map();
+  for (const [one, rep] of dropped) {
+    const shown = within(rep);
+    const mine = within(one);
+    /* A state the kept instance never showed stays, with the states on its way; the rest goes. The page a story's last tap closes
+       back to is no state of the story: it is the page again, never a reason to keep that story. */
+    const closedBack = (other) => mine.some((step) => !surfaced(step) && tapped(step) && prefixOf(other, step));
+    const story = mine.some(tapped);
+    /* A story's first card is the kept story's first card, whatever its period says. */
+    const fresh = mine.filter((other) => !(story && other === one) && !(surfaced(one) && !surfaced(other) && closedBack(other)) && !shown.some((state) => sameState(state, other, [rep, one])));
+    const needed = new Set(fresh.flatMap((other) => mine.filter((step) => prefixOf(other, step))).map((other) => other.id));
+    for (const other of mine) {
+      if (!needed.has(other.id)) gone.add(other.id);
+      else if (!fresh.includes(other) && story) {
+        const twin = other === one ? rep : shown.find((state) => sameState(state, other, [rep, one]));
+        if (twin) reused.set(other.id, twin.id);
+      }
+    }
+  }
+  const final = (id) => reused.get(id) ?? id;
+  const drawnEdges = edges
+    .filter((edge) => !gone.has(edge.from) && !gone.has(edge.to))
+    .map((edge) => ({ ...edge, from: final(edge.from), to: final(edge.to) }))
+    .filter((edge, at, all) => edge.from !== edge.to && all.findIndex((other) => other.from === edge.from && other.to === edge.to) === at);
+  return { screens: screens.filter((one) => !gone.has(one.id) && !reused.has(one.id)), edges: drawnEdges, collapsed: dropped.length };
+}
+
+/**
+ * A page a press left behind is no state of its own unless it shows something to name. A page state reached by a press made in a
+ * sheet, dialog or story (its Save, its Close, its last card), or a tab pressed after one, differs from the page it went back to by
+ * its data alone, or by a mark moved (a story now watched): it is that page, and every press into it leads there. One that shows a
+ * notice (`notice`, the explorer's record of a toast or banner) stays, named by the notice.
+ */
+/** A control that only puts a surface away: what it leaves is the page it came from. */
+const DISMISS = /^(?:close|done|cancel|back|dismiss|not now|later|maybe later|skip|ok|okay|got it|no thanks)$/i;
+export function mergeReturns(screens, edges = []) {
+  const key = (one, steps) => `${one.device ?? "desktop"}|${JSON.stringify(steps)}`;
+  const bySteps = new Map(screens.map((one) => [key(one, one.steps ?? []), one]));
+  const parentOf = (one) => {
+    const steps = one.steps ?? [];
+    for (let n = steps.length - 1; n >= 0; n -= 1) {
+      const hit = bySteps.get(key(one, steps.slice(0, n)));
+      if (hit && hit !== one) return hit;
+    }
+    return null;
+  };
+  const surfaced = (one) => Boolean(SET_OF[one?.stateKind]);
+  const into = new Map();
+  for (const one of screens) {
+    /* Something passing over it (a toast's timer) is a message it shows, even where an older record kept no words for it. */
+    if (one.notice || one.fleeting || one.network || (one.steps ?? []).length === 0) continue;
+    const parent = parentOf(one);
+    if (!parent) continue;
+    let target = null;
+    if (surfaced(one)) continue;
+    if (surfaced(parent)) {
+      for (let at = parent; at && !target; at = parentOf(at)) if (!surfaced(at)) target = at;
+    } else if ((one.steps ?? []).at(-1)?.role === "tab") {
+      const ancestors = [];
+      for (let at = parent; at; at = parentOf(at)) ancestors.push(at);
+      if (ancestors.some(surfaced)) {
+        const last = (one.steps ?? []).at(-1);
+        const rest = screens.filter((other) => !surfaced(other) && other.tab === one.tab && (other.device ?? "desktop") === (one.device ?? "desktop")).sort((a, b) => (a.steps ?? []).length - (b.steps ?? []).length)[0];
+        target = bySteps.get(key(one, [last])) ?? rest ?? null;
+      }
+    }
+    /* Only back onto the same page: a press in a sheet that opens another tab (a category's History) leads somewhere new. */
+    /* It must read as that page does (most of its lines alike, numbers aside), and never across the first run's own pages. */
+    /* The last tap of a story only closes it: nothing on the page can have changed but the story's own mark. */
+    const reads = target && (tapped(one) || DISMISS.test(plain(pressNamed(one))) || overlap(maskedLines(one), maskedLines(target)) >= SAME_TEMPLATE);
+    if (target && target !== one && reads && !one.firstRun && !target.firstRun && (target.tab ?? null) === (one.tab ?? null)) into.set(one.id, target.id);
+  }
+  if (into.size === 0) return { screens, edges };
+  const final = (id) => {
+    for (let n = 0; into.has(id) && n < 20; n += 1) id = into.get(id);
+    return id;
+  };
+  /* A press back onto a place already shown draws no arrow, as the explorer records none for a press back to where it came from. */
+  const moved = edges
+    .filter((edge) => !into.has(edge.to))
+    .map((edge) => ({ ...edge, from: final(edge.from), to: final(edge.to) }))
+    .filter((edge, at, all) => edge.from !== edge.to && all.findIndex((other) => other.from === edge.from && other.to === edge.to) === at);
+  return { screens: screens.filter((one) => !into.has(one.id)), edges: moved, merged: into.size };
 }
 
 /** A page's canvas in the explorer's own shape, as `pageCanvases` returns it. */

@@ -2459,10 +2459,11 @@ function shotsRoute(declarations, options = {}) {
         await Promise.all(
           Object.entries(registry).map(async ([slug2, declaration2]) => {
             if (declaration2.system) return;
-            const [shots2, notes] = await Promise.all([
+            const [shots2, read] = await Promise.all([
               briefShots(SHOTS, slug2, at),
               readCommentFile(commentPaths(dir, slug2)).catch(() => null)
             ]);
+            const notes = read && options.review ? options.review(slug2, read) : read;
             const cover = {};
             for (const theme of ["dark", "light"]) {
               const stat = await fs3.stat(at(path3.join(SHOTS, slug2, `cover-${theme}.png`))).catch(() => null);

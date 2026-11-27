@@ -269,6 +269,11 @@ test("3, the canvas page: the frames counted are the ones the tab it opens on dr
   assert.deepEqual(framesOnOpen({ screens, shots, view: "explore", device: "desktop" }), ["option"]);
   assert.equal(openingDevice(screens), "desktop");
   assert.equal(openingDevice([{ id: "a", device: "phone" }]), "phone");
+  /* The device with most screens, a desktop journey beside them included; a tie goes to the first in the switch's order. */
+  const phones = Array.from({ length: 3 }, (_, at) => ({ id: `p${at}`, device: "phone", view: "kinds" }));
+  assert.equal(openingDevice([{ id: "d0", view: "flow" }, { id: "d1", view: "flow" }, ...phones]), "phone");
+  assert.equal(openingDevice([{ id: "d0", view: "kinds" }, ...phones.slice(0, 1)]), "desktop");
+  assert.equal(openingDevice([{ id: "why", view: "explain" }, { id: "why2", view: "explain" }, ...phones.slice(0, 1)]), "phone", "explanations are no screens");
 });
 
 test("5, look-alike options: options that draw one picture in most states fail, options that differ pass", async () => {

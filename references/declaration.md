@@ -113,8 +113,33 @@ after them, as first met), and a kind named `<Page>: <part>` sits directly after
 **`soloKind: true`** is for the subject that has no other section: a section
 of one is then honest, and padding it with a near-duplicate would be worse.
 
-**A section holds at most 12 screens.** Past that it stops being comparable at a glance: split it into smaller sections named
-by state or by part of the page. The canvas check refuses a larger section, and the explorer splits its own the same way.
+**A section is one surface and its states.** One page, sheet, dialog or menu per section, named by its own title. A screen
+goes under the topmost surface it shows (the open sheet or dialog, by its own header), never under the page a press started
+from. A surface shown once is no section: it sits in the section of what it opened over, named by its own title ("Password"
+in "Settings"). Order: the page's own states first, then the surfaces it opens, top to bottom; inside a section the surface at
+rest first, then its variations, then messages and errors last.
+
+**A section splits by state family, never by count.** Past 12 screens it stops being comparable at a glance: move its
+messages (confirmations, toasts, banners after an action) to `<Section>: messages` and its errors to `<Section>: errors`. Never
+"1 of 2", never a part of one screen. A section of one family that is still over 12 stays whole: nothing splits it by
+meaning. The canvas check refuses a section over 12 only when such a split is possible, and the explorer splits its own the
+same way.
+
+**Frame names say the state, never the section's name again.** In a designer's words, under five words: Default, Empty,
+Loading, Filled, Editing, Selected, Error, Disabled, Success. Add what caused it only when two frames of a section would
+otherwise read the same ("Filled, $12", "Error: amount missing"); a message keeps the product's own words ("Backup copied");
+an edge case is named as one ("Long name", "100+ entries", "Over the limit").
+
+**One feature with other data is shown once.** Screens that are one template filled with other data (a recap per month, a
+detail page per item, a sheet per row) are one section showing one instance. Another instance stays only for a state the
+first one does not show: nothing in it, the longest, an error, a different layout, named by that state. Decide it by
+structure (one title pattern with other data words, the same layout), never by the words themselves.
+
+**One canvas per destination.** An app with a main navigation (tab bar, sidebar, top menu) gets one canvas per destination,
+in the navigation's order, after a "First run" canvas when it has onboarding or an empty start (the restart with example data
+after an erase belongs there), then settings and the rest. Where a journey goes on in another canvas, it ends on a boundary
+card (`explainKind: "canvas:<slug>"`, see Explanation frames). An app with no main navigation, or a request about one part,
+stays one canvas.
 
 **`flowOnly: true`** draws a screen in the user flows only. A journey has edge cases a user rarely meets; they belong on
 the path, and a dozen near-identical edge cases side by side in Grouped Screens stop being comparable.
@@ -588,7 +613,7 @@ data, not by a route, and an app that prints dates draws a different picture eve
 
 ```ts
 { id: "budget-over", label: "Over the Plan", note: "October, $40 over the plan", route: "/",
-  storage: { local: { "pocket.v1": { file: "design-canvas/project/seeds/over-plan.json" } }, session: { tab: "history" } },
+  storage: { local: { "pocket.v1": { file: "design-canvas/seeds/over-plan.json" } }, session: { tab: "history" } },
   clock: "2026-10-31T09:41:00",
   expect: ["$40 over"] },
 ```
@@ -596,6 +621,9 @@ data, not by a route, and an app that prints dates draws a different picture eve
 - **`storage`** holds `local` and `session`, each a map of key to value. A value is the stored text itself, or
   `{ file: "<path>" }`: a file inside the project whose contents are the text, for a value too long to write in the
   declaration. It is planted before any of the app's scripts run, on a fresh context, so no frame sees another's.
+  Such files live in `design-canvas/seeds/`; `design-canvas/project/` holds only the adapter files, and the start check refuses
+  anything else there. Data the app's own stored state needs (a saved exchange rate, a last-sync time) goes into the seed, so
+  the page does not fetch it from another service on every load.
 - **`clock`** is an ISO date or time (`"2026-10-31"`, `"2026-10-31T09:41:00"`, with a zone if it matters). The page believes it
   is that time while the picture is taken.
 - **For every frame**, `design-canvas/settings.json` may hold the same two keys (`"storage"`, `"clock"`); a screen's own

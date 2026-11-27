@@ -8,13 +8,13 @@
  * Run: node --test tool/tests/unpassed-canvas.test.mjs
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { adoptUnpassed, passedReader, passRound, readPassed, recordPassed } from "../passed-state.mjs";
+import { adoptUnpassed, passedReader, passRound, readPassed, recordPassed, runUnderWay, settleBeforeRun } from "../passed-state.mjs";
 import { sampleRound, SLUG } from "./whole-round-fixture.mjs";
 
 const TOOL = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -107,6 +107,46 @@ test("a pass adopts the project's other finished canvases it sees, and never one
   assert.equal(readPassed(canvasDir, "product"), null);
 });
 
+test("a snap rerun keeps the reviewer's page whole: the last finished canvas is recorded before the run rewrites its screen list", async () => {
+  const canvasDir = folder();
+  /* A finished canvas that never passed: its own run ended ready, but the run as a whole did not (another canvas failed). */
+  const phone = (id) => ({ ...screen(id), device: "phone" });
+  const finished = { title: "Home", flows: [{ id: "pages", title: "Pages", screens: [screen("home"), ...EXPLORED.map(phone)] }] };
+  put(canvasDir, "shots/home/manifest.json", manifestOf(["home", ...EXPLORED]));
+  put(canvasDir, "shots/home/home.webp", "finished picture");
+  put(canvasDir, "generated/home.snap.json", JSON.stringify({ ready: true }));
+  /* The rerun starts: before it writes anything it settles, then its explorer rewrites the list after its first page visit. */
+  const { adopted, end } = await settleBeforeRun({ canvasDir, load: async () => ({ registry: { home: finished } }), pid: process.ppid });
+  assert.deepEqual(adopted, ["home"]);
+  const rewritten = canvasOf("Home", ["home"]);
+  const reader = passedReader(canvasDir);
+  assert.deepEqual(reader.canvases({ home: rewritten }), { home: finished }, "every phone screen stays on the page mid-run");
+  assert.equal(reader.pictured("home").size, EXPLORED.length + 1);
+  end();
+  assert.equal(runUnderWay(canvasDir), null, "the mark is gone once the run ends");
+});
+
+test("while a snap run is under way nothing is adopted from its half-written files; a killed run's mark counts for nothing", async () => {
+  const canvasDir = folder();
+  /* No record (say the settle could not load the list); the rerun's explorer has already rewritten the list to one screen. */
+  put(canvasDir, "shots/home/manifest.json", manifestOf(["home", "state-0"]));
+  put(canvasDir, "generated/home.snap.json", JSON.stringify({ ready: true }));
+  const { end } = await settleBeforeRun({ canvasDir, load: async () => { throw new Error("no list"); }, pid: process.ppid });
+  assert.equal(runUnderWay(canvasDir), process.ppid, "a live run other than this process");
+  assert.equal(runUnderWay(canvasDir, { self: process.ppid }), null, "never the run's own mark");
+  const reader = passedReader(canvasDir);
+  assert.deepEqual(reader.canvases({ home: canvasOf("Home", ["home"]) }), {}, "left out, never adopted half-written");
+  assert.equal(reader.state("home"), null);
+  assert.match((await passRound({ canvasDir, slugs: ["home"], ifFinished: true, load: async () => ({ registry: { home: canvasOf("Home", ["home"]) } }), covers: false }))[0], /under way/);
+  end();
+  /* A run that was killed leaves its mark behind: a process that is gone holds nothing back, and the next run clears it. */
+  put(canvasDir, "rounds/_passed/_runs/999999.json", "{}");
+  assert.equal(runUnderWay(canvasDir, { alive: () => false }), null);
+  const next = await settleBeforeRun({ canvasDir, load: async () => ({ registry: {} }), pid: process.ppid, alive: (pid) => pid !== 999999 });
+  assert.deepEqual(readdirSync(path.join(canvasDir, "rounds", "_passed", "_runs")), [`${process.ppid}.json`]);
+  next.end();
+});
+
 test("frames added to a passed canvas appear with their pictures only when their round passes; until then the last passed state", () => {
   const canvasDir = folder();
   put(canvasDir, "shots/settings/manifest.json", manifestOf(["profile"]));
@@ -130,7 +170,7 @@ test("frames added to a passed canvas appear with their pictures only when their
   assert.equal(reader.pictured("settings").size, EXPLORED.length + 1);
 });
 
-test("covers: taken after a pass for exactly the canvases whose screens changed; never part of a record; a failure keeps the round", async () => {
+test("covers: taken after a pass for the canvases whose screens changed or whose cover is missing; never part of a record; a failure keeps the round", async () => {
   const canvasDir = folder();
   const declaration = canvasOf("Settings", ["profile"]);
   const load = async () => ({ registry: { settings: declaration, team: canvasOf("Team", ["team"]) } });
@@ -141,7 +181,7 @@ test("covers: taken after a pass for exactly the canvases whose screens changed;
   const calls = [];
   const take = async (list) => {
     calls.push([...list]);
-    for (const slug of list) put(canvasDir, `shots/${slug}/cover-dark.png`, `cover ${calls.length}`);
+    for (const slug of list) for (const theme of ["dark", "light"]) put(canvasDir, `shots/${slug}/cover-${theme}.png`, `cover ${calls.length}`);
     return { taken: list, failed: [] };
   };
   /* The first pass of each: both covers taken. */
@@ -240,7 +280,7 @@ test("the canvas server: a person's page never lists a canvas a run declared and
     put(round.canvasDir, "generated/product.snap.json", JSON.stringify({ ready: true }));
     const lines = await passRound({ canvasDir: round.canvasDir, slugs: ["product"], covers: take });
     assert.deepEqual(lines, []);
-    assert.deepEqual(covered, ["product"], "the cover of the canvas that passed, and of nothing else");
+    assert.deepEqual(covered.sort(), ["notes", SLUG, "product"].sort(), "the canvas that passed, and every passed canvas that had no cover yet");
     const passed = await list();
     assert.ok(passed.canvases.product, "listed once its round passed");
     assert.equal(passed.canvases.product.flows[0].screens.length, EXPLORED.length);

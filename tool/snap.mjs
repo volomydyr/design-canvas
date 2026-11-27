@@ -56,7 +56,7 @@
  *                   the reviewer's own app (settings `appUrl`), which must be running; and, when asked, the Design System canvas
  *                   once its pictures are finished (`--canvas design-system`). Each canvas's outcome is kept in `generated/<slug>.snap.json`
  *                   (`recordSnapRun`): a later check fails a canvas whose last run ended NOT READY or never finished
- *   8. serve        the canvas, and its link
+ *   8. serve        the canvas, and the one link to hand over (the canvas list when the project holds several canvases)
  * A capture that stops on one cause (`ONE_CAUSE_EXIT`, capture-breaker.mjs) skips its canvas's check: the cause, and the line saying
  * when the page works only in development, are said and recorded as the canvas's NOT READY reason.
  * The line before last counts the canvases' frames, declared by hand and added by exploring, beside their last run's (`framesLine`).
@@ -67,7 +67,7 @@
  * DELETE WITH: the design-canvas/ folder.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { photographRoute } from "./code-system.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,7 +76,7 @@ import { unreachable } from "./app-reachable.mjs";
 import { spawnCollected } from "./browser-lifecycle.mjs";
 import { ONE_CAUSE_EXIT, oneCauseOf } from "./capture-breaker.mjs";
 import { snapRunFile } from "./check-canvas.mjs";
-import { declarationFor, loadDeclarations } from "./declarations.mjs";
+import { declarationFor, loadDeclarations, slugsOf } from "./declarations.mjs";
 import { serverMode } from "./dev-server.mjs";
 import { DEVICE_VIEWPORTS, deviceFlag, OTHER_DEVICES } from "./explore-pages.mjs";
 import { emptyCanvasLines, explorerRemovals, removeEmptyCanvas, writeExplored } from "./explorer-removals.mjs";
@@ -95,7 +95,7 @@ import { openProofFor } from "./live-pass.mjs";
 import { driverNameOf } from "./drivers/index.mjs";
 import { declStamp, fileStamp, staleFrames } from "./recapture.mjs";
 import { reportRun } from "./agent-status.mjs";
-import { passRound } from "./passed-state.mjs";
+import { passRound, reportRunProgress, settleBeforeRun } from "./passed-state.mjs";
 import { rememberUnopened } from "./unopened-pages.mjs";
 
 /* ------------------------------------------------------------------ the verdict, without a run */
@@ -654,6 +654,20 @@ export function snapVerdict({ results, systemCheck = null, appDown = null }) {
 }
 
 /**
+ * The one link the hand-over gives, as the closing lines print it: the canvas list (`/design-canvas`) when the project holds more
+ * than one canvas, the Design System counted once it is built; else that one canvas. `link` is the server's `/design-canvas`
+ * address, `slugs` every canvas the project declares after the run.
+ */
+export function handOverLine({ link, slugs, systemBuilt = false }) {
+  if (!link) return "the canvas: (serve.mjs printed no link: run it again)";
+  const base = link.replace(/\/+$/, "");
+  const canvases = [...new Set([...(systemBuilt ? ["design-system"] : []), ...slugs])];
+  if (canvases.length > 1) return `the canvas list (${canvases.length} canvases), the one link to hand over: ${base}`;
+  if (canvases.length === 1) return `the canvas, the one link to hand over: ${base}/${canvases[0]}`;
+  return `the canvas list: ${base}`;
+}
+
+/**
  * One canvas's part of the verdict: ready when the reviewer's app answered and its capture and check passed. `cause` is the line a
  * capture that stopped on one cause printed (`oneCauseOf`), recorded as the reason.
  */
@@ -670,9 +684,11 @@ export function canvasOutcome({ capture, check, appDown = null, cause = null }) 
  * false with its `line`, or null with this run's `pid` while the run is still deciding. `route` and `together` rebuild the
  * command that runs it again; `explorer` (`{ flags, routes }`: the explorer flags the run explored with and the `--routes` it was
  * given) lets that command explore the same way (`rememberedExplorer`); `frames` (`{ hand, explored }`) is the canvas's count of frames
- * declared by hand and added by exploring, which the next run's closing line compares with (`framesLine`).
+ * declared by hand and added by exploring, which the next run's closing line compares with (`framesLine`). `runReady` is the whole
+ * run's verdict, null until the run ends (`endSnapRecords`): a canvas whose own check passed inside a run that did not end ready
+ * never reaches the reviewer's page (`unfinishedRound` in passed-state.mjs).
  */
-export function recordSnapRun(canvasDir, slug, { ready, line = null, pid = null, route = null, together = false, explorer = null, frames = null }) {
+export function recordSnapRun(canvasDir, slug, { ready, line = null, pid = null, route = null, together = false, explorer = null, frames = null, runReady = null }) {
   const file = snapRunFile(canvasDir, slug);
   mkdirSync(path.dirname(file), { recursive: true });
   const kept = explorer?.flags?.length ? { explorer: { flags: explorer.flags, routes: explorer.routes ?? null } } : {};
@@ -680,6 +696,7 @@ export function recordSnapRun(canvasDir, slug, { ready, line = null, pid = null,
   const record = {
     at: new Date().toISOString(),
     ready,
+    runReady,
     ...(line ? { line } : {}),
     ...(ready === null ? { pid } : {}),
     ...(route ? { route } : {}),
@@ -688,6 +705,19 @@ export function recordSnapRun(canvasDir, slug, { ready, line = null, pid = null,
     ...counted,
   };
   writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
+}
+
+/** Writes the whole run's verdict into the record of each canvas it made, before the pass that publishes them together. */
+export function endSnapRecords(canvasDir, slugs, ready) {
+  for (const slug of slugs) {
+    const file = snapRunFile(canvasDir, slug);
+    try {
+      const record = JSON.parse(readFileSync(file, "utf8"));
+      writeFileSync(file, `${JSON.stringify({ ...record, runReady: ready === true }, null, 2)}\n`);
+    } catch {
+      /* No record: nothing of it can be published. */
+    }
+  }
 }
 
 /**
@@ -715,9 +745,12 @@ export const CANVASES: CanvasRegistry = {
  * A canvas reads the explorer's output (`generated/<slug>.json`): its file under project/canvases/ and its entry in flows.ts,
  * written once, then the project's own. Nothing is written while flows.ts already names the slug. `redesign` (`--redesign`, a canvas
  * made for redesigning existing screens) writes `redesign: true`, so every frame is held to naming its original from the start.
- * Returns true when it declared.
+ * `order` (a whole-app run's place of the canvas: 0 is the first run, then the main navigation, settings last) is written into the
+ * declaration, and the flows.ts entry goes before the first entry with a later place in `orders` (slug to place); with no
+ * place it goes last. Returns true when it declared.
  */
-export function declareCanvas({ root, canvasDir, slug, title: pageTitle = null, redesign = false }) {
+export function declareCanvas({ root, canvasDir, slug, title: pageTitle = null, redesign = false, order = null, orders = null }) {
+  const place = Number.isInteger(order) && order >= 0 ? order : null;
   /* A Tauri app's pages are photographed at its window's size (page-engine.mjs); every other app at 1440 by 900. */
   const desktop = desktopViewport(root);
   const flows = path.join(canvasDir, "project", "flows.ts");
@@ -749,7 +782,7 @@ export const ${constant}: CanvasDeclaration = {
   title: ${JSON.stringify(title)},
   note: ${JSON.stringify(pageTitle ? "Every state a person can reach on this page" : "Every page and state a person can reach in the app")},
   viewport: { w: ${desktop.w}, h: ${desktop.h} },
-  frameScale: 0.8,${redesign ? "\n  redesign: true," : ""}
+  frameScale: 0.8,${redesign ? "\n  redesign: true," : ""}${place !== null ? `\n  order: ${place},` : ""}
   ...(devices ? { devices } : {}),
   kinds: explored.kinds,
   flows: [...(explored.flows as unknown as CanvasFlow[])],
@@ -765,8 +798,36 @@ export const ${constant}: CanvasDeclaration = {
   const lines = registry.split("\n");
   const lastImport = lines.reduce((at, line, index) => (/^import\b/.test(line) ? index : at), -1);
   lines.splice(lastImport + 1, 0, `import { ${constant} } from "./canvases/${slug}";`);
-  writeFileSync(flows, lines.join("\n").replace(/(export const CANVASES[^{]*\{\n?)/, `$1  ${/-/.test(slug) ? JSON.stringify(slug) : slug}: ${constant},\n`));
+  writeFileSync(flows, withEntry(lines.join("\n"), `  ${/-/.test(slug) ? JSON.stringify(slug) : slug}: ${constant},`, place, orders));
   return true;
+}
+
+/**
+ * flows.ts with one more CANVASES entry: before the first entry whose place in `orders` (slug to place) is later than `place`, else
+ * at the end of the registry. An entry with no place is never moved ahead of another.
+ */
+export function withEntry(text, entry, place = null, orders = null) {
+  const opened = /export const CANVASES[^{]*\{[^\S\n]*\n?/.exec(text);
+  if (!opened) return text;
+  const start = opened.index + opened[0].length;
+  const end = text.indexOf("\n};", start - 1);
+  const close = end === -1 ? text.indexOf("};", start) : end + 1;
+  const body = text.slice(start, close);
+  const rows = body.split("\n").filter((row, at, all) => row.trim() !== "" || at < all.length - 1);
+  const placeOf = (row) => {
+    const name = /^\s*["']?([a-z0-9][a-z0-9-]*)["']?\s*:/.exec(row)?.[1];
+    const value = name ? (orders instanceof Map ? orders.get(name) : orders?.[name]) : undefined;
+    return Number.isInteger(value) ? value : null;
+  };
+  let at = rows.length;
+  if (place !== null) {
+    const later = rows.findIndex((row) => placeOf(row) !== null && placeOf(row) > place);
+    if (later !== -1) at = later;
+  }
+  const kept = rows.filter((row) => row.trim() !== "");
+  const index = Math.min(at, kept.length);
+  kept.splice(index, 0, entry);
+  return `${text.slice(0, start)}${kept.join("\n")}\n${text.slice(close)}`;
 }
 
 /* ------------------------------------------------------------------ the platform: which tools a run uses */
@@ -923,6 +984,97 @@ export function runCanvases({ canvasDir, slug, together = false, single = null }
  * it is written, photographed or checked). It is built only on the reviewer's request, so a run never waits on it; a scope kept
  * from before is no request, and one the project already has stays as it was last photographed.
  */
+/** Where snap keeps that the reviewer asked for the Design System (`--system-scope`): `{ scope, canvases, at }`. */
+export const systemAskedFile = (canvasDir) => path.join(canvasDir, "generated", "system-asked.json");
+
+/** Records a run's `--system-scope`, so later runs keep the Design System it asked for (`rememberedSystem`). */
+export function rememberSystemAsked(canvasDir, { scope, canvases = [] }) {
+  try {
+    mkdirSync(path.dirname(systemAskedFile(canvasDir)), { recursive: true });
+    writeFileSync(systemAskedFile(canvasDir), `${JSON.stringify({ scope, canvases: scope === "all" ? [] : canvases, at: new Date().toISOString() }, null, 2)}\n`);
+  } catch {
+    /* Not kept: a later run builds it only when asked again. */
+  }
+}
+
+/** What an earlier run's `--system-scope` asked for, or null when no run asked. */
+export function systemAsked(canvasDir) {
+  try {
+    const saved = JSON.parse(readFileSync(systemAskedFile(canvasDir), "utf8"));
+    return SYSTEM_SCOPES.includes(saved?.scope) ? { scope: saved.scope, canvases: Array.isArray(saved.canvases) ? saved.canvases.filter((one) => typeof one === "string") : [] } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Design System an earlier run's `--system-scope` asked for (`systemAsked`), built again by a run that does not ask: `{ scope,
+ * line }` when it is missing (no picture of any part) or older than the screens of a canvas in its scope, else null. A scope kept
+ * by other means (project/system-scope.json alone) is no request. `asked` is this run's own `--system-scope`.
+ */
+export function rememberedSystem({ canvasDir, asked = null, saved = null }) {
+  if (asked || !saved) return null;
+  const manifest = path.join(canvasDir, "shots", "_system", "manifest.json");
+  let systemAt = null;
+  let parts = 0;
+  try {
+    systemAt = statSync(manifest).mtimeMs;
+    const read = JSON.parse(readFileSync(manifest, "utf8"));
+    parts = [read?.sets, read?.shots].reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
+  } catch {
+    systemAt = null;
+  }
+  if (systemAt === null || parts === 0)
+    return { scope: saved.scope, line: "the Design System the reviewer asked for is missing, so this run builds and photographs it (it was asked for once and is kept up to date)" };
+  let slugs = saved.scope === "canvas" ? saved.canvases : [];
+  if (slugs.length === 0) {
+    try {
+      slugs = readdirSync(path.join(canvasDir, "shots"), { withFileTypes: true }).filter((one) => one.isDirectory() && /^[a-z0-9][a-z0-9-]*$/.test(one.name)).map((one) => one.name);
+    } catch {
+      slugs = [];
+    }
+  }
+  const newer = slugs.find((one) => {
+    try {
+      return statSync(path.join(canvasDir, "shots", one, "manifest.json")).mtimeMs > systemAt;
+    } catch {
+      return false;
+    }
+  });
+  if (!newer) return null;
+  return { scope: saved.scope, line: `the Design System the reviewer asked for is older than the screens of ${newer}, so this run builds it again and photographs the parts that changed` };
+}
+
+/**
+ * Whether this run writes its Design System from its own screens, after exploring and capturing them: it was asked for, it is cut
+ * from the screens (not from the code), the app is a web app, and no canvas of the project holds a photographed screen yet.
+ */
+export function screensFirst({ canvasDir, asked, fromCode = false, kind = "web" }) {
+  if (!asked || fromCode || kind !== "web") return false;
+  let slugs = [];
+  try {
+    slugs = readdirSync(path.join(canvasDir, "shots"), { withFileTypes: true }).filter((one) => one.isDirectory() && /^[a-z0-9][a-z0-9-]*$/.test(one.name) && one.name !== "design-system").map((one) => one.name);
+  } catch {
+    return true;
+  }
+  return !slugs.some((one) => {
+    try {
+      const shots = JSON.parse(readFileSync(path.join(canvasDir, "shots", one, "manifest.json"), "utf8"))?.shots;
+      return (Array.isArray(shots) ? shots : Object.values(shots ?? {})).length > 0;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** The mod's words for a run's capture: the canvas being captured by its name, and how many others are captured beside it. */
+export function capturingLabel(titles) {
+  const named = titles.filter((one) => typeof one === "string" && one.trim());
+  if (named.length === 0) return "Capturing the canvases";
+  if (named.length === 1) return `Capturing ${named[0]}`;
+  return `Capturing ${named[0]} and ${named.length - 1} more`;
+}
+
 export function systemWork({ canvasDir, asked = null, fromCode = false }) {
   if (systemLater(canvasDir)) return "hold";
   /* Built from the code (code-system.mjs), the Design System is kept current by every run: only what changed is photographed. */
@@ -1124,9 +1276,20 @@ async function main() {
     }
   }
 
+  /* Before this run writes anything (the install, the explorer's output after every page visit, the pictures): each finished canvas
+     that never passed is recorded as passed, so the reviewer's page keeps it whole until this run ends ready, and the run is marked
+     under way so nothing is adopted from its half-written files (`settleBeforeRun`). */
+  {
+    const { end } = await settleBeforeRun({ canvasDir: CANVAS_DIR });
+    process.once("exit", end);
+  }
+
   const started = Date.now();
   /* The page shows the agent at work until the verdict, and refreshes itself on READY FOR REVIEW (agent-status.mjs). */
   reportRun({ canvasDir: CANVAS_DIR, slugs: runCanvases({ canvasDir: CANVAS_DIR, slug, together, single: argOf("canvas") }), step: "Exploring the app" });
+  /* One progress for the whole run, across all its canvases, for the mod's row; it ends with the run (`reportRunProgress`). */
+  reportRunProgress(CANVAS_DIR, { label: "Exploring the app" }, { fresh: true });
+  process.once("exit", (code) => reportRunProgress(CANVAS_DIR, { endedAt: new Date().toISOString(), ready: code === 0, label: code === 0 ? "Canvases ready" : "The last run stopped" }));
   const since = () => `${((Date.now() - started) / 1000).toFixed(0)}s`;
   const say = (line) => console.log(`[snap ${since()}] ${line}`);
   /* Which server this run explores and photographs, and why, in one line before anything is installed or built. */
@@ -1194,8 +1357,8 @@ async function main() {
   });
 
   /* ---- 2. declare: a canvas reads the explorer's output; written once, then the project's own */
-  const declare = (one, { title = null } = {}) => {
-    if (declareCanvas({ root: ROOT, canvasDir: CANVAS_DIR, slug: one, title, redesign: has("redesign") })) say(`declared the canvas "${one}" in design-canvas/project/flows.ts`);
+  const declare = (one, { title = null, order = null, orders = null } = {}) => {
+    if (declareCanvas({ root: ROOT, canvasDir: CANVAS_DIR, slug: one, title, redesign: has("redesign"), order, orders })) say(`declared the canvas "${one}" in design-canvas/project/flows.ts`);
     else if (has("redesign")) {
       /* An existing canvas is the project's own file: the flag is said, never written into it. */
       const own = path.join(CANVAS_DIR, "project", "canvases", `${one}.ts`);
@@ -1226,7 +1389,11 @@ async function main() {
   const scopeCanvases = ["--canvas", runCanvases({ canvasDir: CANVAS_DIR, slug, together, single: argOf("canvas") }).join(",")];
   const buildCanvases = scopeAsked === "canvas" || argOf("canvas") ? scopeCanvases : [];
   const fromCode = systemFromCode(plan, adapter, servedAsIs);
-  const work = systemWork({ canvasDir: CANVAS_DIR, asked: scopeAsked, fromCode });
+  /* Asked for once, the Design System is kept: a later run without the flag builds it when it is missing or out of date. */
+  if (scopeAsked) rememberSystemAsked(CANVAS_DIR, { scope: scopeAsked, canvases: scopeCanvases[1].split(",").filter(Boolean) });
+  const remembered = fromCode ? null : rememberedSystem({ canvasDir: CANVAS_DIR, asked: scopeAsked, saved: systemAsked(CANVAS_DIR) });
+  const work = systemWork({ canvasDir: CANVAS_DIR, asked: scopeAsked ?? remembered?.scope ?? null, fromCode });
+  if (remembered && work === "asked" && plan.system) say(remembered.line);
   /* Names of parts that read poorly, for the judgment list: the agent names them in project/system.tsx. */
   const poorNames = [];
   if (work === "hold") say("the Design System is on hold (system-generate.mjs --later): not written or photographed");
@@ -1237,13 +1404,18 @@ async function main() {
      in place in every frame from what the frames recorded, then the canvases are checked and cleaned up: one request, the whole
      Design System. */
   const stale = work === "asked" && plan.system && servedAsIs ? plainRecordsStale(CANVAS_DIR, await todaysKnown(ROOT, CANVAS_DIR)) : 0;
-  const capturesFirst = stale > 0;
+  /* A Design System is cut from the screens the canvases hold: with none photographed yet (a first run), this run's screens are
+     explored and captured first, then it is written and photographed from them, inside the same run (`screensFirst`). */
+  const fromScreens = screensFirst({ canvasDir: CANVAS_DIR, asked: work === "asked" && plan.system, fromCode, kind: plan.kind });
+  const capturesFirst = stale > 0 || fromScreens;
   let codeNothing = false;
   const writeSets = async () => {
     const setsBefore = declaresSets(ROOT);
     /* From the code, the parts are every component the code defines: there is no scope to estimate. */
-    if (!fromCode) await step("estimating the Design System", tool("system-generate.mjs"), ["--estimate", ...scopeCanvases], { must: false });
-    const written = await step(fromCode ? "writing the Design System from the code" : "writing the Design System sets", tool("system-generate.mjs"), fromCode ? [] : [...(scopeAsked ? ["--scope", scopeAsked] : []), ...buildCanvases]);
+    /* The canvases as they are now: written after this run's exploring, they are the pages it found. */
+    const scopeNow = ["--canvas", runCanvases({ canvasDir: CANVAS_DIR, slug, together, single: argOf("canvas") }).join(",")];
+    if (!fromCode && !remembered) await step("estimating the Design System", tool("system-generate.mjs"), ["--estimate", ...scopeNow], { must: false });
+    const written = await step(fromCode ? "writing the Design System from the code" : "writing the Design System sets", tool("system-generate.mjs"), fromCode ? [] : [...(scopeAsked ? ["--scope", scopeAsked] : []), ...(buildCanvases.length > 0 ? scopeNow : [])]);
     for (const line of written.output.split("\n").map((one) => one.trim()).filter((one) => one.startsWith("a name that reads poorly:"))) poorNames.push(line);
     /* From the code, a project that defines nothing to draw has no Design System: nothing to take, install or photograph. */
     if (fromCode && /^no Design System: the code defines no component/m.test(written.output)) {
@@ -1257,7 +1429,8 @@ async function main() {
     const owed = installOwed({ before: setsBefore, after: declaresSets(ROOT) });
     if (owed) await (await import("../scripts/catch-up.mjs")).catchUp({ who: "snap", root: ROOT, full: true, installFirst: true, run: step, say });
   };
-  if (capturesFirst) say(`${stale} frame(s) record less than the Design System is built from: capturing every frame first, then writing and photographing the Design System, then putting its parts in place in every frame`);
+  if (fromScreens) say("no screen is photographed yet, so the Design System is written from this run's screens: exploring and capturing every page first, then writing and photographing the Design System, then putting its parts in place in every frame");
+  else if (capturesFirst) say(`${stale} frame(s) record less than the Design System is built from: capturing every frame first, then writing and photographing the Design System, then putting its parts in place in every frame`);
   else if (work === "asked" && plan.system) await writeSets();
   /* Not written, photographed or checked this run: not asked for, on hold, or not offered on this platform. */
   const systemSkipped = work !== "asked" || !plan.system || codeNothing;
@@ -1383,7 +1556,7 @@ async function main() {
   /* An iPhone app's Design System needs no explorer: its scope's screens were photographed again above where they had to be. */
   const placedOnly = placedScope && !has("all") && !argOf("canvas") && !routesValue && !together;
   /* Built from the code, the Design System is part of every run, never a request for it alone: only `--system-scope` asks that. */
-  const onlySystem = placedOnly || systemOnly({ canvasDir: CANVAS_DIR, slugs: before, asked: work === "asked" && plan.system && (!fromCode || Boolean(scopeAsked)), firstSystem, capturesFirst, all: has("all"), named: argOf("canvas"), routes: routesValue, together, device: onDevice });
+  const onlySystem = placedOnly || systemOnly({ canvasDir: CANVAS_DIR, slugs: before, asked: work === "asked" && plan.system && Boolean(scopeAsked), firstSystem, capturesFirst, all: has("all"), named: argOf("canvas"), routes: routesValue, together, device: onDevice });
   if (onlySystem)
     say(
       placedOnly
@@ -1408,9 +1581,11 @@ async function main() {
     if (together) return [{ slug, title: null }];
     const run = JSON.parse(readFileSync(path.join(CANVAS_DIR, "generated", `${slug}.json`), "utf8"));
     const pages = pageCanvases(run, { taken: ["design-system", slug], single: argOf("canvas") });
-    for (const page of pages) {
+    /* A whole-app run's place of each canvas (`order`, from pageCanvases): the canvas list and flows.ts follow it. */
+    const orders = new Map(pages.filter((page) => Number.isInteger(page.order)).map((page) => [page.slug, page.order]));
+    for (const page of [...pages].sort((a, b) => (orders.get(a.slug) ?? Infinity) - (orders.get(b.slug) ?? Infinity))) {
       writeExplored(CANVAS_DIR, page.slug, page.explored);
-      declare(page.slug, { title: page.title });
+      declare(page.slug, { title: page.title, order: orders.get(page.slug) ?? null, orders });
     }
     /* The canvas named whose every explorer frame was removed on the reviewer's word explores to no page: it stays this run's
        canvas, with no screens, so its capture, check and verdict say so (explorer-removals.mjs). */
@@ -1473,13 +1648,45 @@ async function main() {
   /* Four lanes: the reviewer's app is usually a dev server, which compiles each route on its first visit. A plain app's files are
      served as they are, so nothing compiles and sixteen lanes open it at once. */
   const checkLanes = servedAsIs ? 16 : DEV_SERVER_LANES;
+  /* The fewest pages an explore or capture of this run settled on once the app's server dropped files (`fewerLanesLine`): the
+     checks running at once share that many. */
+  let settledPages = null;
+  const settledFrom = (output) => {
+    for (const [, n] of String(output ?? "").matchAll(/so the rest of this run opens (\d+) at a time/g)) settledPages = Math.min(settledPages ?? Infinity, Number(n));
+  };
+  settledFrom(explore?.output);
+  const lanesNow = () => (settledPages === null ? checkLanes : Math.max(1, Math.floor(settledPages / atOnce)));
   const checkOne = (canvas) => {
     const of = canvases.length > 1 ? ` of ${canvas.slug}` : "";
-    return step(`checking the canvas${of}`, tool("check-canvas.mjs"), ["--canvas", canvas.slug, "--lanes", String(checkLanes), ...(plan.openLater ? ["--live-later"] : [])], { must: false, ...pooled });
+    return step(`checking the canvas${of}`, tool("check-canvas.mjs"), ["--canvas", canvas.slug, "--lanes", String(lanesNow()), ...(plan.openLater ? ["--live-later"] : [])], { must: false, ...pooled });
   };
   /* The check starts the canvas's own server when none answers: started once here, never by two checks at once. */
   if (atOnce > 1 && !appDown) await step("starting the canvas server", tool("serve.mjs"), [], { must: false, ...pooled });
+  /* The run's one progress: a unit per canvas, one for the Design System when it is built, and one for the end of the run, so the
+     row is never full while the run goes on. */
+  const titled = new Map(canvases.map((canvas) => [canvas.slug, canvas.title || canvas.slug.replace(/-/g, " ").replace(/^[a-z]/, (letter) => letter.toUpperCase())]));
+  const inFlight = [];
+  let canvasesDone = 0;
+  const progress = (label) =>
+    reportRunProgress(CANVAS_DIR, {
+      label,
+      done: canvasesDone,
+      total: canvases.length + (systemSkipped ? 0 : 1) + 1,
+      canvases: canvases.map((canvas) => ({ slug: canvas.slug, title: titled.get(canvas.slug) })),
+    });
+  if (canvases.length > 0) progress(capturingLabel([]));
   const outcomes = await inTurns(canvases, atOnce, async (canvas) => {
+    inFlight.unshift(canvas.slug);
+    progress(capturingLabel(inFlight.map((one) => titled.get(one))));
+    const settled = (outcome) => {
+      inFlight.splice(inFlight.indexOf(canvas.slug), 1);
+      canvasesDone += 1;
+      progress(capturingLabel(inFlight.map((one) => titled.get(one))));
+      return outcome;
+    };
+    return settled(await captureAndCheck(canvas));
+  });
+  async function captureAndCheck(canvas) {
     const first = !existsSync(path.join(CANVAS_DIR, "shots", canvas.slug, "manifest.json"));
     const of = canvases.length > 1 ? ` of ${canvas.slug}` : "";
     const whole = first || everything || systemNew;
@@ -1496,6 +1703,7 @@ async function main() {
             onDevice ? ["--canvas", canvas.slug, ...(whole ? ["--all"] : ["--only", due.join(",")])] : ["--canvas", canvas.slug, "--url", app.base, ...(server.dev ? [] : ["--no-warm"]), "--lanes", String(server.lanes), ...(whole ? ["--all"] : [])],
             { must: false, ...pooled },
           );
+    settledFrom(capture.output);
     /* Only the frames it photographed: the ones it adopted from the explorer took no capture time. */
     if (whole && capture.status === 0) {
       captured.count += photographedFrames(capture.output, framesOf(CANVAS_DIR, canvas.slug));
@@ -1514,10 +1722,10 @@ async function main() {
     }
     const check = appDown ? null : await checkOne(canvas);
     /* What this run measured frame by frame, kept for the canvas's first round's estimate (`snapPerFrame` in round-prints.mjs). */
-    recordSnapTimes(CANVAS_DIR, canvas.slug, snapMeasures({ exploreOutput: explore?.output ?? "", checkOutput: check?.output ?? "", checkLanes }));
+    recordSnapTimes(CANVAS_DIR, canvas.slug, snapMeasures({ exploreOutput: explore?.output ?? "", checkOutput: check?.output ?? "", checkLanes: lanesNow() }));
     recordSnapRun(CANVAS_DIR, canvas.slug, { ...canvasOutcome({ capture, check, appDown }), ...rerun(canvas), frames: counts.get(canvas.slug) });
     return { ...canvas, capture, check };
-  });
+  }
   for (const outcome of outcomes) if (outcome) results.push(outcome);
   if (capturesFirst) {
     await writeSets();
@@ -1525,7 +1733,19 @@ async function main() {
     await systemRun;
     /* The parts in place: a plain part is its class, so every frame's record already says where each is drawn (and its raw
        controls, for the Cleanup tab): written into the frames, none photographed again. */
-    await step("recording where each Design System part is drawn", tool("system-generate.mjs"), ["--parts-in-place"], { must: false });
+    const placed = await step("recording where each Design System part is drawn", tool("system-generate.mjs"), ["--parts-in-place"], { must: false });
+    /* Parts that cannot be placed from what the frames recorded (not a plain app's classes): every frame is photographed again now
+       that the Design System's pictures exist, so each records the parts it draws. */
+    const retake = fromScreens && !servedAsIs && /^nothing to record/m.test(placed.output) && existsSync(systemManifest);
+    if (retake)
+      await inTurns(
+        canvases.filter((canvas) => firstPass.get(canvas.slug)?.status === 0),
+        atOnce,
+        async (canvas) => {
+          const of = canvases.length > 1 ? ` of ${canvas.slug}` : "";
+          firstPass.set(canvas.slug, await step(`capturing every frame${of} again, with the Design System's parts`, tool(plan.capture), ["--canvas", canvas.slug, "--url", app.base, ...(server.dev ? [] : ["--no-warm"]), "--lanes", String(server.lanes), "--all"], { must: false, ...pooled }));
+        },
+      );
     /* Stopped on one cause in the first pass: already recorded, never checked. */
     const checked = await inTurns(
       canvases.filter((canvas) => firstPass.has(canvas.slug)),
@@ -1540,6 +1760,7 @@ async function main() {
     results.push(...checked);
   }
   if (atOnce > 1) timings.push([`the ${canvases.length} canvases, ${atOnce} at a time`, Date.now() - loopAt]);
+  if (!systemSkipped) progress("Photographing the Design System");
   const system = await systemRun;
   /* From the code: every frame says where each part is drawn, read from what it recorded, so the chips under each screen and each
      part's Where It's Used are current without photographing a frame again. */
@@ -1563,6 +1784,8 @@ async function main() {
   const audit = (!systemSkipped && existsSync(systemManifest)) || capturesFirst ? await step("finding what to clean up in the Design System", tool("components.mjs"), ["audit"], { must: false }) : null;
 
   /* ---- 8. serve */
+  if (!systemSkipped) canvasesDone = canvases.length + 1;
+  progress("Opening the canvas");
   const served = await step("serving the canvas", tool("serve.mjs"), []);
   /* The core went first: the rest is photographed now, in the background, while the canvas is open; the tab says so (`pending`
      in the manifest) until that run writes the whole Design System and its Cleanup again. */
@@ -1620,9 +1843,9 @@ async function main() {
   console.log(`\n${"-".repeat(72)}`);
   for (const [name, ms] of timings) console.log(`  ${name.padEnd(46)} ${(ms / 1000).toFixed(0)}s`);
   console.log(`  ${"total".padEnd(46)} ${since()}`);
-  for (const { slug: one, title } of results)
-    console.log(`\n${results.length > 1 ? `${title}: ` : "the canvas: "}${link ? `${link.replace(/\/+$/, "")}/${one}` : "(serve.mjs printed no link: run it again)"}`);
-  if (results.length === 0 && systemCheck) console.log(`\nthe Design System: ${link ? `${link.replace(/\/+$/, "")}/design-system` : "(serve.mjs printed no link: run it again)"}`);
+  /* One link for the hand-over: the canvas list once the project holds several canvases, else its one canvas (`handOverLine`). */
+  const declaredNow = await loadDeclarations(CANVAS_DIR).then(slugsOf).catch(() => []);
+  console.log(`\n${handOverLine({ link, slugs: [...declaredNow, ...results.map(({ slug: one }) => one)], systemBuilt: existsSync(systemManifest) })}`);
   if (judgment.length === 0) console.log("nothing needs judgment: every page opened, every frame proves its words, every part rendered");
   else {
     console.log(`\n${judgment.length} thing(s) need judgment, the agent's part:`);
@@ -1636,7 +1859,9 @@ async function main() {
   const frames = framesLine({ counts: new Map(results.map(({ slug: one }) => [one, counts.get(one)]).filter(([, count]) => count)), last: lastCounts });
   if (frames) console.log(`\n${frames}`);
   const verdict = snapVerdict({ results, systemCheck, appDown });
-  /* Only a run that ends ready reaches the reviewer's canvas, every canvas it made at once, before the work ends. */
+  /* Only a run that ends ready reaches the reviewer's canvas: every canvas it made in one pass, after the run's verdict is in each
+     canvas's record (`endSnapRecords`), so a canvas whose own check passed in a run that did not is never shown. */
+  endSnapRecords(CANVAS_DIR, results.map(({ slug: one }) => one), verdict.ready);
   if (verdict.ready) for (const line of await passRound({ canvasDir: CANVAS_DIR, slugs: results.map(({ slug: one }) => one) })) console.log(line);
   /* The rest of an iPhone Design System, after everything here: its frames, Pressed and Cleanup again use the same phone. */
   if (iosLater && !systemSkipped) {

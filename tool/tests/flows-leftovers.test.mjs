@@ -7,6 +7,10 @@
  *   - a few screens split off a journey are no journey: they belong to the journey they continue;
  *   - a journey groups one task, under a name no other journey has;
  *   - a code typed key by key reads as one typed run up to the screen it opens, never key by key beside a run.
+ * The app has a main navigation, so it is one canvas per place it leads (`one-page-union.mjs` reads them as one): a journey that
+ * crosses canvases is drawn in each, ending on or starting from a boundary card, and its part in another canvas is named by that
+ * canvas and the journey it continues ("History, from Utilities"). One template with other data is shown once
+ * (`collapseTemplates`): the checks read the screens the canvases keep.
  *
  *   node --test tool/tests/flows-leftovers.test.mjs
  */
@@ -16,75 +20,87 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { pageCanvases } from "../page-canvases.mjs";
+import { arrowsOf, canvasOfIds, cardSlug, drawnAs, keptScreens, unionOf } from "./one-page-union.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUN = JSON.parse(readFileSync(path.join(HERE, "fixtures", "one-page", "ledger-explored-3.json"), "utf8"));
 const FEW = 3;
 
-const explored = () => {
-  const canvases = pageCanvases(structuredClone(RUN), { taken: ["design-system", "product"] });
-  assert.equal(canvases.length, 1);
-  return canvases[0].explored;
+const KEPT = new Set(keptScreens(RUN).map((one) => one.id));
+const union = () => {
+  const made = unionOf(RUN);
+  assert.ok(made.canvases.length > 1, "one canvas per place the navigation leads");
+  return made;
 };
+const explored = () => union().explored;
 const journeysOf = (canvas) => canvas.flows.filter((flow) => flow.journey);
-const own = (flow) => flow.screens.filter((one) => !one.repeats);
-const flowOf = (canvas, id) => canvas.flows.find((flow) => flow.screens.some((one) => one.id === id && !one.repeats));
+const own = (flow) => flow.screens.filter((one) => !one.repeats && !one.explain);
+const flowOf = (canvas, id) => canvas.flows.find((flow) => flow.screens.some((one) => one.id === id && !one.repeats && !one.explain));
 const labelOf = (canvas, id) => canvas.flows.flatMap((flow) => flow.screens).find((one) => one.id === id && !one.repeats)?.label;
-/* Every arrow drawn, its ends read as the screens they show (a frame shown again is the screen it repeats). */
-const arrows = (canvas) =>
-  canvas.flows.flatMap((flow) => {
-    const repeats = new Map(flow.screens.filter((one) => one.repeats).map((one) => [one.id, one.repeats]));
-    return flow.edges.map((edge) => ({ ...edge, flow: flow.title, from: repeats.get(edge.from) ?? edge.from, to: repeats.get(edge.to) ?? edge.to }));
-  });
 
 test("an arrow lands on a frame that names the press it makes, never on one another press named", () => {
-  const canvas = explored();
-  const drawn = arrows(canvas);
-  /* The Gifts entry's category, pressed: the only press that shows it is the Gifts entry's own. */
-  const gifts = drawn.filter((edge) => edge.to === "home-gifts-2--phone");
-  assert.deepEqual(gifts.map((edge) => `${edge.from} ${edge.label}`), ["home-entry-3--phone Presses 🎁 Gifts"]);
+  const { canvases, explored: canvas } = union();
+  const drawn = arrowsOf(canvases);
+  /* Frames are named state first ("Car pressed"): every press into a frame that says what was pressed is that press. */
+  let checked = 0;
   for (const edge of drawn) {
-    const pressed = labelOf(canvas, edge.to)?.match(/, ([^,]+) pressed\b/)?.[1];
+    const pressed = edge.to && labelOf(canvas, edge.to)?.match(/(?:^|, )([^,]+) pressed\b/)?.[1];
     if (!pressed || !/^Presses /.test(edge.label)) continue;
+    checked += 1;
     assert.ok(edge.label.includes(pressed), `"${labelOf(canvas, edge.from)}" --${edge.label}--> "${labelOf(canvas, edge.to)}" in "${edge.flow}"`);
   }
-  /* The two Groceries entries' categories, pressed, are told apart by their entries, never by the first row the list shows. */
-  assert.equal(labelOf(canvas, "home-groceries-3--phone"), "Entry, Groceries pressed, $14.30");
-  assert.equal(labelOf(canvas, "home-subscriptions-2--phone"), "Entry, Groceries pressed, −$57.39");
+  assert.ok(checked >= 4, `${checked} presses into a frame named by what was pressed`);
+  /* The Gifts entry's category, pressed, is one entry's category list among several, shown once (one template). The look-alike
+     landings onto it are gone with it, never drawn onto the instance kept. */
+  assert.ok(!KEPT.has("home-gifts-2--phone"));
+  for (const id of ["home-entry-5--phone", "home-entry-8--phone"]) assert.deepEqual(drawn.filter((edge) => edge.from === id && edge.label === "Presses 🎁 Gifts").map((edge) => edge.to), []);
 });
 
 test("a sheet's press never lands on a page version another press made", () => {
-  const canvas = explored();
-  const drawn = arrows(canvas);
+  const { canvases, explored: canvas } = union();
+  const drawn = arrowsOf(canvases);
+  const where = canvasOfIds(canvases);
   for (const id of ["home-health-12-60--phone", "home-1-selected-5--phone"])
     assert.deepEqual(drawn.filter((edge) => edge.to === id && edge.label === "Presses Save").map((edge) => edge.from), [], `${labelOf(canvas, id)} is a selection, which no Save shows`);
   /* Categories' Add category opens a new category, never one with its type already pressed. */
   assert.deepEqual(drawn.filter((edge) => edge.to === "home-goal-apartment-car-wedding--phone" && edge.label === "Presses Add category").map((edge) => edge.flow), []);
-  /* Every other recorded press is still drawn: only those look-alike landings are left out. */
+  /*
+   * Every other recorded press between screens the canvases keep is still drawn: once between two frames of one canvas, and
+   * where it crosses canvases at least once, from its screen to the card of the canvas it lands in or from the card of the
+   * canvas it comes from. Only those look-alike landings are left out.
+   */
   const lookAlike = new Set(["home-entry-5--phone>home-gifts-2--phone", "home-entry-8--phone>home-gifts-2--phone", "home-entry-7--phone>home-health-12-60--phone", "home-entry-10--phone>home-1-selected-5--phone", "home-categories-2--phone>home-goal-apartment-car-wedding--phone"]);
   const typedAway = new Set(canvas.flows.filter((flow) => flow.groupedOnly).flatMap((flow) => flow.screens.map((one) => one.id)));
   for (const edge of RUN.flows[0].edges) {
     /* The tap that closes a story reads "Close" (flows-story-close). */
     const label = edge.from === "home-october-in-short--phone" && edge.to === "home-trends-2--phone" ? "Close" : edge.label;
-    const found = drawn.filter((one) => one.from === edge.from && one.to === edge.to && one.label === label).length;
+    if (!KEPT.has(edge.from) || !KEPT.has(edge.to)) continue;
+    const found = drawnAs(drawn, where, edge, label).length;
+    const crosses = where.get(edge.from) !== where.get(edge.to);
     if (lookAlike.has(`${edge.from}>${edge.to}`)) assert.equal(found, 0, `${edge.from} → ${edge.to} is a look-alike landing`);
-    else if (!typedAway.has(edge.from) && !typedAway.has(edge.to) && !/^Presses \d$/.test(edge.label)) assert.equal(found, 1, `${edge.from} → ${edge.to} (${edge.label}) is drawn ${found} times`);
+    else if (!typedAway.has(edge.from) && !typedAway.has(edge.to) && !/^Presses \d$/.test(edge.label)) assert.ok(crosses ? found >= 1 : found === 1, `${edge.from} → ${edge.to} (${edge.label}) is drawn ${found} times`);
   }
 });
 
 test("a few screens split off a journey belong to the journey they continue", () => {
   const canvas = explored();
   const titles = journeysOf(canvas).map((flow) => flow.title);
-  for (const gone of ["Budget, after Spent in Eating out", "Eating out, type an amount first", "History, from Utilities"]) assert.ok(!titles.includes(gone), `"${gone}" is no journey: ${titles.join(" | ")}`);
+  for (const gone of ["Budget, after Spent in Eating out", "Eating out, type an amount first"]) assert.ok(!titles.includes(gone), `"${gone}" is no journey: ${titles.join(" | ")}`);
   assert.equal(flowOf(canvas, "home-spent-2--phone").title, flowOf(canvas, "home-eating-out--phone").title, "Eating out's Spent stays in Eating out");
   assert.equal(flowOf(canvas, "home-got-back--phone").title, flowOf(canvas, "home-eating-out--phone").title, "Eating out's Got back stays in Eating out");
-  assert.equal(flowOf(canvas, "home-history-4--phone").title, flowOf(canvas, "home-utilities--phone").title, "Utilities' History stays in Utilities");
+  /* Utilities' History is in the History canvas, in the part of Utilities' journey that goes on there; Utilities ends on its card. */
+  const utilities = flowOf(canvas, "home-utilities--phone");
+  assert.equal(flowOf(canvas, "home-history-4--phone").title, `History, from ${utilities.title}`, "Utilities' History stays in Utilities' journey");
+  assert.ok(utilities.screens.some((one) => cardSlug(one) === "history"), "Utilities ends on the History canvas's card");
+  /* No journey is left with nothing of its own: every one holds a frame that is no repeat and no card. */
+  assert.deepEqual(journeysOf(canvas).filter((flow) => own(flow).length === 0).map((flow) => flow.title), []);
   /* A tab or the first run whose presses all went to journeys of their own starts the first of them. */
   for (const id of ["home-clear-search--phone", "home-erase-everything--phone"]) assert.ok(own(flowOf(canvas, id)).length > FEW, `"${flowOf(canvas, id).title}" holds ${own(flowOf(canvas, id)).length} screens`);
-  /* What is left that small is a whole door of the app's frame, a task of its own. */
-  const small = journeysOf(canvas).filter((flow) => own(flow).length <= FEW).map((flow) => flow.title);
-  assert.deepEqual(small, ["Spend"], small.join(" | "));
+  /* What is left that small is a whole door of the app's frame, a task of its own, or a journey's step into another canvas,
+     which ends on or starts from that canvas's card. */
+  const small = journeysOf(canvas).filter((flow) => own(flow).length <= FEW && !flow.screens.some(cardSlug)).map((flow) => flow.title);
+  assert.deepEqual(small, [], small.join(" | "));
+  assert.ok(journeysOf(canvas).some((flow) => flow.title === "Spend" && own(flow).length <= FEW));
 });
 
 test("a journey groups one task, under a name no other journey has", () => {
@@ -92,16 +108,17 @@ test("a journey groups one task, under a name no other journey has", () => {
   const titles = journeysOf(canvas).map((flow) => flow.title);
   assert.equal(new Set(titles).size, titles.length, titles.join(" | "));
   assert.deepEqual(titles.filter((title) => /, (second|third|another)$/.test(title)), [], "no journey is told apart by a counter");
-  /* The Select entries of all of History and of Groceries' History are named by where each is pressed: the arrow into each. */
-  assert.equal(labelOf(canvas, "home-select-entries--phone"), "History, select entries");
-  assert.equal(labelOf(canvas, "home-select-entries-2--phone"), "History, select entries, from Groceries");
-  assert.equal(flowOf(canvas, "home-select-entries--phone").title, "History, select entries");
+  /* Frames say their state, never the section's name again; a state shown once by another instance of one template is gone. */
+  assert.equal(labelOf(canvas, "home-select-entries--phone"), "Select entries");
+  assert.ok(!KEPT.has("home-select-entries-2--phone"));
+  assert.equal(flowOf(canvas, "home-select-entries--phone").title, "History");
   /* Sheets of different kinds never share a journey of their own: a goal is not grouped with spending categories, nor erasing
      with a setting. A sheet of a kind met once stays in the journey it is opened from. */
-  assert.notEqual(flowOf(canvas, "home-emergency-fund--phone").title, flowOf(canvas, "home-shopping--phone").title);
-  assert.notEqual(flowOf(canvas, "home-subscriptions--phone").title, flowOf(canvas, "home-shopping--phone").title);
+  assert.notEqual(flowOf(canvas, "home-savings--phone").title, flowOf(canvas, "home-shopping--phone").title);
+  assert.notEqual(flowOf(canvas, "home-new-laptop--phone").title, flowOf(canvas, "home-shopping--phone").title);
   for (const id of ["home-overspending--phone", "home-item-6--phone"]) assert.equal(flowOf(canvas, id).title, "Settings", `${labelOf(canvas, id)} is opened in Settings`);
-  for (const flow of journeysOf(canvas).filter((one) => / and /.test(one.title))) {
+  /* Two kinds named as one journey ("Shopping and Health"); a journey's part in another canvas is named after it, not this. */
+  for (const flow of journeysOf(canvas).filter((one) => / and /.test(one.title) && !/, from /.test(one.title))) {
     const starts = flow.screens.filter((one) => !one.repeats && flow.edges.some((edge) => edge.to === one.id && flow.screens.find((from) => from.id === edge.from)?.repeats));
     assert.equal(new Set(starts.map((one) => one.kind)).size, 1, `"${flow.title}" starts in one section: ${starts.map((one) => `${one.label} (${one.kind})`).join(" | ")}`);
   }

@@ -47,7 +47,10 @@ const STUBS = {
   },
   "tool/check-canvas.mjs": { real: true, body: `console.log("PASS");` },
   "tool/serve.mjs": { body: `console.log("the canvas: http://localhost:4999/design-canvas");` },
-  "tool/system-generate.mjs": { real: true, body: `console.log(argv.includes("--estimate") ? "estimate" : "wrote the sets");` },
+  "tool/system-generate.mjs": {
+    real: true,
+    body: `console.log(argv.includes("--estimate") ? "estimate" : argv.includes("--parts-in-place") && process.env.DS_NOTHING_PLACED ? "nothing to record: the Design System has no plain part, or no frame records what it draws" : "wrote the sets");`,
+  },
   "tool/system-capture.mjs": { body: `put("shots/_system/manifest.json", { sets: [{ id: "button" }], builtAt: new Date().toISOString() });` },
   "tool/components.mjs": { body: "" },
 };
@@ -197,8 +200,10 @@ test("snap on a project that has a Design System keeps it as it is: nothing phot
   assert.equal(readFileSync(path.join(root, "design-canvas", "shots", "_system", "manifest.json"), "utf8"), manifest, "its pictures untouched");
 });
 
-test("asked for (--system-scope), snap still builds it: written, photographed before the screens, checked and cleaned up before the link", async () => {
+test("asked for (--system-scope) on a project whose screens are photographed, snap builds it: written, photographed before the screens, checked and cleaned up before the link", async () => {
   const root = project();
+  /* A screen that already records the parts it draws, so nothing needs capturing first. */
+  write(root, "design-canvas/shots/tasks/manifest.json", JSON.stringify({ shots: [{ screenId: "a", drew: { button: { shapes: [{ x: 0, y: 0, w: 10, h: 10 }] } } }] }));
   const run = await snap(root, ["--system-scope", "all"]);
   assert.equal(run.status, 0, run.output);
   const names = run.names;
@@ -264,4 +269,29 @@ test("the preflight raises no problem for a captured canvas whose project has no
   assert.doesNotMatch(out, /no Design System tab/, out);
   assert.equal(run.status, 0, out);
   assert.match(out, /PREFLIGHT PASS/, out);
+});
+
+test("a first run asked for the Design System writes it from that run's screens: explored and captured first, then written, photographed and checked, READY", async () => {
+  /* A plain app places its parts from what the frames recorded; an app whose parts cannot be placed so is photographed again. */
+  for (const [react, nothingPlaced, captures] of [[false, false, 1], [true, true, 2], [true, false, 1]]) {
+    const root = project();
+    if (react) write(root, "package.json", JSON.stringify({ name: "tasks", private: true, dependencies: { react: "18.3.1", "react-dom": "18.3.1" } }));
+    if (nothingPlaced) process.env.DS_NOTHING_PLACED = "1";
+    const run = await snap(root, ["--system-scope", "all"]).finally(() => delete process.env.DS_NOTHING_PLACED);
+    const names = run.names;
+    const context = `${react ? "react" : "plain"}:\n${names.join("\n")}\n${run.output.slice(-1500)}`;
+    assert.equal(run.status, 0, context);
+    assert.match(run.output, /READY FOR REVIEW/);
+    assert.match(run.output, /no screen is photographed yet, so the Design System is written from this run's screens/);
+    const at = (name) => names.indexOf(name);
+    const written = run.steps.findIndex((one) => /system-generate/.test(one.tool) && one.args.includes("--scope"));
+    assert.ok(at("capture.mjs tasks") !== -1 && at("capture.mjs tasks") < written, `the screens first, then the sets: ${context}`);
+    assert.ok(written < at("system-capture.mjs"), context);
+    const estimate = run.steps.findIndex((one) => /system-generate/.test(one.tool) && one.args.includes("--estimate"));
+    assert.ok(estimate > at("capture.mjs tasks"), "no estimate from no screens");
+    assert.ok(at("check-canvas.mjs design-system") > at("system-capture.mjs") && at("check-canvas.mjs design-system") < at("serve.mjs"), context);
+    assert.ok(names.lastIndexOf("check-canvas.mjs tasks") > names.lastIndexOf("capture.mjs tasks"), "the canvas is checked after its last capture");
+    assert.ok(names.lastIndexOf("capture.mjs tasks") > at("system-capture.mjs") || captures === 1, context);
+    assert.equal(names.filter((one) => one === "capture.mjs tasks").length, captures, context);
+  }
 });

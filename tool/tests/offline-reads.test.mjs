@@ -1,18 +1,19 @@
 /**
- * Data from other hosts: during explore, capture, the check and Open, a data request (a fetch, an XHR, an event stream, a socket,
- * anything whose type is not a document, a script, a stylesheet, a picture, a font or media) to a host that is not the app's own,
- * another app in settings.json or this machine is answered by the canvas and never sent (`readVerdict` in network.mjs, routed by
- * `guardWrites` in browser-guards.mjs). A frame's or the canvas's network rule answers it first when one matches; otherwise the
- * page sees a failed request and shows its own offline or failed state. `allowReads` in settings.json names hosts whose data the
- * pages may read (an app whose backend lives elsewhere). Pictures, fonts, scripts and styles from other hosts keep loading.
+ * Other hosts: during explore, capture, the check and Open, a read from another host (GET, HEAD or OPTIONS over http or https: a
+ * chart's data, an exchange rate) is sent, so a first run shows the content a person sees. Anything else to a host that is not
+ * the app's own, another app in settings.json or this machine (a POST or other write, a beacon, a socket) is answered by the
+ * canvas and never sent (`readVerdict` in network.mjs, routed by `guardWrites` in browser-guards.mjs). A frame's or the canvas's
+ * network rule answers either first when one matches; a refused request fails, and the page shows its own offline or failed
+ * state. `allowReads` in settings.json names hosts the pages may also send other requests to (an app whose backend lives
+ * elsewhere). Pictures, fonts, scripts and styles from other hosts keep loading.
  *
- * Why: a demo finance app's "Update now" fetched a live exchange rate from a bank and a CDN, and every frame after it showed
- * that day's number, so the canvas was not reproducible and a press reached a third party.
+ * Why reads pass: a finance app's chart and exchange rate come from outside services, and a canvas that refused them showed
+ * them empty on its first run. Why the rest stays refused: nothing a capture does may write to a third party.
  *
- *   - the verdict, without a browser: types, loopback, the app's host, other apps, allowReads, schemes
+ *   - the verdict, without a browser: methods, types, loopback, the app's host, other apps, allowReads, schemes
  *   - the setting: allowReads is read, validated, and fed to the verdict with appUrl and apps
  *   - in a real browser (CANVAS_TEST_PROJECT names a project that has playwright): a page modeled on that app's rate code, whose
- *     press fetches a rate from a bank host and falls back to a CDN host, and which opens a socket to a third host
+ *     press fetches a rate from a bank host and falls back to a CDN host, which opens a socket to a third host and posts to the bank
  */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -53,18 +54,24 @@ async function withSettings(settings, run) {
 
 /* ------------------------------------------------------------------ the verdict */
 
-test("readVerdict: a data request to another host is refused; pictures, fonts, scripts, styles, media and pages are not", () => {
+test("readVerdict: a read from another host passes; a write, a beacon or a socket to it is refused", () => {
   allowReads({});
   const origins = ["https://app.example.test"];
-  for (const type of ["fetch", "xhr", "eventsource", "websocket", "other", "manifest", "ping"])
-    assert.equal(readVerdict(request("https://api.monobank.ua/bank/currency", type), { origins }).refuse, true, type);
+  for (const type of ["fetch", "xhr", "eventsource", "other", "manifest"])
+    for (const method of ["GET", "HEAD", "OPTIONS", "get"])
+      assert.deepEqual(readVerdict(request("https://api.monobank.ua/bank/currency", type, method), { origins }), { refuse: false }, `${type} ${method}`);
+  for (const type of ["fetch", "xhr", "other", "ping"])
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"])
+      assert.equal(readVerdict(request("https://api.monobank.ua/bank/currency", type, method), { origins }).refuse, true, `${type} ${method}`);
+  assert.equal(readVerdict(request("wss://live.example.test/ticks", "websocket"), { origins }).refuse, true, "a socket can send as well as read");
+  assert.equal(readVerdict({ url: () => "https://api.monobank.ua/x", resourceType: () => "fetch" }, { origins }).refuse, true, "no method given: judged as before");
   for (const type of ["document", "script", "stylesheet", "image", "font", "media"])
-    assert.deepEqual(readVerdict(request("https://cdn.jsdelivr.net/npm/x/lib.js", type), { origins }), { refuse: false }, type);
-  assert.deepEqual(readVerdict(request("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json"), { origins }), {
+    assert.deepEqual(readVerdict(request("https://cdn.jsdelivr.net/npm/x/lib.js", type, "POST"), { origins }), { refuse: false }, type);
+  assert.deepEqual(readVerdict(request("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json", "fetch", "POST"), { origins }), {
     refuse: true,
     host: "cdn.jsdelivr.net",
-    label: "GET cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json",
-  }, "a CDN's data is data: fetched, not loaded as a script");
+    label: "POST cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json",
+  });
 });
 
 test("readVerdict: the app's own host, this machine and addresses that are not on the web pass", () => {
@@ -77,23 +84,26 @@ test("readVerdict: the app's own host, this machine and addresses that are not o
     assert.equal(readVerdict(request(url), { origins }).refuse, false, url);
   for (const url of ["data:application/json,{}", "blob:https://app.example.test/1", "chrome-extension://abc/x.json", "not a url"])
     assert.equal(readVerdict(request(url), { origins }).refuse, false, url);
-  assert.equal(readVerdict(request("https://api.app.example.test/v1/rates"), { origins }).refuse, true, "a sibling host is another host");
-  assert.equal(readVerdict(request("https://api.monobank.ua/bank/currency"), {}).refuse, true, "with no known app, every other host");
+  assert.equal(readVerdict(request("https://app.example.test/api/save", "fetch", "POST"), { origins }).refuse, false, "the app's own host takes any request");
+  assert.equal(readVerdict(request("https://api.app.example.test/v1/rates", "fetch", "POST"), { origins }).refuse, true, "a sibling host is another host");
+  assert.equal(readVerdict(request("https://api.monobank.ua/bank/currency", "fetch", "POST"), {}).refuse, true, "with no known app, every other host");
 });
 
-test("allowReads in settings.json lets the pages read named hosts, beside appUrl and the other apps", async () => {
+test("allowReads in settings.json lets the pages send more than reads to named hosts, beside appUrl and the other apps", async () => {
   await withSettings({ appUrl: "https://app.example.test", apps: { original: "https://old.example.test" }, allowReads: ["api.staging.example.test", "rates.example.test:8443"] }, (settings) => {
     assert.deepEqual(settings.allowReads, ["api.staging.example.test", "rates.example.test:8443"]);
-    assert.equal(readVerdict(request("https://app.example.test/api")).refuse, false, "appUrl from the settings");
-    assert.equal(readVerdict(request("https://old.example.test/api")).refuse, false, "another app from the settings");
-    assert.equal(readVerdict(request("https://api.staging.example.test/v1/rates")).refuse, false, "a named host, any port");
-    assert.equal(readVerdict(request("https://rates.example.test:8443/usd")).refuse, false, "a named host and port");
-    assert.equal(readVerdict(request("https://rates.example.test/usd")).refuse, true, "the same host on another port");
-    assert.equal(readVerdict(request("https://api.monobank.ua/bank/currency")).refuse, true);
+    const post = (url) => request(url, "fetch", "POST");
+    assert.equal(readVerdict(post("https://app.example.test/api")).refuse, false, "appUrl from the settings");
+    assert.equal(readVerdict(post("https://old.example.test/api")).refuse, false, "another app from the settings");
+    assert.equal(readVerdict(post("https://api.staging.example.test/v1/rates")).refuse, false, "a named host, any port");
+    assert.equal(readVerdict(request("wss://api.staging.example.test/live", "websocket")).refuse, false, "a named host's socket");
+    assert.equal(readVerdict(post("https://rates.example.test:8443/usd")).refuse, false, "a named host and port");
+    assert.equal(readVerdict(post("https://rates.example.test/usd")).refuse, true, "the same host on another port");
+    assert.equal(readVerdict(post("https://api.monobank.ua/bank/currency")).refuse, true);
   });
   await withSettings({ appUrl: "http://localhost:3000" }, (settings) => {
     assert.equal(settings.allowReads, undefined, "a file without it reads as before");
-    assert.equal(readVerdict(request("https://api.staging.example.test/v1/rates")).refuse, true, "the list goes with the file");
+    assert.equal(readVerdict(request("https://api.staging.example.test/v1/rates", "fetch", "POST")).refuse, true, "the list goes with the file");
   });
 });
 
@@ -156,6 +166,9 @@ const PAGE = (outside) => `<!doctype html><html><body>
     status.textContent = 'Updating…';
     refreshRate(function (ok) { status.textContent = ok ? 'Updated.' : 'Could not get a rate right now. The saved rate stays in use.'; });
   };
+  window.postOutside = function () {
+    return fetch('http://rates.example.test:${outside}/bank/save', { method: 'POST', body: '{}' }).then(function () { return 'sent'; }, function () { return 'failed'; });
+  };
   window.socketState = 'connecting';
   try {
     var socket = new WebSocket('ws://live.example.test:${outside}/ticks');
@@ -214,6 +227,7 @@ async function pressUpdate(browser, base, rules = []) {
     await page.click("#update");
     await page.waitForFunction(() => !/Updating/.test(document.getElementById("status").textContent) && document.getElementById("status").textContent !== "");
     await page.waitForTimeout(300);
+    const posted = await page.evaluate(() => window.postOutside());
     const shown = await page.evaluate(() => ({
       rate: document.getElementById("rate").textContent,
       status: document.getElementById("status").textContent,
@@ -221,6 +235,7 @@ async function pressUpdate(browser, base, rules = []) {
       picture: document.getElementById("pic").naturalWidth,
       socket: window.socketState,
     }));
+    shown.posted = posted;
     await control.dispose();
     return shown;
   } finally {
@@ -228,7 +243,7 @@ async function pressUpdate(browser, base, rules = []) {
   }
 }
 
-needsProject("in a real browser, a press that fetches a rate from other hosts shows the page's own failure, and nothing leaves; pictures and scripts from a CDN still load", async () => {
+needsProject("in a real browser, a press that fetches a rate from another host shows the live rate; a post or a socket to it never leaves; pictures and scripts from a CDN load", async () => {
   const require = createRequire(path.join(PROJECT, "package.json"));
   const { chromium } = require("playwright");
   const net = await servers();
@@ -237,12 +252,13 @@ needsProject("in a real browser, a press that fetches a rate from other hosts sh
   const browser = await chromium.launch({ args: ["--host-resolver-rules=MAP *.example.test 127.0.0.1"] });
   try {
     const shown = await pressUpdate(browser, net.base);
-    assert.equal(shown.status, "Could not get a rate right now. The saved rate stays in use.", "the page's own failure");
-    assert.equal(shown.rate, "Now 41.62 ₴ per $, from your budget file.", "the seed's rate, not the live one");
+    assert.equal(shown.status, "Updated.");
+    assert.equal(shown.rate, "Now 45.45 ₴ per $, from monobank.", "the outside service's answer, as a person sees it");
     assert.equal(shown.lib, "script ran", "a CDN script still loads");
     assert.equal(shown.picture, 10, "a CDN picture still loads");
+    assert.equal(shown.posted, "failed", "a post to another host fails as offline");
     assert.notEqual(shown.socket, "open", "a live socket to another host never opens");
-    assert.deepEqual(net.outsideSeen.sort(), ["cdn.example.test GET /lib.js", "cdn.example.test GET /pic.svg"], "only the script and the picture left the machine's app");
+    assert.deepEqual(net.outsideSeen.sort(), ["cdn.example.test GET /lib.js", "cdn.example.test GET /pic.svg", "rates.example.test GET /bank/currency"], "only reads left the machine's app");
   } finally {
     await browser.close();
     net.close();
@@ -279,7 +295,8 @@ needsProject("in a real browser, a host the settings allow is read as before", a
       assert.equal(shown.status, "Updated.");
       assert.equal(shown.rate, "Now 45.45 ₴ per $, from monobank.", "the allowed host's answer");
       assert.ok(net.outsideSeen.includes("rates.example.test GET /bank/currency"), net.outsideSeen.join(", "));
-      assert.ok(!net.outsideSeen.some((line) => /usd\.json|UPGRADE/.test(line)), "hosts not named stay refused");
+      assert.ok(!net.outsideSeen.includes("rates.example.test POST /bank/save"), "a write to a named host is still held by the write guard");
+      assert.ok(!net.outsideSeen.some((line) => /UPGRADE/.test(line)), "a socket to a host not named stays refused");
     });
   } finally {
     await browser.close();

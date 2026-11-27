@@ -32,7 +32,7 @@ with the cause and the fix in a few lines; a project cannot meet those.
 58. The explorer says a page never finished loading
 63. A canvas that fails its check after the explorer ran
 64. A snap that runs a command nobody here wrote: settings.prepare
-65. A press that loads nothing, or shows its offline state: data from another host
+65. A press that loads nothing, or shows its offline state: a request to another host
 66. A press that does nothing on an app that saves over its socket
 67. Open lands on the app's failure after a press that saves, or what was pressed on the opened page changed real data
 68. A frame the explorer found fails on its next photograph
@@ -416,25 +416,27 @@ cloned repository can change the command.
 cloned project, as you would read a script in its `package.json`. A command you do not recognize is taken out or replaced with
 the project's own build before anything runs.
 
-## 65. A press that loads nothing, or shows its offline state: data from another host
+## 65. A press that loads nothing, or shows its offline state: a request to another host
 
-**Symptom.** A frame shows the app's own failure ("Could not get a rate right now", an empty feed, a retry button) where a
-person's browser shows live data, and the run prints `refused data from another host (GET api.example.com/...)`.
+**Symptom.** A frame shows the app's own failure (a save that failed, a live feed that never connects, a retry button) where a
+person's browser works, and the run prints `refused a request to another host (POST api.example.com/...)`.
 
-**Why.** In the browser runs (explore, capture, the check, the Design System) and on Open in a person's own browser, a fetch,
-an XHR, an event stream or a socket to a host that is not the app's (`appUrl`), another app in `apps` or this machine is
-answered by the canvas and never sent, whatever the canvas says about writes (a canvas with `{ writes: "allow" }` too): a live
-answer (an exchange rate, a feed) would put that moment's data into every frame after it, and the press that asked would reach
-a third party. Pictures, fonts, scripts and styles from a CDN still load; data fetched from the same CDN does not. On Open the
-page's console names each refused host once.
+**Why.** Reads from other hosts pass: in the browser runs (explore, capture, the check, the Design System) and on Open in a
+person's own browser, a GET, HEAD or OPTIONS fetch or XHR and an event stream reach outside services (a chart's data, an
+exchange rate), so the frames show the content a person sees, as it is at that moment. Anything else sent to a host that is
+not the app's (`appUrl`), another app in `apps` or this machine (a POST or other write, a beacon, a socket) is answered by the
+canvas and never sent, whatever the canvas says about writes (a canvas with `{ writes: "allow" }` too), so a capture never
+writes to a third party. Pictures, fonts, scripts and styles from a CDN load as always. On Open the page's console names each
+refused host once.
 
 Not covered: phone runs (iPhone, Android, Flutter). On a phone the app has no address of its own the canvas could tell apart
 from a third party's, so nothing is refused there: the app reads whatever its backend and its SDKs send, and only a frame's own
 network rules answer in its place.
 
-**Fix.** For a state that needs the data, answer it in the frame: `network: [{ answer: "/v1/currencies/usd.json", data: {...} }]`.
-For an app whose own backend lives on another host (a staging API, a hosted database), list that host in
-`design-canvas/settings.json`: `"allowReads": ["api.staging.example.com"]`. Writes to it stay blocked either way.
+**Fix.** For a frame that must show fixed data instead of today's, answer it in the frame:
+`network: [{ answer: "/v1/currencies/usd.json", data: {...} }]`. For an app whose own backend lives on another host (a staging
+API, a hosted database, a GraphQL endpoint read by POST, a live socket), list that host in `design-canvas/settings.json`:
+`"allowReads": ["api.staging.example.com"]`. Writes to it stay blocked either way.
 
 ## 66. A press that does nothing on an app that saves over its socket
 

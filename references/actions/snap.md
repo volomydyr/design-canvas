@@ -6,8 +6,10 @@ For: every canvas, one per page, from nothing or again; `--routes` narrows it to
 
 Before:
 - A new canvas starts with one plain design question in chat, naming no time: the whole product, or one part (a page, a flow)?
-- One canvas per page, named as the app names it; several share one only when asked (`--together`). The reviewer's own app
-  must be running: the check proves Open there, and without it the last line is `NOT READY`.
+  The whole app or most of it, in any words: the same message also asks, with the question tool when there is one, whether to build the Design System too,
+  with its `--estimate` time, why (new pages built from the app's own parts come out better) and yes recommended; a yes is `--system-scope all` (SKILL.md, "The Design System canvas").
+- One canvas per page, named as the app names it; several share one only when asked (`--together`); on an app with a main
+  navigation a whole-app run makes one per destination plus First run. The reviewer's own app must be running: the check proves Open there, and without it the last line is `NOT READY`.
 - Slow machines, missing data, a narrow ask or a part reached by presses (a drawer behind a shutter, an editor that opens only as a dialog over another page) are `--routes` (a route keeps its query, so a pin that opens the part is a page of its own) and the explorer's flags, given to snap: `--start`, `--ready`, `--anchor`, `--skip`, `--depth`, `--presses`, `--per-page`, `--load-seconds`.
 - A page that works only on the dev server: `"captureFrom": "dev"` in settings.json (`--reuse --port` for one run), nothing built,
   4 lanes; `buildEnv` never turns development-only code on. A dev server started for the canvas logs into `design-canvas/rounds/`.
@@ -25,9 +27,8 @@ Right after:
 - When the explorer reached too little (a first-visit popup covering the page), fix what blocked it in `dismiss.json` and run
   snap again. Never declare its states by hand instead. The last lines count frames declared by hand and added by exploring,
   with the last run's: a jump the reviewer did not ask for is narrowed with the explorer's flags, never by hand.
-- The Design System is built only when the reviewer asks for one. Then ask its scope once, the one plain question with
-  `system-generate.mjs --estimate`'s numbers, and run `--system-scope canvas` or `--system-scope all`.
-- Hand over: `Canvas ready: <link>`, what is on it in design terms, the design decisions left, and states that could not
+- Hand over: `Canvas ready: <link>`, one link: the canvas list (`/design-canvas`) when the project holds more than one canvas,
+  else that canvas (snap's closing link line); what is on it in design terms, the design decisions left, and states that could not
   be reached, said once in design words. Then start `wait-handoff.mjs --canvas <slug>` in the background (a `next:` line above
   the verdict prints it for each canvas no waiter listens to yet), unless the canvas mod listens in this session.
 

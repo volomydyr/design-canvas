@@ -7,6 +7,8 @@
  * reviewer's page from this record (`tool/server/app.mjs`) until the next round passes.
  *
  *   where     `design-canvas/rounds/_passed/<slug>/`: `index.json` and `blobs/`. `_passed` can never be a canvas's slug.
+ *   a run     a snap run records the finished canvases that never passed before it writes anything, and marks itself under way in
+ *             `_passed/_runs/<pid>.json` until it ends; meanwhile nothing is adopted from its half-written files (`settleBeforeRun`).
  *   index     `{ at, declaration, files: { <path under design-canvas/>: <sha256> }, comments: { comments, waiting } | null }`:
  *             the canvas's entry of the screen list as the server would load it; every file under the folders the canvas owns
  *             (`ownedRoots`), each by the hash of its bytes; the review file's records and queue as they were.
@@ -22,8 +24,9 @@
  *             the agent's questions in a note's box reach the page at once. Only what the agent's round wrote into it is held back
  *             until the round passes (`heldComments`).
  *
- * A canvas's home page covers (`shots/<slug>/cover-*.png`, canvas-cover.mjs) are no part of a record: a pass takes them again from
- * the round it just recorded, for the canvases whose screens changed (`passRound`), and they are read as they are on disk.
+ * A canvas's home page covers (`shots/<slug>/cover-*.png`, canvas-cover.mjs) are no part of a record: a pass takes them from
+ * the round it just recorded, for every passed canvas whose cover is missing or older than its screens (`coversDue`), and they are
+ * read as they are on disk.
  *
  * The Design System and its Cleanup tab are recorded under `design-system`, with every pass of any canvas, since their pictures
  * are photographed inside other canvases' rounds and by a standalone Design System capture.
@@ -149,6 +152,12 @@ export function recordPassed(canvasDir, slug, { declaration = null, at = new Dat
     files,
     comments: reviewOf(canvasDir, slug),
   };
+  /* When its screens last changed, which a cover must not be older than (`coversDue`). */
+  const before = readPassed(canvasDir, slug);
+  /* In fractional milliseconds as well, since a cover can be written within the same millisecond. */
+  const changed = screensChanged(before, index, slug);
+  index.changedAt = changed ? index.at : (before.changedAt ?? before.at ?? index.at);
+  index.changedMs = changed ? performance.timeOrigin + performance.now() : (before.changedMs ?? Date.parse(index.changedAt));
   writeAtomically(indexOf(canvasDir, slug), `${JSON.stringify(index)}\n`);
   /* Only once the new index is in place: a blob the old one named is never removed while the old one could still be read. */
   const named = new Set(Object.values(files));
@@ -169,9 +178,11 @@ export function readPassed(canvasDir, slug) {
 
 /**
  * Why a canvas's work is not a passed round now, or null when it is: its newest round did not pass (`round.mjs` keeps `open` in
- * it until it does), its last snap run never ended ready, or a frame's last capture failed (no ready line is given while one did).
+ * it until it does), its last snap run never ended ready, a frame's last capture failed (no ready line is given while one did),
+ * or another snap run is under way on the project (`runUnderWay`), whose half-written files are no finished work.
  */
 export function unfinishedRound(canvasDir, slug, { declared = null } = {}) {
+  if (runUnderWay(canvasDir) !== null) return "a snap run is under way";
   const rounds = path.join(canvasDir, "rounds", slug);
   try {
     const newest = readdirSync(rounds, { withFileTypes: true })
@@ -186,6 +197,9 @@ export function unfinishedRound(canvasDir, slug, { declared = null } = {}) {
   try {
     const snap = JSON.parse(readFileSync(path.join(canvasDir, "generated", `${slug}.snap.json`), "utf8"));
     if (snap && snap.ready !== true) return "its last snap run did not end ready";
+    /* A record that names the whole run's outcome (`runReady`) passes only when that run ended ready: a canvas whose own check
+       passed inside a run that failed, or was cut, is no finished round. A record from before the field existed says nothing. */
+    if (snap && Object.hasOwn(snap, "runReady") && snap.runReady !== true) return "the snap run that made it did not end ready";
   } catch {
     /* Never built by snap. */
   }
@@ -203,8 +217,8 @@ export function unfinishedRound(canvasDir, slug, { declared = null } = {}) {
  * Records every canvas `slugs` names as passed, and the Design System with them: the tool that gives the ready line calls it just
  * before. `load` reads the screen list (`loadDeclarations`); a list that cannot be read records nothing, so the canvas stays as its
  * last passed round left it. `ifFinished` (the waiter, which ends the work without a ready line of its own) records a canvas only
- * when its work is a passed round (`unfinishedRound`). Once recorded, the canvases whose screens changed (`screensChanged`) get
- * their home page covers taken again from the running canvas server (`coversOf`); `covers: false` takes none, and a function
+ * when its work is a passed round (`unfinishedRound`). Once recorded, every passed canvas of the project whose cover is missing or
+ * older than its screens (`coversDue`) gets its home page covers taken from the running canvas server (`coversOf`); `covers: false` takes none, and a function
  * stands in for `takeCovers` in a test. A round that is not recorded takes no cover. Never throws: returns the lines to print when
  * something was not recorded or a cover was not taken; neither ever fails the round.
  */
@@ -212,9 +226,7 @@ export async function passRound({ canvasDir, slugs, load = null, ifFinished = fa
   const lines = [];
   let registry = null;
   try {
-    const loader = load ?? (await import("./declarations.mjs")).loadDeclarations;
-    const { registryOf } = await import("./server/declaration.mjs");
-    registry = registryOf(await loader(canvasDir));
+    registry = await registryNow(canvasDir, load);
   } catch (error) {
     return [`the passed round could not be recorded for the reviewer's page (the screen list did not load: ${String(error?.message ?? error).split("\n")[0]}), so it still shows the round before`];
   }
@@ -227,19 +239,90 @@ export async function passRound({ canvasDir, slugs, load = null, ifFinished = fa
     const open = named.map((slug) => [slug, unfinishedRound(canvasDir, slug, { declared: frameIds(registry[slug]) }) ?? unpictured(slug)]).filter(([, why]) => why);
     if (open.length > 0) return open.map(([slug, why]) => `the reviewer's page keeps the last passed round of ${slug}: ${why}`);
   }
-  const changed = [];
   for (const slug of [...new Set([...named, SYSTEM_SLUG])]) {
-    const before = readPassed(canvasDir, slug);
     try {
       recordPassed(canvasDir, slug, { declaration: registry[slug] ?? null });
     } catch (error) {
       lines.push(`the passed round of ${slug} could not be recorded for the reviewer's page (${String(error?.message ?? error).split("\n")[0]}), so it still shows the round before`);
-      continue;
     }
-    if (slug !== SYSTEM_SLUG && screensChanged(before, readPassed(canvasDir, slug), slug)) changed.push(slug);
   }
-  if (covers && changed.length > 0) lines.push(...(await coversOf(canvasDir, changed, covers === true ? null : covers)));
+  /* Every passed canvas of the project whose cover is missing or older than its screens, not only the ones this pass changed: a
+     canvas first recorded without a cover (no canvas server was running then) gets one now. */
+  const due = coversDue(canvasDir, [...new Set([...Object.keys(registry), ...named])]);
+  if (covers && due.length > 0) lines.push(...(await coversOf(canvasDir, due, covers === true ? null : covers)));
   return lines;
+}
+
+/** The screen list as the server would load it, slug to entry (`loadDeclarations`, `registryOf`); `load` stands in for the loader. */
+async function registryNow(canvasDir, load = null) {
+  const loader = load ?? (await import("./declarations.mjs")).loadDeclarations;
+  const { registryOf } = await import("./server/declaration.mjs");
+  return registryOf(await loader(canvasDir));
+}
+
+/* ------------------------------------------------------------------ a run under way */
+
+/*
+ * A snap run rewrites a canvas's screen list long before its verdict: the explorer writes its output after every page visit, so
+ * early in a run the list can hold one page of many. So a run first records every canvas whose files are finished work and that
+ * never passed (`settleBeforeRun`), and from then on, until it ends, keeps one file here named by its process id: while a live
+ * run's file is here, no other process adopts a canvas or records one as finished from the files on disk (`unfinishedRound`).
+ * A file whose process is gone (a run that was killed) counts for nothing and is removed by the next run.
+ */
+const runsDir = (canvasDir) => path.join(passedDir(canvasDir), "_runs");
+const RUN_FILE = /^(\d+)\.json$/;
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+/** The process id of a live run under way on this project other than `self`, or null. */
+export function runUnderWay(canvasDir, { self = process.pid, alive = processAlive } = {}) {
+  let names = [];
+  try {
+    names = readdirSync(runsDir(canvasDir));
+  } catch {
+    return null;
+  }
+  for (const name of names) {
+    const pid = Number(RUN_FILE.exec(name)?.[1]);
+    if (Number.isSafeInteger(pid) && pid > 0 && pid !== self && alive(pid)) return pid;
+  }
+  return null;
+}
+
+/**
+ * Called by a run before it writes anything: records as passed each canvas of the screen list with no passed round whose files
+ * are finished work (`adoptUnpassed`), so the reviewer's page keeps showing it while the run rewrites its files, then marks the run
+ * under way. Returns `end`, which removes the mark (the run calls it as it exits), and the slugs adopted. Never throws: a screen
+ * list that cannot be read adopts nothing, and the mark is still made.
+ */
+export async function settleBeforeRun({ canvasDir, load = null, pid = process.pid, alive = processAlive }) {
+  let adopted = [];
+  try {
+    adopted = adoptUnpassed(canvasDir, await registryNow(canvasDir, load));
+  } catch {
+    /* No screen list yet (a first run) or one that does not load: nothing finished to keep. */
+  }
+  const dir = runsDir(canvasDir);
+  const mine = path.join(dir, `${pid}.json`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    for (const name of readdirSync(dir)) {
+      const other = Number(RUN_FILE.exec(name)?.[1]);
+      if (!RUN_FILE.test(name) || (other !== pid && !alive(other))) rmSync(path.join(dir, name), { force: true });
+    }
+    writeAtomically(mine, `${JSON.stringify({ pid, at: new Date().toISOString() })}\n`);
+  } catch {
+    /* Not marked: the run goes on, as before this mark existed. */
+  }
+  const end = () => rmSync(mine, { force: true });
+  return { adopted, end };
 }
 
 /**
@@ -303,8 +386,8 @@ async function runningCanvasBase(canvasDir) {
 }
 
 /**
- * Takes the covers of `slugs`, the canvases whose screens the round that just passed changed, once that round is what the
- * server serves. `take` stands in for `takeCovers` (canvas-cover.mjs) in a test. Never throws: a cover not taken keeps the one
+ * Takes the covers of `slugs`, the passed canvases whose cover is missing or older than their screens (`coversDue`), once the
+ * round that just passed is what the server serves. `take` stands in for `takeCovers` (canvas-cover.mjs) in a test. Never throws: a cover not taken keeps the one
  * before, and is said in one line.
  */
 async function coversOf(canvasDir, slugs, take = null) {
@@ -321,6 +404,65 @@ async function coversOf(canvasDir, slugs, take = null) {
     return (result?.failed ?? []).map((one) => `cover not taken for ${one.slug} (${one.why}), so the home page keeps the cover from before`);
   } catch (error) {
     return [`cover not taken for ${slugs.join(", ")} (${String(error?.message ?? error).split("\n")[0]}), so the home page keeps the cover from before`];
+  }
+}
+
+const COVER_FILES = ["cover-dark.png", "cover-light.png"];
+
+/**
+ * The canvases of `slugs` with a passed round whose home page cover is missing (either theme) or older than the last time its
+ * screens changed (`changedAt` in its record, its `at` for a record from before that field). The Design System has no cover.
+ */
+export function coversDue(canvasDir, slugs) {
+  const due = [];
+  for (const slug of slugs ?? []) {
+    if (!SLUG.test(slug) || slug === SYSTEM_SLUG) continue;
+    const index = readPassed(canvasDir, slug);
+    if (!index?.declaration) continue;
+    const since = typeof index.changedMs === "number" ? index.changedMs : Date.parse(index.changedAt ?? index.at ?? "");
+    const stale = COVER_FILES.some((name) => {
+      try {
+        const at = statSync(path.join(canvasDir, "shots", slug, name)).mtimeMs;
+        return Number.isFinite(since) && at < since;
+      } catch {
+        return true;
+      }
+    });
+    if (stale) due.push(slug);
+  }
+  return due;
+}
+
+/* ------------------------------------------------------------------ a snap run's progress, for the mod's one row */
+
+/**
+ * One snap run's progress across all its canvases, which the mod draws as one row (`hooks/canvas-mod.tsx`):
+ * `rounds/_passed/snap-run.json`, `{ pid, startedAt, endedAt, ready, label, done, total, canvases: [{ slug, title }] }`. `label`
+ * is in design words; `done` never reaches `total` before the run ends; `endedAt` and `ready` are written as the run exits.
+ */
+export const runProgressFile = (canvasDir) => path.join(passedDir(canvasDir), "snap-run.json");
+
+export function readRunProgress(canvasDir) {
+  try {
+    const record = JSON.parse(readFileSync(runProgressFile(canvasDir), "utf8"));
+    return record && typeof record === "object" ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Merges `fields` into this run's progress record; `fresh` starts a new one. Never throws. */
+export function reportRunProgress(canvasDir, fields, { fresh = false, pid = process.pid } = {}) {
+  try {
+    const was = fresh ? null : readRunProgress(canvasDir);
+    const base = was && was.pid === pid ? was : { pid, startedAt: new Date().toISOString(), endedAt: null, ready: null, label: null, canvases: [] };
+    const next = { ...base, ...fields };
+    if (Number.isInteger(next.total) && next.endedAt === null) next.done = Math.max(0, Math.min(next.done ?? 0, next.total - 1));
+    mkdirSync(passedDir(canvasDir), { recursive: true });
+    writeAtomically(runProgressFile(canvasDir), `${JSON.stringify(next)}\n`);
+    return next;
+  } catch {
+    return null;
   }
 }
 

@@ -67,9 +67,23 @@ describe("the journey rule", () => {
     expect(new Set(allScreens(PAGES).map((one) => one.view))).toEqual(new Set(["kinds"]));
     expect(openingDevice(PAGES)).toBe(openingDevice(marked(PAGES)));
     expect(openingDevice(PAGES)).toBe("phone");
-    /* With a desktop set beside them, no list is followed on the phone, so the canvas opens on its first device, as marked. */
+    /* A phone app's one desktop page beside them: the canvas opens where most of its screens are, the phone, as marked. */
     expect(openingDevice(withDesktopNotice(PAGES))).toBe(openingDevice(marked(withDesktopNotice(PAGES))));
-    expect(openingDevice(withDesktopNotice(PAGES))).toBe("desktop");
+    expect(openingDevice(withDesktopNotice(PAGES))).toBe("phone");
+  });
+
+  it("opens on the device that holds most of the screens; on a tie, the first in the switch's order", () => {
+    const of = (screens: CanvasScreen[]): CanvasDeclaration => ({ title: "t", note: "n", viewport: { w: 1440, h: 900 }, flows: [{ id: "f", title: "f", note: "n", edges: [], screens }] });
+    const phones = (count: number) => Array.from({ length: count }, (_, at) => screen(`p${at}`, { device: "phone" }));
+    const desktops = (count: number) => Array.from({ length: count }, (_, at) => screen(`d${at}`));
+    /* A desktop journey beside many phone screens: still the phone, since it holds most of them. */
+    const journey: CanvasDeclaration = { ...of(phones(5)), flows: [...of(phones(5)).flows, { id: "j", title: "j", note: "n", screens: desktops(2), edges: [{ from: "d0", to: "d1", label: "Presses Next" }] }] };
+    expect(openingDevice(journey)).toBe("phone");
+    expect(openingDevice(of([...desktops(3), ...phones(2)]))).toBe("desktop");
+    expect(openingDevice(of([...desktops(2), ...phones(2)]))).toBe("desktop");
+    expect(openingDevice(of([...phones(2), screen("t0", { device: "tablet" }), screen("t1", { device: "tablet" })]))).toBe("tablet");
+    expect(openingDevice(of([screen("e0", { explain: "Why" }), screen("e1", { explain: "Why" }), ...phones(1)]))).toBe("phone");
+    expect(openingDevice(of([]))).toBe("desktop");
   });
 
   it("draws a journey on a device where its part has no edges, judged by the whole declaration", () => {

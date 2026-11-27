@@ -61,6 +61,7 @@ it reaches the chat.
 - **While working:** an occasional progress line in design terms ("3 of 6 sections ready"), never a step of the setup (a
   config line, a server, an address, a flag).
 - **When done:** `Canvas ready: <link>`, what is on it in design terms, and the design decisions left for the reviewer.
+  With more than one canvas in the project the link is the canvas list, never one canvas's ("7. Hand it over").
 - **Never in chat:** file names and paths, config and settings lines, commands and their flags, servers and ports, logins
   and passwords (not even a guessed default), file counts, frames out of date, rebuilds, the skill's checks or refusals,
   messages between sessions, how pictures are taken.
@@ -104,8 +105,8 @@ unfinished.
 
 It installs what is missing, declares each canvas once (`project/canvases/<slug>.ts`, reading its page of the explorer's
 output), builds the app on its own port (its first line names the server it photographs and why), explores every page and every state a person can press to (with each page's
-loading, empty and failed data; two presses deep from each page unless `--depth` says, twelve for a one-page app outside Next), captures every frame, checks the canvas, serves the canvas and prints its link. The Design
-System is not part of it unless the reviewer asked for one (`--system-scope`, in "The Design System's scope" below). The check proves Open in the reviewer's own app, where the Open
+loading, empty and failed data; two presses deep from each page unless `--depth` says, twelve for a one-page app outside Next), captures every frame, checks the canvas, serves the canvas and prints the one link to hand over. The Design
+System is part of it as "When the Design System is built" (below) says. The check proves Open in the reviewer's own app, where the Open
 button lands, on every frame not yet proved there, so that app must be running; without it the last line is `NOT READY`
 and says so. The last line is `READY FOR REVIEW` only when every check passes. A later run redoes only what changed; `--all`
 redoes everything; a run stopped before its end is named as interrupted at the next start, which runs it again. Without `--routes` it covers the whole product; `--routes` narrows it to one part, and every address it
@@ -153,7 +154,8 @@ named in a note: the app shows something else there on another visit, so that pa
 **Before a new canvas, ask.** Building a canvas that does not exist yet starts with one plain design question in chat: the
 whole product, or one part (a flow, a page, an idea to explore)? A canvas that already exists is not asked about again.
 When the request already names the screens, the canvas covers those screens and nothing is asked.
-The question names no time, and no later message gives a duration a tool has not printed: how long a capture takes is not
+When the request or the answer is the whole product or a large part of it, the Design System question goes with it
+("When the Design System is built"). The canvas question names no time, and no later message gives a duration a tool has not printed: how long a capture takes is not
 known until snap has run on this machine.
 
 **Every capability is on the canvas from the start.** What is built shows its content; what is built only on request stays
@@ -168,6 +170,11 @@ picture), a shortcut to the same screen on another device, part chips, reference
 `--together --canvas <slug>`. Inside a page, a section holds versions of one thing: the page itself (at rest, loading,
 empty, failed, a choice made, another tab), then each dialog, menu or panel shown two or more times, then the page's other
 dialogs, menus and tooltips as sets. Name a part of a page "<Page>: <part>" ("Item Details: Size"): its section is drawn right after the page's own. The check's closing notes name a section of hand-written frames that mixes several things each shown two or more times, with what to split it into.
+
+**A whole-app run on an app with a main navigation** (a tab bar, a sidebar) makes one canvas per destination of that
+navigation, named as the navigation names it, holding that destination's states and what opens from it, plus one First run
+canvas for what a new person sees before the app proper. The project then holds several canvases, so the hand-over gives the
+canvas list.
 
 **Every canvas starts from this command.** The hook refuses a new canvas file written by hand, and the preflight refuses one
 before its first picture. Slow machines, missing data or a narrow ask are `--routes` and the explorer's `--start` and
@@ -289,6 +296,16 @@ engine (Playwright's WebKit), at the size of the first window its Tauri config d
 install downloads Safari's engine for such a project once (about 80 MB). `"browserEngine": "chromium"` or `"webkit"` in
 settings.json overrides the choice. Impeccable's detector reads pages through Chromium, so it does not run on a Tauri app's look
 step, and the option check stays in Chromium.
+
+Everything a canvas starts from comes from this project: its own files, its own tests and fixtures, and the reviewer's words.
+Never read other folders on the machine (other copies of the app, other projects' canvases or settings) to set it up, and
+never copy anything from them: the reviewer's own run has none of them.
+
+The sample data is the fullest realistic data the project's own files give: when its tests, fixtures or seeds build a used
+product (records, history, finished periods, some limits passed), the canvas starts from that, with every value the page
+would otherwise fetch on each load (a rate, a last-sync time) stored in it. A starter or empty state is never the sample; the
+explorer reaches the empty states on its own paths (a first run, a cleared list). Nothing about the data is asked, and no
+second set of the same screens with other data is offered.
 
 A dev server you start for the canvas writes its log into `design-canvas/rounds/` (for example
 `npm run dev -- -p <port> > design-canvas/rounds/dev.log 2>&1`), which git never sees; a log in the project folder is a new
@@ -538,8 +555,22 @@ preflight.
 
 ### 7. Hand it over
 
-`Canvas ready: <link>`, what is on it in design terms, and the design decisions left. States that could not be reached and
+`Canvas ready: <link>`, what is on it in design terms, and the design decisions left. The link is one: when the project holds
+more than one canvas after the run (the Design System counts once built), it is the canvas list (`/design-canvas`), never a
+single canvas's link; with one canvas, that canvas. Snap's closing link line is that link. States that could not be reached and
 surfaces left off are said in design words, once. `references/hard-parts.md` names what this tool has not solved.
+
+A first canvas is one run that ends complete in a few minutes. The moment it ends READY FOR REVIEW, hand it over; never a
+partial canvas, and never a second pass or a "new version" started on your own. Content that could not load (data from
+outside services) is named once in design words in the hand-over, and nothing is taken again unless the reviewer asks.
+
+A run that ends NOT READY or FAIL shows the reviewer nothing: their page keeps what it showed before. Read its failures and fix
+only the input that is the project's to give (a seed, a step, a `dismiss.json` entry, a setting), then run once more; the
+reviewer meets only the run that passed, with no word about the one before. Never get past a failure by writing files of your
+own into the project (a server, a script, a copy of the app), by editing `project/flows.ts` or a canvas file to take a canvas
+or a frame out, or by narrowing the run below what was asked. A failure that comes from the skill itself (a capture that
+broke on the app's server, a page the explorer should not have opened) is said in one plain sentence in the hand-over, with
+what the reviewer will not get.
 
 When a canvas is handed over, start the waiter in the background so the reviewer's Hand Off reaches this session (snap and
 round print this command as a `next:` line above their verdict whenever no waiter listens for the canvas):
@@ -556,6 +587,16 @@ the listening record on every canvas of the project while the session is open, t
 soon as the chat is idle and starts the turn itself, and the end of each turn does what starting the waiter did. The
 session's system prompt then says the mod listens; wherever this skill says to start or restart the waiter, skip it. The
 waiter stays the way for a session without the mod (an older Claude Code, or mods turned off).
+
+Before telling the reviewer that the mod listens or that Send to Claude reaches this session, check that a listening record
+on that canvas changed within the last 5 seconds:
+
+```bash
+node -e 'const fs=require("fs"),d=process.argv[1];let on=false;try{on=fs.readdirSync(d).some(f=>/^listening-\d+\.json$/.test(f)&&Date.now()-fs.statSync(d+"/"+f).mtimeMs<5000)}catch{}console.log(on?"listening":"not listening")' design-canvas/rounds/<slug>
+```
+
+"not listening": say plainly that Claude is not listening on this canvas yet, and that a new Claude Code session started in
+the project listens (or start the waiter above). Never say it is on without that record.
 
 A first delivery starts the reviewer at zero marks: their first visit clears the marks collected while it was built, and
 only screens that arrive or change after it are marked new or changed. One edit that reaches more than five screens (a
@@ -699,11 +740,8 @@ files with the Write or Edit tool; the hook refuses them from the shell.
 2. **Ask once, only what was not said**, in one message: whether the directions are a complete redesign (each its own
    structure and its own visual world) or stay consistent with the product's look; and which products the reviewer likes for
    this, or their own reference pictures. Never guess either. Their words decide, written in the map as `"kind"`.
-   **The Design System, only when it would help:** when the new page or the options are assembled from many of the
-   product's existing parts and the project has no Design System canvas yet (or its sets were built before those parts
-   last changed), add one plain question to the same message: build the Design System canvas first, so the options are
-   made of the product's real parts. Never by default, never for a redesign with its own look, and the exploration never
-   waits for it: on a yes it is built in the background (`snap.mjs --system-scope canvas`) while the directions are planned.
+   **The Design System:** when the options are assembled from many of the product's existing parts, its one question goes
+   in this same message, as "When the Design System is built" says.
    **No exploration without reference pictures.** Every direction is built from real reference screens: the reviewer's own
    pictures, or screens found with Mobbin for the products they name. When neither is given, ask for them with the tool's
    own words, `explore-map.mjs --canvas <slug> --ask-references`, end your turn, and plan nothing until they arrive; the
@@ -977,8 +1015,8 @@ Once captured, the round writes one sheet per screen, today beside every option 
 (exit 3): open each sheet with the Read tool, write in `design-canvas/project/explore/<slug>/seen.json` per option what a
 person sees first and how its structure differs from today, then run `explore-map.mjs --canvas <slug> --seen` until
 `ROUND READY FOR REVIEW`. The option check and
-the capture draw the same page: a chart library, stylesheet or font from a CDN loads in both; data from another host needs
-`allowReads`.
+the capture draw the same page: a chart library, stylesheet or font from a CDN loads in both, and so does data read from another
+host; anything else sent there needs `allowReads`.
 
 ### The loop after Hand Off
 
@@ -1122,6 +1160,20 @@ editing the check.
 
 ## The Design System canvas
 
+**When the Design System is built: one question.** When a request covers the whole app or a large part of it, in any words,
+ask one question before the run starts or alongside it, with the question tool when the session has one: build the Design
+System too? Say how long it takes and why it helps (new pages and options built from the app's own parts come out better),
+with building it as the recommended answer. The time is what `system-generate.mjs --estimate` prints; when it has measured
+nothing yet, say the run measures it, never a guessed time. On a yes, run snap with `--system-scope all`: in the same run when
+the answer came before it started, else in a snap of its own right after. An exploration whose options are assembled from
+many of the product's existing parts asks the same question in its step 2 message, never for a redesign with its own look;
+on a yes it is built in the background (`snap.mjs --system-scope canvas --canvas <slug>`) while the directions are planned,
+and the exploration never waits for it. Nothing is asked when the project's Design System was built after its parts last
+changed, when the reviewer asked for one themselves (then only its scope, below), or on a web app drawn on the specimen
+page, where every snap builds it from the code. Without a yes or a request no snap or round builds one or waits on it, and
+a project without one passes every check. A project that has one keeps it (its canvas, the Cleanup tab and the edit guard);
+a snap without `--system-scope` leaves it as last photographed, and so does a review round without `--system`.
+
 **A web app drawn on the specimen page (Next, and any web stack without its own specimen) builds it from its code, on every
 snap.** `system-generate.mjs` (tool/code-system.mjs) inventories every component the code defines: each is a part (one sheet),
 a picture component (one row of the Icons and logos sheet), or left out with its exact reason in the plan and the manifest
@@ -1144,10 +1196,6 @@ parts drawn in one column with one look on two or more screens, named by what th
 the navigation draws it) and names that mislead (a "button" that opens a menu). `--system-scope` is no longer needed there;
 `system-generate.mjs --from-screens` keeps the older choice from what the screens draw. What follows describes the older,
 screen-chosen Design System, which phone apps and plain web apps still use.
-
-**Built only when the reviewer asks for it** (phone apps and plain web apps). No snap or round builds one unasked or waits on
-it, and a project without one passes every check. A project that has one keeps it (its canvas, the Cleanup tab and the edit guard); a snap without
-`--system-scope` leaves it as last photographed, and so does a review round without `--system`.
 
 One per project, `/design-canvas/design-system`, first in the canvas list. It shows **only the shared parts the captured
 screens draw**: every captured frame records which components drew what, and the Design System holds a part of the
@@ -1185,7 +1233,8 @@ part outlined). The states are the column headers along the top; each variant is
   sample, the design files it names), adds new parts, drops removed ones, and runs Cleanup. On iPhone there is no scope to ask:
   run `snap.mjs --system-scope all`.
 
-**The Design System's scope**, asked once, only after the reviewer asks for a Design System. Its estimate is
+**The Design System's scope**, asked once, only when the reviewer asks for a Design System themselves (in chat or with Build
+Design System); after a yes to the question above the scope is already set and nothing more is asked. Its estimate is
 `system-generate.mjs --estimate [--canvas <slug>]` (both scopes' parts and times, measured from what the captured screens
 drew and how long this project's captures took). When it says both scopes hold the same screens (one canvas, or every
 canvas holds the same screens), there is nothing to choose: never ask, run `snap.mjs --system-scope all` and tell the reviewer

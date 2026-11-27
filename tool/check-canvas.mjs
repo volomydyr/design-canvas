@@ -32,7 +32,8 @@
  *                  step that did nothing), and no two states of one option are one picture
  *   open           every Open button lands on its frame's screen: no Open link is written by hand, and each frame captured since
  *                  its last clean visit, or last proved on another app address, is opened on the app and its claims are proved
- *                  there (`live-pass.mjs`: `--only`, `--live-all`). On a phone or tablet app whose driver reads the app's tree,
+ *                  there (`live-pass.mjs`: `--only`, `--live-all`); a frame this run's explorer opened on that address with
+ *                  the same steps, whose picture the capture adopted, counts as proved by it (`exploredProofs`). On a phone or tablet app whose driver reads the app's tree,
  *                  each one is opened on the device instead, and its state and picture are compared with its capture's
  *                  (`deviceOpenPass`); `--live-later` only where the driver reads none (today's React Native canvases)
  * The canvas's own look is not checked here: the skill's design-reference test holds it, not each canvas.
@@ -618,13 +619,14 @@ export function todaySwitchDrawnProblems({ screens, drawn, switches }) {
 }
 
 /**
- * The device the canvas page opens on (`openingDevice` in core/types.ts): the first of desktop, tablet, phone with a screen of a
- * followed flow (a phone-only app's desktop holds only a set to compare, so it opens on the phone), else the first with any screen.
+ * The device the canvas page opens on (`openingDevice` in core/types.ts): the one of desktop, tablet, phone that holds most of the
+ * screens (a phone-only app's desktop holds only the page a desktop visitor meets, so it opens on the phone); on a tie, the first
+ * in that order. Explanation frames are not counted.
  */
 export const openingDevice = (screens) => {
   const order = ["desktop", "tablet", "phone"];
-  const has = (one, followed) => screens.some((screen) => (screen.device ?? "desktop") === one && (!followed || screen.view === "flow" || screen.view === "flowOnly"));
-  return order.find((one) => has(one, true)) ?? order.find((one) => has(one, false)) ?? "desktop";
+  const count = (one) => screens.filter((screen) => screen.view !== "explain" && (screen.device ?? "desktop") === one).length;
+  return order.reduce((best, one) => (count(one) > (best ? count(best) : 0) ? one : best), null) ?? "desktop";
 };
 
 /* The frames of a journey, where two with one picture show one state twice. Exploration options are judged by result 5 instead,
@@ -807,7 +809,7 @@ async function main() {
      where a replayed Open of such a frame goes (`apps` in the page's data, tool/server/app.mjs). */
   fail("open", unknownApps(screens, settings));
   fail("built", drawnFromOtherApp(screens));
-  /* A section of Grouped Screens holds at most a dozen screens (tool/section-cap.mjs). */
+  /* A section of Grouped Screens over a dozen screens splits by state family where it can (tool/section-cap.mjs). */
   fail("built", oversizedSections(screens));
   /* A redesign's canvas hands over with every frame's original said: the same line as the preflight. */
   fail("original switch", unsaidOriginalProblems({ redesign: served.redesign, explorations: served.explorations, screens }));
@@ -1001,6 +1003,40 @@ async function main() {
   });
   fail("open", choice.unknown.map((id) => `--only names "${id}", which is no screen on this canvas`));
   for (const id of choice.unopenable) notes.push(`--only names "${id}", which has no Open destination to visit (an explanation or preserved history)`);
+  /* A frame the explorer opened on this very address with the same steps, whose picture the capture adopted, is proved by that
+     visit (`exploredProofs`); only frames owed for a change, never under --only or --live-all, and only in a browser. */
+  let exploredIds = [];
+  if (choice.mode === "changed" && !systemCanvas && !deviceProof && base && choice.visit.length > 0) {
+    const { readHandOver } = await import("./shoot.mjs");
+    const handOver = readHandOver(CANVAS_DIR);
+    let explored = null;
+    try {
+      explored = JSON.parse(readFileSync(path.join(CANVAS_DIR, "generated", `${canvasSlug}.json`), "utf8"));
+    } catch {
+      explored = null;
+    }
+    const exploredFrames = new Map((explored?.flows ?? []).flatMap((flow) => (flow?.screens ?? []).filter((one) => typeof one?.id === "string").map((one) => [one.id, one])));
+    const openOf = live.readOpenOf(CANVAS_DIR, canvasSlug);
+    const shotById = new Map(shots.map((shot) => [shot.screenId, shot]));
+    const split = live.exploredProofs(choice.visit, {
+      of: (screen) => ({
+        shot: shotById.get(screen.id),
+        hand: handOver.get(screen.id) ?? (screen.repeats ? handOver.get(screen.repeats) : undefined),
+        exploredFrame: exploredFrames.get(screen.id),
+        exploredAppUrl: explored?.appUrl ?? null,
+        appUrl: settings.appUrl ?? null,
+        base,
+        openOf: openOf.get(screen.id),
+        network: canvasNetwork,
+        forbid,
+        films,
+      }),
+    });
+    exploredIds = split.proven;
+    choice.visit = split.visit;
+    choice.explored = split.proven.length;
+    choice.samples = split.proven.length > 0 ? split.samples : [];
+  }
 
   const dismissed = new Map();
   const forbidHits = new Set();
@@ -1357,6 +1393,8 @@ async function main() {
       if (!systemCanvas) {
         try {
           markProven(CANVAS_DIR, canvasSlug, clean, { declared: new Set(allScreens.map((one) => one.id)), address: proofAddress, how: howNow });
+          /* Recorded only once every sample's own visit passed: a broken Open path leaves them all owed. */
+          if (exploredIds.length > 0 && choice.samples.every((id) => clean.includes(id))) markProven(CANVAS_DIR, canvasSlug, exploredIds, { address: proofAddress, how: live.exploredKind(howNow) });
         } catch (error) {
           notes.push(`could not record which frames passed their live visit (${String(error?.message ?? error).split("\n")[0]}): the next run may open them again`);
         }

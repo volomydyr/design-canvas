@@ -1,0 +1,6305 @@
+{
+  "generatedAt": "2026-11-27T17:51:44.886Z",
+  "appUrl": "http://localhost:8780",
+  "pages": [
+    "/"
+  ],
+  "devices": {
+    "phone": {
+      "w": 390,
+      "h": 844
+    }
+  },
+  "scope": {
+    "routes": null,
+    "flags": []
+  },
+  "kinds": [
+    {
+      "id": "Piggy",
+      "whatBelongs": "The states of Piggy"
+    }
+  ],
+  "flows": [
+    {
+      "id": "page-home",
+      "title": "Piggy",
+      "note": "What / shows and what pressing its controls opens",
+      "screens": [
+        {
+          "id": "home",
+          "label": "Piggy",
+          "note": "The page at /",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "expect": [
+            "Piggy is made for phones",
+            "Open this page on your phone to start"
+          ],
+          "steps": [],
+          "fullPage": true,
+          "appName": "Piggy",
+          "source": [
+            "public/index.html"
+          ]
+        },
+        {
+          "id": "home--phone",
+          "label": "Piggy",
+          "note": "The page at /",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "expect": [
+            "Piggy",
+            "Every dollar gets a category."
+          ],
+          "steps": [],
+          "fullPage": true,
+          "appName": "Piggy",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone",
+          "twin": "home"
+        },
+        {
+          "id": "home-load-my-budget--phone",
+          "label": "Load my budget",
+          "note": "After pressing Load my budget",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Load my budget",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "That does not look like a Piggy budget or backup."
+          ],
+          "fullPage": true,
+          "group": "Every dollar gets a category.",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-or-start-with-example-categories--phone",
+          "label": "Or start with example categories",
+          "note": "After pressing Or start with example categories",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Friday, 27 November, 4 days left",
+            "GETTING STARTED"
+          ],
+          "fleeting": true,
+          "notice": "Example categories added",
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-income--phone",
+          "label": "Income",
+          "note": "After pressing Add your first income",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Income",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Add your first income",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Income",
+            "Main income"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-groceries-example--phone",
+          "label": "Groceries (example)",
+          "note": "After pressing 🛒 Groceries (example) $0 $300 a month left",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "$0 left this month of $300"
+          ],
+          "tab": "Budget",
+          "group": "Everyday spending",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-eating-out-example--phone",
+          "label": "Eating out (example)",
+          "note": "After pressing ☕ Eating out (example) $0 $100 a month left",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Eating out (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(2)"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "$0 left this month of $100"
+          ],
+          "tab": "Budget",
+          "group": "Everyday spending",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-rent-example--phone",
+          "label": "Rent (example)",
+          "note": "After pressing 🔑 Rent (example) $0 $500 a month to pay",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Rent (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(3) > div:nth-of-type(2) > button"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "$ USD"
+          ],
+          "tab": "Budget",
+          "group": "Once a month",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-vacation-example--phone",
+          "label": "Vacation (example)",
+          "note": "After pressing ✈️ Vacation (example) $0 $100 a month",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Vacation (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "$ USD"
+          ],
+          "tab": "Budget",
+          "group": "Set aside",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-savings-example--phone",
+          "label": "Savings (example)",
+          "note": "After pressing 🏢 Savings (example) $0 Gets what is left",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Savings (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "SAVED SO FAR"
+          ],
+          "tab": "Budget",
+          "group": "Goal",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-categories--phone",
+          "label": "Categories",
+          "note": "After pressing Edit categories",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Categories",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Categories",
+            "Done"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-settings--phone",
+          "label": "Settings",
+          "note": "After pressing Settings",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Settings",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "Done"
+          ],
+          "tab": "Budget",
+          "frame": true,
+          "group": "Piggy",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-history--phone",
+          "label": "History",
+          "note": "After pressing History",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "tab",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            }
+          ],
+          "expect": [
+            "Nothing yet",
+            "What you spend and get back will show up here."
+          ],
+          "notice": "Example categories added",
+          "tab": "History",
+          "frame": true,
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-trends--phone",
+          "label": "Trends",
+          "note": "After pressing Trends",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "tab",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Trends",
+              "role": "tab"
+            }
+          ],
+          "expect": [
+            "📊"
+          ],
+          "notice": "Example categories added",
+          "tab": "Trends",
+          "frame": true,
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-add-spending--phone",
+          "label": "Add spending",
+          "note": "After pressing Spend",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Add spending",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Spend",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Add spending",
+            "You use most"
+          ],
+          "notice": "Example categories added",
+          "tab": "Budget",
+          "frame": true,
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-extra-income--phone",
+          "label": "Extra income",
+          "note": "After pressing Extra income",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Income",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Add your first income",
+              "role": "button"
+            },
+            {
+              "click": "Extra income",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Add to Savings (example)"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-distribute--phone",
+          "label": "Distribute",
+          "note": "After pressing Distribute",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Income",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Add your first income",
+              "role": "button"
+            },
+            {
+              "click": "Distribute",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Enter your income."
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-edit-6--phone",
+          "label": "Edit",
+          "note": "After pressing Settings",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Remove"
+          ],
+          "tab": "Budget",
+          "group": "Edit",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-uah--phone",
+          "label": "₴ UAH",
+          "note": "After pressing ₴ UAH",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "₴ UAH",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "₴0",
+            "= $0.001 $ = 45.12 ₴"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-1--phone",
+          "label": "1",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "$1",
+            "Did you mean ₴1?"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-0--phone",
+          "label": "0",
+          "note": "After pressing 0",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "0",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Groceries (example)",
+            "Settings"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-got-back--phone",
+          "label": "Got back",
+          "note": "After pressing Got back",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "Got back",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Type an amount first"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-spent--phone",
+          "label": "Spent",
+          "note": "After pressing Spent",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Eating out (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(2)"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Type an amount first"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-paid--phone",
+          "label": "Paid",
+          "note": "After pressing Paid",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Rent (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(3) > div:nth-of-type(2) > button"
+            },
+            {
+              "click": "Paid",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Type an amount first"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-edit-7--phone",
+          "label": "Edit",
+          "note": "After pressing Settings",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Remove"
+          ],
+          "tab": "Budget",
+          "group": "Edit",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-1-2--phone",
+          "label": "1",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Vacation (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "$1",
+            "Did you mean ₴1?"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-edit-8--phone",
+          "label": "Edit",
+          "note": "After pressing Settings",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Name*"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-add-money--phone",
+          "label": "Add money",
+          "note": "After pressing Add money",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Savings (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Add money",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "$0 saved",
+            "$ USD"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-take-money-out--phone",
+          "label": "Take money out",
+          "note": "After pressing Take money out",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Savings (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Take money out",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "$0 saved",
+            "$ USD"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-done--phone",
+          "label": "Done",
+          "note": "After pressing Done",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Done",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Piggy",
+            "Friday, 27 November, 4 days left"
+          ],
+          "fullPage": true,
+          "tab": "Budget",
+          "group": "Categories",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-edit-3--phone",
+          "label": "Edit",
+          "note": "After pressing 🛒 Groceries (example) $300 a month",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Groceries (example\")",
+              "within": "#sheet"
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Remove"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-edit-2--phone",
+          "label": "Edit",
+          "note": "After pressing ☕ Eating out (example) $100 a month",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Eating out (example\")",
+              "within": "#sheet"
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Remove"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-new-category--phone",
+          "label": "New category",
+          "note": "After pressing Add category",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            }
+          ],
+          "expect": [
+            "New category",
+            "Name*"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-edit-4--phone",
+          "label": "Edit",
+          "note": "After pressing 🔑 Rent (example) $500 a month",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Rent (example\")",
+              "within": "#sheet"
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Remove"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-new-category-2--phone",
+          "label": "New category",
+          "note": "After pressing Add category",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 1
+            }
+          ],
+          "expect": [
+            "New category",
+            "Name*"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-edit-5--phone",
+          "label": "Edit",
+          "note": "After pressing ✈️ Vacation (example) $100 a month",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Vacation (example\")",
+              "within": "#sheet"
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Remove"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-new-category-3--phone",
+          "label": "New category",
+          "note": "After pressing Add category",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 2
+            }
+          ],
+          "expect": [
+            "New category",
+            "Name*"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-edit--phone",
+          "label": "Edit",
+          "note": "After pressing 🏢 Savings (example) gets what is left",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > section:nth-of-type(4) > div:nth-of-type(2) > div > div > button"
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Name*"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-new-category-4--phone",
+          "label": "New category",
+          "note": "After pressing Add category",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 3
+            }
+          ],
+          "expect": [
+            "New category",
+            "Name*"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-new-category-5--phone",
+          "label": "New category",
+          "note": "After pressing Add category",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 4
+            }
+          ],
+          "expect": [
+            "New category",
+            "Name*"
+          ],
+          "tab": "Budget",
+          "group": "Work and tech",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-categories-2--phone",
+          "label": "Categories",
+          "note": "After pressing 🗂️ Categories 5",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Categories",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Categories\")",
+              "within": "#sheet"
+            }
+          ],
+          "expect": [
+            "Everyday spending",
+            "🛒"
+          ],
+          "tab": "Budget",
+          "group": "Goal",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-apple-pay--phone",
+          "label": "Apple Pay",
+          "note": "After pressing  Apple Pay Not set up",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Apple Pay",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(2)"
+            }
+          ],
+          "expect": [
+            "Add shortcut",
+            "Starts with step 1 of the video"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-backup-and-restore--phone",
+          "label": "Backup and restore",
+          "note": "After pressing 💾 Backup and restore None yet",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Backup and restore",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(3)"
+            }
+          ],
+          "expect": [
+            "Backup",
+            "Save backup file"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-password--phone",
+          "label": "Password",
+          "note": "After pressing 🔒 Password Off",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Password",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(4)"
+            }
+          ],
+          "expect": [
+            "Ask for a password"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-hryvnia-rate--phone",
+          "label": "Hryvnia rate",
+          "note": "After pressing 💱 Hryvnia rate Not set",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Hryvnia rate",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(5)"
+            }
+          ],
+          "expect": [
+            "No rate yet.",
+            "Update now"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-taxes--phone",
+          "label": "Taxes",
+          "note": "After pressing 🧾 Taxes Off",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Taxes",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(6)"
+            }
+          ],
+          "expect": [
+            "Take taxes out of income"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-start-week-on--phone",
+          "label": "Start week on",
+          "note": "After pressing 📅 Start week on Monday",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Start week on",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(7)"
+            }
+          ],
+          "expect": [
+            "Sunday"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-overspending--phone",
+          "label": "Overspending",
+          "note": "After pressing 🔴 Overspending From Savings (example)",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Overspending",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(8)"
+            }
+          ],
+          "expect": [
+            "Pay it from Savings (example)",
+            "Take it from next month"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-item--phone",
+          "label": "🗑️",
+          "note": "After pressing Erase everything on this device",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "🗑️",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "Erase everything on this device",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "🗑️",
+            "Erase everything?"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-all-categories--phone",
+          "label": "All categories",
+          "note": "After pressing All categories",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Add spending",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Spend",
+              "role": "button"
+            },
+            {
+              "click": "All categories",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Back",
+            "Everyday spending"
+          ],
+          "notice": "Example categories added",
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-add-to-savings-example--phone",
+          "label": "Add to Savings (example)",
+          "note": "After pressing Add to Savings (example)",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Income",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Add your first income",
+              "role": "button"
+            },
+            {
+              "click": "Extra income",
+              "role": "button"
+            },
+            {
+              "click": "Add to Savings (example)",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Enter your income."
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-item-4--phone",
+          "label": "🛒",
+          "note": "After pressing Remove",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "🛒",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Remove",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Remove Groceries (example)?",
+            "What was spent in it stays in History and Trends"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-change-picture-4--phone",
+          "label": "Change picture",
+          "note": "After pressing Change picture",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Suggested",
+            "🥦"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-type--phone",
+          "label": "Type",
+          "note": "After pressing Type 🛒 Everyday spending",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Type",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Type 🛒 Everyday spending",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Everyday spending",
+            "Food, cafés, taxi"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-split-into-weeks-about-75-a--phone",
+          "label": "Split into weeks About $75 a",
+          "note": "After pressing Split into weeks About $75 a week",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "css=#ed-weekly"
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Remove"
+          ],
+          "tab": "Budget",
+          "group": "Work and tech",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-save-3--phone",
+          "label": "Save",
+          "note": "After pressing Save",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Save",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Piggy",
+            "Friday, 27 November, 4 days left"
+          ],
+          "fleeting": true,
+          "notice": "Saved",
+          "tab": "Budget",
+          "group": "Work and tech",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-did-you-mean-1--phone",
+          "label": "Did you mean ₴1?",
+          "note": "After pressing Did you mean ₴1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Did you mean\")",
+              "within": "#sheet"
+            }
+          ],
+          "expect": [
+            "₴1",
+            "= $0.021 $ = 45.12 ₴"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-1-3--phone",
+          "label": "1",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "$11",
+            "Did you mean ₴11?"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-split-in-half--phone",
+          "label": "Split in half",
+          "note": "After pressing Split in half",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Split in half",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "$1 ÷ 2",
+            "Did you mean ₴0.5?"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-plus-add-another-amount--phone",
+          "label": "Plus, add another amount",
+          "note": "After pressing Plus, add another amount",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Plus, add another amount",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "$1 +"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-got-back-2--phone",
+          "label": "Got back",
+          "note": "After pressing Got back",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Got back",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Piggy",
+            "Friday, 27 November, 4 days left"
+          ],
+          "fleeting": true,
+          "notice": "$1.00 back, $1 left this month",
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-spent-2--phone",
+          "label": "Spent",
+          "note": "After pressing Spent",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Piggy",
+            "Friday, 27 November, 4 days left"
+          ],
+          "fleeting": true,
+          "notice": "$1.00 spent, $1 over this month",
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-item-5--phone",
+          "label": "✈️",
+          "note": "After pressing Remove",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "✈️",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Remove",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Remove Vacation (example)?",
+            "What was spent in it stays in History and Trends"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-change-picture-5--phone",
+          "label": "Change picture",
+          "note": "After pressing Change picture",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Suggested",
+            "🏖️"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-add-a-target-2--phone",
+          "label": "Add a target",
+          "note": "After pressing Add a target",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Add a target",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Target"
+          ],
+          "tab": "Budget",
+          "group": "Work and tech",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-uah-2--phone",
+          "label": "₴ UAH",
+          "note": "After pressing ₴ UAH",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Vacation (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "₴ UAH",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "₴1",
+            "= $0.021 $ = 45.12 ₴"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-got-back-3--phone",
+          "label": "Got back",
+          "note": "After pressing Got back",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Got back",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Piggy",
+            "Friday, 27 November, 4 days left"
+          ],
+          "fleeting": true,
+          "notice": "$1.00 back, $1 left",
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-spent-3--phone",
+          "label": "Spent",
+          "note": "After pressing Spent",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Vacation (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Add what it was for to save it."
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-change-picture-6--phone",
+          "label": "Change picture",
+          "note": "After pressing Change picture",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Suggested",
+            "💰"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-1-4--phone",
+          "label": "1",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Savings (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Add money",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "$1",
+            "= ₴45.121 $ = 45.12 ₴"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-add--phone",
+          "label": "Add",
+          "note": "After pressing Add",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Savings (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Add money",
+              "role": "button"
+            },
+            {
+              "click": "Add",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Type an amount first"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-take-out--phone",
+          "label": "Take out",
+          "note": "After pressing Take out",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Savings (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Take money out",
+              "role": "button"
+            },
+            {
+              "click": "Take out",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Type an amount first"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-categories-3--phone",
+          "label": "Categories",
+          "note": "After pressing Save",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Categories",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Groceries (example\")",
+              "within": "#sheet"
+            },
+            {
+              "click": "Save",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Done",
+            "Everyday spending"
+          ],
+          "fleeting": true,
+          "notice": "Saved",
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-item-2--phone",
+          "label": "☕",
+          "note": "After pressing Remove",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "☕",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Eating out (example\")",
+              "within": "#sheet"
+            },
+            {
+              "click": "Remove",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Remove Eating out (example)?",
+            "What was spent in it stays in History and Trends"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-change-picture-2--phone",
+          "label": "Change picture",
+          "note": "After pressing Change picture",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Eating out (example\")",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Suggested",
+            "🍽️"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-change-picture--phone",
+          "label": "Change picture",
+          "note": "After pressing Change picture",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Suggested",
+            "☕"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-split-into-weeks-shows-what-is--phone",
+          "label": "Split into weeks Shows what is",
+          "note": "After pressing Split into weeks Shows what is left each week next to the mo",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Split into weeks Shows what is left each week next to the month",
+              "role": "switch"
+            }
+          ],
+          "expect": [
+            "Categories",
+            "New category"
+          ],
+          "tab": "Budget",
+          "group": "Work and tech",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-save--phone",
+          "label": "Save",
+          "note": "After pressing Save",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Save",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Give it a name",
+            "Enter the amount for each month. It can be 0"
+          ],
+          "tab": "Budget",
+          "group": "Work and tech",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-item-3--phone",
+          "label": "🔑",
+          "note": "After pressing Remove",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "🔑",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Rent (example\")",
+              "within": "#sheet"
+            },
+            {
+              "click": "Remove",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Remove Rent (example)?",
+            "What was spent in it stays in History and Trends"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-change-picture-3--phone",
+          "label": "Change picture",
+          "note": "After pressing Change picture",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Rent (example\")",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Suggested",
+            "🏠"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-add-a-target--phone",
+          "label": "Add a target",
+          "note": "After pressing Add a target",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 2
+            },
+            {
+              "click": "Add a target",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Target"
+          ],
+          "tab": "Budget",
+          "group": "Work and tech",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-save-2--phone",
+          "label": "Save",
+          "note": "After pressing Save",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 4
+            },
+            {
+              "click": "Save",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Give it a name",
+            "Pick a type"
+          ],
+          "tab": "Budget",
+          "group": "Work and tech",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-save-backup-file--phone",
+          "label": "Save backup file",
+          "note": "After pressing Save backup file",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(3)"
+            },
+            {
+              "click": "Save backup file",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Piggy",
+            "Friday, 27 November, 4 days left"
+          ],
+          "fleeting": true,
+          "notice": "Backup saved",
+          "tab": "Budget",
+          "group": "Backup",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-copy-backup--phone",
+          "label": "Copy backup",
+          "note": "After pressing Copy backup",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(3)"
+            },
+            {
+              "click": "Copy backup",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Piggy",
+            "Friday, 27 November, 4 days left"
+          ],
+          "fleeting": true,
+          "notice": "Backup copied",
+          "tab": "Budget",
+          "group": "Backup",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-restore-from-text--phone",
+          "label": "Restore from text",
+          "note": "After pressing Restore from text",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Backup and restore",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(3)"
+            },
+            {
+              "click": "Restore from text",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Paste the backup text first."
+          ],
+          "tab": "Budget",
+          "group": "Restore",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-create-a-password--phone",
+          "label": "Create a password",
+          "note": "After pressing Ask for a password Piggy asks for it when you open the app a",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Create a password",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(4)"
+            },
+            {
+              "click": "Ask for a password Piggy asks for it when you open the app and when you come back after a minute",
+              "role": "switch"
+            }
+          ],
+          "expect": [
+            "Create a password",
+            "1"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-update-now--phone",
+          "label": "Update now",
+          "note": "After pressing Update now",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Hryvnia rate",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(5)"
+            },
+            {
+              "click": "Update now",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Updated."
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-set--phone",
+          "label": "Set",
+          "note": "After pressing Set",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Hryvnia rate",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(5)"
+            },
+            {
+              "click": "Set",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Enter a number like 44.8."
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-take-taxes-out-of-income--phone",
+          "label": "Take taxes out of income",
+          "note": "After pressing Take taxes out of income",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Taxes",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(6)"
+            },
+            {
+              "click": "Take taxes out of income",
+              "role": "switch"
+            }
+          ],
+          "expect": [
+            "Tax on income, %",
+            "ЄСВ a month, ₴"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-sunday--phone",
+          "label": "Sunday",
+          "note": "After pressing Sunday",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Start week on",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(7)"
+            },
+            {
+              "click": "Sunday",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "Start week on"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-take-it-from-next-month--phone",
+          "label": "Take it from next month",
+          "note": "After pressing Take it from next month",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Overspending",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(8)"
+            },
+            {
+              "click": "Take it from next month",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "Overspending"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-erase-everything--phone",
+          "label": "Erase everything",
+          "note": "After pressing Erase everything",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "Erase everything on this device",
+              "role": "button"
+            },
+            {
+              "click": "Erase everything",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Piggy",
+            "Every dollar gets a category."
+          ],
+          "fleeting": true,
+          "notice": "Everything erased",
+          "tab": "Budget",
+          "firstRun": true,
+          "group": "Erase everything?",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-did-you-mean-0-5--phone",
+          "label": "Did you mean ₴0.5?",
+          "note": "After pressing Did you mean ₴0.5",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Split in half",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Did you mean\")",
+              "within": "#sheet"
+            }
+          ],
+          "expect": [
+            "₴1 ÷ 2",
+            "= ₴0.5 = $0.011 $ = 45.12 ₴"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-groceries-example-2--phone",
+          "label": "Groceries (example)",
+          "note": "After pressing 🛒 Groceries (example) −$1 $300 a month over",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "Over by $1"
+          ],
+          "tab": "Budget",
+          "group": "Everyday spending",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-history-2--phone",
+          "label": "History",
+          "note": "After pressing History",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "tab",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            }
+          ],
+          "expect": [
+            "This week",
+            "This month"
+          ],
+          "notice": "$1.00 spent, $1 over this month",
+          "tab": "History",
+          "frame": true,
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-use-5--phone",
+          "label": "Use 🏖️",
+          "note": "After pressing Use 🏖️",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🏖️",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Remove"
+          ],
+          "tab": "Budget",
+          "group": "Suggested",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-use-7--phone",
+          "label": "Use 💰",
+          "note": "After pressing Use 💰",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 💰",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Name*"
+          ],
+          "tab": "Budget",
+          "group": "Suggested",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-use-6--phone",
+          "label": "Use 🏦",
+          "note": "After pressing Use 🏦",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🏦",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            }
+          ],
+          "expect": [
+            "Edit",
+            "Name*"
+          ],
+          "tab": "Budget",
+          "group": "Suggested",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-split-in-half-2--phone",
+          "label": "Split in half",
+          "note": "After pressing Split in half",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Savings (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Add money",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Split in half",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "$1 ÷ 2",
+            "= $0.50 = ₴22.561 $ = 45.12 ₴"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-plus-add-another-amount-2--phone",
+          "label": "Plus, add another amount",
+          "note": "After pressing Plus, add another amount",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Savings (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Add money",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Plus, add another amount",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "$1 +",
+            "= $1.00 = ₴45.121 $ = 45.12 ₴"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-add-2--phone",
+          "label": "Add",
+          "note": "After pressing Add",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Add money",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Add",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Piggy",
+            "Friday, 27 November, 4 days left"
+          ],
+          "fleeting": true,
+          "notice": "$1.00 added to Savings (example)",
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-use-3--phone",
+          "label": "Use 🍽️",
+          "note": "After pressing Use 🍽️",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Eating out (example\")",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🍽️",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            }
+          ],
+          "expect": [
+            "Categories",
+            "Edit"
+          ],
+          "tab": "Budget",
+          "group": "Suggested",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-use-2--phone",
+          "label": "Use 🛒",
+          "note": "After pressing Use 🛒",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🛒",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            }
+          ],
+          "expect": [
+            "Categories",
+            "New category"
+          ],
+          "tab": "Budget",
+          "group": "Suggested",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-use--phone",
+          "label": "Use ☕",
+          "note": "After pressing Use ☕",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use ☕",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            }
+          ],
+          "expect": [
+            "Categories",
+            "New category"
+          ],
+          "tab": "Budget",
+          "group": "Suggested",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-use-4--phone",
+          "label": "Use 🏠",
+          "note": "After pressing Use 🏠",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Rent (example\")",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🏠",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            }
+          ],
+          "expect": [
+            "Categories",
+            "Edit"
+          ],
+          "tab": "Budget",
+          "group": "Suggested",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-1-5--phone",
+          "label": "1",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Create a password",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(4)"
+            },
+            {
+              "click": "Ask for a password Piggy asks for it when you open the app and when you come back after a minute",
+              "role": "switch"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Create a password",
+            "1"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-rent-example-2--phone",
+          "label": "🔑 Rent (example)",
+          "note": "After pressing 🔑 Rent (example)",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Taxes",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(6)"
+            },
+            {
+              "click": "Take taxes out of income",
+              "role": "switch"
+            },
+            {
+              "click": "css=#tax-env > button"
+            }
+          ],
+          "expect": [
+            "🛒",
+            "Groceries (example)"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-history-3--phone",
+          "label": "History",
+          "note": "After pressing History",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "History",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "This week",
+            "This month"
+          ],
+          "fullPage": true,
+          "tab": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-2--phone",
+          "label": "2",
+          "note": "After pressing 2",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "2",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "$2",
+            "Did you mean ₴2?"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-spent-4--phone",
+          "label": "Spent",
+          "note": "After pressing Spent",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Type an amount first"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-this-week--phone",
+          "label": "This week",
+          "note": "After pressing This week",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            },
+            {
+              "click": "This week",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "History",
+            "This week"
+          ],
+          "notice": "$1.00 spent, $1 over this month",
+          "tab": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-all-time--phone",
+          "label": "All time",
+          "note": "After pressing All time",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            },
+            {
+              "click": "All time",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "History",
+            "This week"
+          ],
+          "notice": "$1.00 spent, $1 over this month",
+          "tab": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-entry--phone",
+          "label": "Entry",
+          "note": "After pressing 🛒 Groceries (example) −$1.00 Undo",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Entry",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            },
+            {
+              "click": "css=#main > div:nth-of-type(3) > div:nth-of-type(3) > div"
+            }
+          ],
+          "expect": [
+            "Entry",
+            "Amount, $"
+          ],
+          "tab": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-search-history--phone",
+          "label": "Search history",
+          "note": "After pressing Search history",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "search",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            },
+            {
+              "fill": "Search history",
+              "with": "a",
+              "role": "searchbox"
+            }
+          ],
+          "expect": [
+            "History",
+            "This week"
+          ],
+          "notice": "$1.00 spent, $1 over this month",
+          "tab": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-export-history--phone",
+          "label": "Export history",
+          "note": "After pressing Export history",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Export history",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            },
+            {
+              "click": "Export history",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Export history",
+            "Done"
+          ],
+          "tab": "History",
+          "frame": true,
+          "group": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-change-picture-9--phone",
+          "label": "Change picture",
+          "note": "After pressing Change picture",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🏖️",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Suggested",
+            "✈️"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-change-picture-11--phone",
+          "label": "Change picture",
+          "note": "After pressing Change picture",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 💰",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Suggested",
+            "🏦"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-change-picture-10--phone",
+          "label": "Change picture",
+          "note": "After pressing Change picture",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(5) > button"
+            },
+            {
+              "click": "Settings",
+              "role": "button",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🏦",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Suggested",
+            "💰"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-change-picture-7--phone",
+          "label": "Change picture",
+          "note": "After pressing Change picture",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Eating out (example\")",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🍽️",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Suggested",
+            "☕"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-categories-4--phone",
+          "label": "Categories",
+          "note": "After pressing Save",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Categories",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Eating out (example\")",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🍽️",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Save",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Done",
+            "Everyday spending"
+          ],
+          "fleeting": true,
+          "notice": "Saved",
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-once-a-month-rent-phone--phone",
+          "label": "🔑 Once a month Rent, phone,",
+          "note": "After pressing 🔑 Once a month Rent, phone, subscriptions",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🛒",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "css=#sheet-body > div:nth-of-type(3) > div > div > button:nth-of-type(2)"
+            }
+          ],
+          "expect": [
+            "Categories",
+            "New category"
+          ],
+          "tab": "Budget",
+          "group": "Work and tech",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-set-aside-health-vacation-emerge--phone",
+          "label": "🛟 Set aside Health, vacation, emergency",
+          "note": "After pressing 🛟 Set aside Health, vacation, emergency cushion",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🛒",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "css=#sheet-body > div:nth-of-type(3) > div > div > button:nth-of-type(3)"
+            }
+          ],
+          "expect": [
+            "In it now",
+            "Add a target"
+          ],
+          "tab": "Budget",
+          "group": "Work and tech",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-goal-apartment-car-wedding--phone",
+          "label": "🎯 Goal Apartment, car, wedding",
+          "note": "After pressing 🎯 Goal Apartment, car, wedding",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "New category",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "Add category",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🛒",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "css=#sheet-body > div:nth-of-type(3) > div > div > button:nth-of-type(4)"
+            }
+          ],
+          "expect": [
+            "In it now",
+            "Add a target"
+          ],
+          "tab": "Budget",
+          "group": "Work and tech",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-change-picture-8--phone",
+          "label": "Change picture",
+          "note": "After pressing Change picture",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Edit",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Edit categories",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Rent (example\")",
+              "within": "#sheet"
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            },
+            {
+              "click": "Use 🏠",
+              "role": "button",
+              "within": "#sheet",
+              "nth": 0
+            },
+            {
+              "click": "Change picture",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Suggested",
+            "🔑"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-1-6--phone",
+          "label": "1",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Create a password",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(4)"
+            },
+            {
+              "click": "Ask for a password Piggy asks for it when you open the app and when you come back after a minute",
+              "role": "switch"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Create a password",
+            "1"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-groceries-example-3--phone",
+          "label": "🛒 Groceries (example)",
+          "note": "After pressing 🛒 Groceries (example)",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Taxes",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(6)"
+            },
+            {
+              "click": "Take taxes out of income",
+              "role": "switch"
+            },
+            {
+              "click": "css=#tax-env > button"
+            },
+            {
+              "click": "css=#tax-env > button:nth-of-type(2)"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "Taxes"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-eating-out-example-2--phone",
+          "label": "☕ Eating out (example)",
+          "note": "After pressing ☕ Eating out (example)",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Taxes",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(6)"
+            },
+            {
+              "click": "Take taxes out of income",
+              "role": "switch"
+            },
+            {
+              "click": "css=#tax-env > button"
+            },
+            {
+              "click": "css=#tax-env > button:nth-of-type(3)"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "Taxes"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-vacation-example-2--phone",
+          "label": "✈️ Vacation (example)",
+          "note": "After pressing ✈️ Vacation (example)",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Taxes",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(6)"
+            },
+            {
+              "click": "Take taxes out of income",
+              "role": "switch"
+            },
+            {
+              "click": "css=#tax-env > button"
+            },
+            {
+              "click": "css=#tax-env > button:nth-of-type(4)"
+            }
+          ],
+          "expect": [
+            "Settings",
+            "Taxes"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-clear-search--phone",
+          "label": "Clear search",
+          "note": "After pressing Clear search",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "page",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "History",
+              "role": "button"
+            },
+            {
+              "click": "Clear search",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "History",
+            "This week"
+          ],
+          "fullPage": true,
+          "tab": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-budget--phone",
+          "label": "Budget",
+          "note": "After pressing Budget",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "tab",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "History",
+              "role": "button"
+            },
+            {
+              "click": "Budget",
+              "role": "tab"
+            }
+          ],
+          "expect": [
+            "Piggy",
+            "Friday, 27 November, 4 days left"
+          ],
+          "fullPage": true,
+          "tab": "Budget",
+          "frame": true,
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-did-you-mean-2--phone",
+          "label": "Did you mean ₴2?",
+          "note": "After pressing Did you mean ₴2",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Groceries (example)",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "2",
+              "role": "button"
+            },
+            {
+              "click": "css=button:has-text(\"Did you mean\")",
+              "within": "#sheet"
+            }
+          ],
+          "expect": [
+            "₴2",
+            "= $0.041 $ = 45.12 ₴"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-groceries-example-4--phone",
+          "label": "🛒 Groceries (example)",
+          "note": "After pressing 🛒 Groceries (example)",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Entry",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            },
+            {
+              "click": "css=#main > div:nth-of-type(3) > div:nth-of-type(3) > div"
+            },
+            {
+              "click": "css=#entry-cat > button"
+            }
+          ],
+          "expect": [
+            "☕",
+            "Eating out (example)"
+          ],
+          "tab": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-everything--phone",
+          "label": "Everything",
+          "note": "After pressing Everything",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Export history",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            },
+            {
+              "click": "Export history",
+              "role": "button"
+            },
+            {
+              "click": "Everything",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Export history",
+            "Done"
+          ],
+          "tab": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-share-file--phone",
+          "label": "Share file",
+          "note": "After pressing Share file",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Export history",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            },
+            {
+              "click": "Export history",
+              "role": "button"
+            },
+            {
+              "click": "Share file",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Shared."
+          ],
+          "fleeting": true,
+          "tab": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-copy--phone",
+          "label": "Copy",
+          "note": "After pressing Copy",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Export history",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            },
+            {
+              "click": "Export history",
+              "role": "button"
+            },
+            {
+              "click": "Copy",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Copied. Paste it into a message."
+          ],
+          "tab": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-1-7--phone",
+          "label": "1",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Create a password",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(4)"
+            },
+            {
+              "click": "Ask for a password Piggy asks for it when you open the app and when you come back after a minute",
+              "role": "switch"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Create a password",
+            "1"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-rent-example-3--phone",
+          "label": "🔑 Rent (example)",
+          "note": "After pressing 🔑 Rent (example)",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Entry",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "Spent",
+              "role": "button"
+            },
+            {
+              "click": "History",
+              "role": "tab"
+            },
+            {
+              "click": "css=#main > div:nth-of-type(3) > div:nth-of-type(3) > div"
+            },
+            {
+              "click": "css=#entry-cat > button"
+            },
+            {
+              "click": "css=#entry-cat > button:nth-of-type(4)"
+            }
+          ],
+          "expect": [
+            "Entry",
+            "🛒"
+          ],
+          "tab": "History",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-confirm-password--phone",
+          "label": "Confirm password",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Confirm password",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(4)"
+            },
+            {
+              "click": "Ask for a password Piggy asks for it when you open the app and when you come back after a minute",
+              "role": "switch"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Confirm password"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-1-8--phone",
+          "label": "1",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Confirm password",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(4)"
+            },
+            {
+              "click": "Ask for a password Piggy asks for it when you open the app and when you come back after a minute",
+              "role": "switch"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Confirm password",
+            "1"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-1-9--phone",
+          "label": "1",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Confirm password",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(4)"
+            },
+            {
+              "click": "Ask for a password Piggy asks for it when you open the app and when you come back after a minute",
+              "role": "switch"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Confirm password",
+            "1"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-1-10--phone",
+          "label": "1",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Confirm password",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(4)"
+            },
+            {
+              "click": "Ask for a password Piggy asks for it when you open the app and when you come back after a minute",
+              "role": "switch"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Confirm password",
+            "1"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-password-is-on--phone",
+          "label": "Password is on",
+          "note": "After pressing 1",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Password is on",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(4)"
+            },
+            {
+              "click": "Ask for a password Piggy asks for it when you open the app and when you come back after a minute",
+              "role": "switch"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Password is on",
+            "No backup yet"
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        },
+        {
+          "id": "home-create-a-password-2--phone",
+          "label": "Create a password",
+          "note": "After pressing 2",
+          "route": "/",
+          "kind": "Piggy",
+          "stateKind": "dialog",
+          "surface": "Create a password",
+          "steps": [
+            {
+              "click": "Or start with example categories",
+              "role": "button"
+            },
+            {
+              "click": "Settings",
+              "role": "button"
+            },
+            {
+              "click": "css=#sheet-body > div > button:nth-of-type(4)"
+            },
+            {
+              "click": "Ask for a password Piggy asks for it when you open the app and when you come back after a minute",
+              "role": "switch"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "1",
+              "role": "button"
+            },
+            {
+              "click": "2",
+              "role": "button"
+            }
+          ],
+          "expect": [
+            "Create a password",
+            "Passwords didn’t match. Try again."
+          ],
+          "tab": "Budget",
+          "source": [
+            "public/index.html"
+          ],
+          "device": "phone"
+        }
+      ],
+      "edges": [
+        {
+          "from": "home--phone",
+          "to": "home-load-my-budget--phone",
+          "label": "Presses Load my budget",
+          "origin": "Load my budget"
+        },
+        {
+          "from": "home--phone",
+          "to": "home-or-start-with-example-categories--phone",
+          "label": "Presses Or start with example categories",
+          "origin": "Or start with example categories"
+        },
+        {
+          "from": "home-or-start-with-example-categories--phone",
+          "to": "home-income--phone",
+          "label": "Presses Add your first income",
+          "origin": "Add your first income"
+        },
+        {
+          "from": "home-or-start-with-example-categories--phone",
+          "to": "home-groceries-example--phone",
+          "label": "Presses 🛒 Groceries (example) $0 $300 a month left",
+          "origin": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+        },
+        {
+          "from": "home-or-start-with-example-categories--phone",
+          "to": "home-eating-out-example--phone",
+          "label": "Presses ☕ Eating out (example) $0 $100 a month left",
+          "origin": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(2)"
+        },
+        {
+          "from": "home-or-start-with-example-categories--phone",
+          "to": "home-rent-example--phone",
+          "label": "Presses 🔑 Rent (example) $0 $500 a month to pay",
+          "origin": "css=#main > section:nth-of-type(3) > div:nth-of-type(2) > button"
+        },
+        {
+          "from": "home-or-start-with-example-categories--phone",
+          "to": "home-vacation-example--phone",
+          "label": "Presses ✈️ Vacation (example) $0 $100 a month",
+          "origin": "css=#main > section:nth-of-type(4) > div:nth-of-type(2) > button"
+        },
+        {
+          "from": "home-or-start-with-example-categories--phone",
+          "to": "home-savings-example--phone",
+          "label": "Presses 🏢 Savings (example) $0 Gets what is left"
+        },
+        {
+          "from": "home-or-start-with-example-categories--phone",
+          "to": "home-categories--phone",
+          "label": "Presses Edit categories"
+        },
+        {
+          "from": "home-or-start-with-example-categories--phone",
+          "to": "home-settings--phone",
+          "label": "Presses Settings",
+          "origin": "css=button[aria-label=\"Settings\"]"
+        },
+        {
+          "from": "home-or-start-with-example-categories--phone",
+          "to": "home-history--phone",
+          "label": "Opens History",
+          "origin": "History"
+        },
+        {
+          "from": "home-or-start-with-example-categories--phone",
+          "to": "home-trends--phone",
+          "label": "Opens Trends",
+          "origin": "Trends"
+        },
+        {
+          "from": "home-or-start-with-example-categories--phone",
+          "to": "home-add-spending--phone",
+          "label": "Presses Spend",
+          "origin": "Spend"
+        },
+        {
+          "from": "home-income--phone",
+          "to": "home-extra-income--phone",
+          "label": "Presses Extra income",
+          "origin": "Extra income"
+        },
+        {
+          "from": "home-income--phone",
+          "to": "home-distribute--phone",
+          "label": "Presses Distribute",
+          "origin": "Distribute"
+        },
+        {
+          "from": "home-groceries-example--phone",
+          "to": "home-edit-6--phone",
+          "label": "Presses Settings",
+          "origin": "Settings"
+        },
+        {
+          "from": "home-groceries-example--phone",
+          "to": "home-uah--phone",
+          "label": "Presses ₴ UAH",
+          "origin": "₴ UAH"
+        },
+        {
+          "from": "home-groceries-example--phone",
+          "to": "home-1--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-groceries-example--phone",
+          "to": "home-0--phone",
+          "label": "Presses 0",
+          "origin": "0"
+        },
+        {
+          "from": "home-groceries-example--phone",
+          "to": "home-got-back--phone",
+          "label": "Presses Got back",
+          "origin": "Got back"
+        },
+        {
+          "from": "home-eating-out-example--phone",
+          "to": "home-spent--phone",
+          "label": "Presses Spent",
+          "origin": "Spent"
+        },
+        {
+          "from": "home-rent-example--phone",
+          "to": "home-paid--phone",
+          "label": "Presses Paid",
+          "origin": "Paid"
+        },
+        {
+          "from": "home-vacation-example--phone",
+          "to": "home-edit-7--phone",
+          "label": "Presses Settings",
+          "origin": "Settings"
+        },
+        {
+          "from": "home-vacation-example--phone",
+          "to": "home-1-2--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-savings-example--phone",
+          "to": "home-edit-8--phone",
+          "label": "Presses Settings",
+          "origin": "Settings"
+        },
+        {
+          "from": "home-savings-example--phone",
+          "to": "home-add-money--phone",
+          "label": "Presses Add money",
+          "origin": "Add money"
+        },
+        {
+          "from": "home-savings-example--phone",
+          "to": "home-take-money-out--phone",
+          "label": "Presses Take money out",
+          "origin": "Take money out"
+        },
+        {
+          "from": "home-categories--phone",
+          "to": "home-done--phone",
+          "label": "Presses Done",
+          "origin": "Done"
+        },
+        {
+          "from": "home-categories--phone",
+          "to": "home-edit-3--phone",
+          "label": "Presses 🛒 Groceries (example) $300 a month",
+          "origin": "css=#sheet button:has-text(\"Groceries (example\")"
+        },
+        {
+          "from": "home-categories--phone",
+          "to": "home-edit-2--phone",
+          "label": "Presses ☕ Eating out (example) $100 a month",
+          "origin": "css=#sheet button:has-text(\"Eating out (example\")"
+        },
+        {
+          "from": "home-categories--phone",
+          "to": "home-new-category--phone",
+          "label": "Presses Add category",
+          "origin": "css=#sheet-body > section:nth-of-type(1) > div:nth-of-type(2) > button"
+        },
+        {
+          "from": "home-categories--phone",
+          "to": "home-edit-4--phone",
+          "label": "Presses 🔑 Rent (example) $500 a month",
+          "origin": "css=#sheet button:has-text(\"Rent (example\")"
+        },
+        {
+          "from": "home-categories--phone",
+          "to": "home-new-category-2--phone",
+          "label": "Presses Add category",
+          "origin": "css=#sheet-body > section:nth-of-type(2) > div:nth-of-type(2) > button"
+        },
+        {
+          "from": "home-categories--phone",
+          "to": "home-edit-5--phone",
+          "label": "Presses ✈️ Vacation (example) $100 a month",
+          "origin": "css=#sheet button:has-text(\"Vacation (example\")"
+        },
+        {
+          "from": "home-categories--phone",
+          "to": "home-new-category-3--phone",
+          "label": "Presses Add category",
+          "origin": "css=#sheet-body > section:nth-of-type(3) > div:nth-of-type(2) > button"
+        },
+        {
+          "from": "home-categories--phone",
+          "to": "home-edit--phone",
+          "label": "Presses 🏢 Savings (example) gets what is left",
+          "origin": "css=#sheet-body > section:nth-of-type(4) > div:nth-of-type(2) > div > div > button"
+        },
+        {
+          "from": "home-categories--phone",
+          "to": "home-new-category-4--phone",
+          "label": "Presses Add category",
+          "origin": "css=#sheet-body > section:nth-of-type(4) > div:nth-of-type(2) > button"
+        },
+        {
+          "from": "home-categories--phone",
+          "to": "home-new-category-5--phone",
+          "label": "Presses Add category",
+          "origin": "css=#sheet-body > div > button"
+        },
+        {
+          "from": "home-settings--phone",
+          "to": "home-done--phone",
+          "label": "Presses Done",
+          "origin": "Done"
+        },
+        {
+          "from": "home-settings--phone",
+          "to": "home-categories-2--phone",
+          "label": "Presses 🗂️ Categories 5",
+          "origin": "css=#sheet button:has-text(\"Categories\")"
+        },
+        {
+          "from": "home-settings--phone",
+          "to": "home-apple-pay--phone",
+          "label": "Presses  Apple Pay Not set up",
+          "origin": "css=#sheet-body > div > button:nth-of-type(2)"
+        },
+        {
+          "from": "home-settings--phone",
+          "to": "home-backup-and-restore--phone",
+          "label": "Presses 💾 Backup and restore None yet",
+          "origin": "css=#sheet-body > div > button:nth-of-type(3)"
+        },
+        {
+          "from": "home-settings--phone",
+          "to": "home-password--phone",
+          "label": "Presses 🔒 Password Off",
+          "origin": "css=#sheet-body > div > button:nth-of-type(4)"
+        },
+        {
+          "from": "home-settings--phone",
+          "to": "home-hryvnia-rate--phone",
+          "label": "Presses 💱 Hryvnia rate Not set",
+          "origin": "css=#sheet-body > div > button:nth-of-type(5)"
+        },
+        {
+          "from": "home-settings--phone",
+          "to": "home-taxes--phone",
+          "label": "Presses 🧾 Taxes Off",
+          "origin": "css=#sheet-body > div > button:nth-of-type(6)"
+        },
+        {
+          "from": "home-settings--phone",
+          "to": "home-start-week-on--phone",
+          "label": "Presses 📅 Start week on Monday",
+          "origin": "css=#sheet-body > div > button:nth-of-type(7)"
+        },
+        {
+          "from": "home-settings--phone",
+          "to": "home-overspending--phone",
+          "label": "Presses 🔴 Overspending From Savings (example)",
+          "origin": "css=#sheet-body > div > button:nth-of-type(8)"
+        },
+        {
+          "from": "home-settings--phone",
+          "to": "home-item--phone",
+          "label": "Presses Erase everything on this device",
+          "origin": "Erase everything on this device"
+        },
+        {
+          "from": "home-add-spending--phone",
+          "to": "home-all-categories--phone",
+          "label": "Presses All categories",
+          "origin": "All categories"
+        },
+        {
+          "from": "home-extra-income--phone",
+          "to": "home-add-to-savings-example--phone",
+          "label": "Presses Add to Savings (example)",
+          "origin": "Add to Savings (example)"
+        },
+        {
+          "from": "home-edit-6--phone",
+          "to": "home-item-4--phone",
+          "label": "Presses Remove",
+          "origin": "Remove"
+        },
+        {
+          "from": "home-edit-6--phone",
+          "to": "home-change-picture-4--phone",
+          "label": "Presses Change picture",
+          "origin": "css=button[aria-label=\"Change picture\"]"
+        },
+        {
+          "from": "home-edit-6--phone",
+          "to": "home-type--phone",
+          "label": "Presses Type 🛒 Everyday spending",
+          "origin": "css=#ed-type"
+        },
+        {
+          "from": "home-edit-6--phone",
+          "to": "home-split-into-weeks-about-75-a--phone",
+          "label": "Presses Split into weeks About $75 a week. November has 4 weeks",
+          "origin": "css=#ed-weekly"
+        },
+        {
+          "from": "home-edit-6--phone",
+          "to": "home-save-3--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-1--phone",
+          "to": "home-did-you-mean-1--phone",
+          "label": "Presses Did you mean ₴1?",
+          "origin": "css=#sheet button:has-text(\"Did you mean\")"
+        },
+        {
+          "from": "home-1--phone",
+          "to": "home-1-3--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-1--phone",
+          "to": "home-split-in-half--phone",
+          "label": "Presses Split in half",
+          "origin": "css=button[aria-label=\"Split in half\"]"
+        },
+        {
+          "from": "home-1--phone",
+          "to": "home-plus-add-another-amount--phone",
+          "label": "Presses Plus, add another amount",
+          "origin": "css=button[aria-label=\"Plus, add another amount\"]"
+        },
+        {
+          "from": "home-1--phone",
+          "to": "home-got-back-2--phone",
+          "label": "Presses Got back",
+          "origin": "Got back"
+        },
+        {
+          "from": "home-1--phone",
+          "to": "home-spent-2--phone",
+          "label": "Presses Spent",
+          "origin": "Spent"
+        },
+        {
+          "from": "home-edit-7--phone",
+          "to": "home-item-5--phone",
+          "label": "Presses Remove",
+          "origin": "Remove"
+        },
+        {
+          "from": "home-edit-7--phone",
+          "to": "home-change-picture-5--phone",
+          "label": "Presses Change picture",
+          "origin": "css=button[aria-label=\"Change picture\"]"
+        },
+        {
+          "from": "home-edit-7--phone",
+          "to": "home-add-a-target-2--phone",
+          "label": "Presses Add a target",
+          "origin": "Add a target"
+        },
+        {
+          "from": "home-edit-7--phone",
+          "to": "home-save-3--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-1-2--phone",
+          "to": "home-uah-2--phone",
+          "label": "Presses ₴ UAH",
+          "origin": "₴ UAH"
+        },
+        {
+          "from": "home-1-2--phone",
+          "to": "home-got-back-3--phone",
+          "label": "Presses Got back",
+          "origin": "Got back"
+        },
+        {
+          "from": "home-1-2--phone",
+          "to": "home-spent-3--phone",
+          "label": "Presses Spent",
+          "origin": "Spent"
+        },
+        {
+          "from": "home-edit-8--phone",
+          "to": "home-change-picture-6--phone",
+          "label": "Presses Change picture",
+          "origin": "css=button[aria-label=\"Change picture\"]"
+        },
+        {
+          "from": "home-edit-8--phone",
+          "to": "home-save-3--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-add-money--phone",
+          "to": "home-1-4--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-add-money--phone",
+          "to": "home-add--phone",
+          "label": "Presses Add",
+          "origin": "Add"
+        },
+        {
+          "from": "home-take-money-out--phone",
+          "to": "home-take-out--phone",
+          "label": "Presses Take out",
+          "origin": "Take out"
+        },
+        {
+          "from": "home-edit-3--phone",
+          "to": "home-item-4--phone",
+          "label": "Presses Remove",
+          "origin": "Remove"
+        },
+        {
+          "from": "home-edit-3--phone",
+          "to": "home-type--phone",
+          "label": "Presses Type 🛒 Everyday spending",
+          "origin": "css=#ed-type"
+        },
+        {
+          "from": "home-edit-3--phone",
+          "to": "home-categories-3--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-edit-2--phone",
+          "to": "home-item-2--phone",
+          "label": "Presses Remove",
+          "origin": "Remove"
+        },
+        {
+          "from": "home-edit-2--phone",
+          "to": "home-change-picture-2--phone",
+          "label": "Presses Change picture",
+          "origin": "css=button[aria-label=\"Change picture\"]"
+        },
+        {
+          "from": "home-edit-2--phone",
+          "to": "home-type--phone",
+          "label": "Presses Type 🛒 Everyday spending",
+          "origin": "css=#ed-type"
+        },
+        {
+          "from": "home-edit-2--phone",
+          "to": "home-categories-3--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-new-category--phone",
+          "to": "home-change-picture--phone",
+          "label": "Presses Change picture",
+          "origin": "css=button[aria-label=\"Change picture\"]"
+        },
+        {
+          "from": "home-new-category--phone",
+          "to": "home-split-into-weeks-shows-what-is--phone",
+          "label": "Presses Split into weeks Shows what is left each week next to the mo",
+          "origin": "css=#ed-weekly"
+        },
+        {
+          "from": "home-new-category--phone",
+          "to": "home-save--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-edit-4--phone",
+          "to": "home-item-3--phone",
+          "label": "Presses Remove",
+          "origin": "Remove"
+        },
+        {
+          "from": "home-edit-4--phone",
+          "to": "home-change-picture-3--phone",
+          "label": "Presses Change picture",
+          "origin": "css=button[aria-label=\"Change picture\"]"
+        },
+        {
+          "from": "home-edit-4--phone",
+          "to": "home-categories-3--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-edit-5--phone",
+          "to": "home-item-5--phone",
+          "label": "Presses Remove",
+          "origin": "Remove"
+        },
+        {
+          "from": "home-edit-5--phone",
+          "to": "home-categories-3--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-new-category-3--phone",
+          "to": "home-add-a-target--phone",
+          "label": "Presses Add a target",
+          "origin": "Add a target"
+        },
+        {
+          "from": "home-edit--phone",
+          "to": "home-categories-3--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-new-category-5--phone",
+          "to": "home-save-2--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-backup-and-restore--phone",
+          "to": "home-save-backup-file--phone",
+          "label": "Presses Save backup file",
+          "origin": "Save backup file"
+        },
+        {
+          "from": "home-backup-and-restore--phone",
+          "to": "home-copy-backup--phone",
+          "label": "Presses Copy backup",
+          "origin": "Copy backup"
+        },
+        {
+          "from": "home-backup-and-restore--phone",
+          "to": "home-restore-from-text--phone",
+          "label": "Presses Restore from text",
+          "origin": "Restore from text"
+        },
+        {
+          "from": "home-password--phone",
+          "to": "home-create-a-password--phone",
+          "label": "Presses Ask for a password Piggy asks for it when you open the app a",
+          "origin": "css=#sheet-body > div > button"
+        },
+        {
+          "from": "home-hryvnia-rate--phone",
+          "to": "home-update-now--phone",
+          "label": "Presses Update now",
+          "origin": "Update now"
+        },
+        {
+          "from": "home-hryvnia-rate--phone",
+          "to": "home-set--phone",
+          "label": "Presses Set",
+          "origin": "Set"
+        },
+        {
+          "from": "home-taxes--phone",
+          "to": "home-take-taxes-out-of-income--phone",
+          "label": "Presses Take taxes out of income",
+          "origin": "Take taxes out of income"
+        },
+        {
+          "from": "home-start-week-on--phone",
+          "to": "home-sunday--phone",
+          "label": "Presses Sunday",
+          "origin": "Sunday"
+        },
+        {
+          "from": "home-overspending--phone",
+          "to": "home-take-it-from-next-month--phone",
+          "label": "Presses Take it from next month",
+          "origin": "Take it from next month"
+        },
+        {
+          "from": "home-item--phone",
+          "to": "home-erase-everything--phone",
+          "label": "Presses Erase everything",
+          "origin": "Erase everything"
+        },
+        {
+          "from": "home-split-in-half--phone",
+          "to": "home-did-you-mean-0-5--phone",
+          "label": "Presses Did you mean ₴0.5?",
+          "origin": "css=#sheet button:has-text(\"Did you mean\")"
+        },
+        {
+          "from": "home-spent-2--phone",
+          "to": "home-groceries-example-2--phone",
+          "label": "Presses 🛒 Groceries (example) −$1 $300 a month over",
+          "origin": "css=#main > section:nth-of-type(2) > div:nth-of-type(2) > button:nth-of-type(1)"
+        },
+        {
+          "from": "home-spent-2--phone",
+          "to": "home-history-2--phone",
+          "label": "Opens History",
+          "origin": "History"
+        },
+        {
+          "from": "home-change-picture-5--phone",
+          "to": "home-use-5--phone",
+          "label": "Presses Use 🏖️",
+          "origin": "css=#sheet-body > div:nth-of-type(2) > div > div:nth-of-type(1) > button:nth-of-type(2)"
+        },
+        {
+          "from": "home-change-picture-6--phone",
+          "to": "home-use-7--phone",
+          "label": "Presses Use 💰",
+          "origin": "css=#sheet-body > div:nth-of-type(2) > div > div:nth-of-type(1) > button:nth-of-type(1)"
+        },
+        {
+          "from": "home-change-picture-6--phone",
+          "to": "home-use-6--phone",
+          "label": "Presses Use 🏦",
+          "origin": "css=#sheet-body > div:nth-of-type(2) > div > div:nth-of-type(1) > button:nth-of-type(2)"
+        },
+        {
+          "from": "home-1-4--phone",
+          "to": "home-split-in-half-2--phone",
+          "label": "Presses Split in half",
+          "origin": "css=button[aria-label=\"Split in half\"]"
+        },
+        {
+          "from": "home-1-4--phone",
+          "to": "home-plus-add-another-amount-2--phone",
+          "label": "Presses Plus, add another amount",
+          "origin": "css=button[aria-label=\"Plus, add another amount\"]"
+        },
+        {
+          "from": "home-1-4--phone",
+          "to": "home-add-2--phone",
+          "label": "Presses Add",
+          "origin": "Add"
+        },
+        {
+          "from": "home-change-picture-2--phone",
+          "to": "home-use-3--phone",
+          "label": "Presses Use 🍽️",
+          "origin": "css=#sheet-body > div:nth-of-type(2) > div > div:nth-of-type(1) > button:nth-of-type(1)"
+        },
+        {
+          "from": "home-change-picture--phone",
+          "to": "home-use-2--phone",
+          "label": "Presses Use 🛒",
+          "origin": "css=#sheet-body > div:nth-of-type(2) > div > div:nth-of-type(1) > button:nth-of-type(1)"
+        },
+        {
+          "from": "home-change-picture--phone",
+          "to": "home-use--phone",
+          "label": "Presses Use ☕",
+          "origin": "css=#sheet-body > div:nth-of-type(2) > div > div:nth-of-type(1) > button:nth-of-type(2)"
+        },
+        {
+          "from": "home-change-picture-3--phone",
+          "to": "home-use-4--phone",
+          "label": "Presses Use 🏠",
+          "origin": "css=#sheet-body > div:nth-of-type(2) > div > div:nth-of-type(1) > button:nth-of-type(2)"
+        },
+        {
+          "from": "home-create-a-password--phone",
+          "to": "home-1-5--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-take-taxes-out-of-income--phone",
+          "to": "home-rent-example-2--phone",
+          "label": "Presses 🔑 Rent (example)",
+          "origin": "css=#tax-env > button"
+        },
+        {
+          "from": "home-groceries-example-2--phone",
+          "to": "home-history-3--phone",
+          "label": "Presses History",
+          "origin": "css=button[aria-label=\"History\"]"
+        },
+        {
+          "from": "home-groceries-example-2--phone",
+          "to": "home-2--phone",
+          "label": "Presses 2",
+          "origin": "2"
+        },
+        {
+          "from": "home-groceries-example-2--phone",
+          "to": "home-spent-4--phone",
+          "label": "Presses Spent",
+          "origin": "Spent"
+        },
+        {
+          "from": "home-history-2--phone",
+          "to": "home-this-week--phone",
+          "label": "Presses This week",
+          "origin": "This week"
+        },
+        {
+          "from": "home-history-2--phone",
+          "to": "home-all-time--phone",
+          "label": "Presses All time",
+          "origin": "All time"
+        },
+        {
+          "from": "home-history-2--phone",
+          "to": "home-entry--phone",
+          "label": "Presses 🛒 Groceries (example) −$1.00 Undo",
+          "origin": "css=#main > div:nth-of-type(3) > div:nth-of-type(3) > div"
+        },
+        {
+          "from": "home-history-2--phone",
+          "to": "home-search-history--phone",
+          "label": "Searches Search history",
+          "origin": "css=#activity-search"
+        },
+        {
+          "from": "home-history-2--phone",
+          "to": "home-export-history--phone",
+          "label": "Presses Export history",
+          "origin": "css=button[aria-label=\"Export history\"]"
+        },
+        {
+          "from": "home-use-5--phone",
+          "to": "home-change-picture-9--phone",
+          "label": "Presses Change picture",
+          "origin": "css=button[aria-label=\"Change picture\"]"
+        },
+        {
+          "from": "home-use-7--phone",
+          "to": "home-change-picture-11--phone",
+          "label": "Presses Change picture",
+          "origin": "css=button[aria-label=\"Change picture\"]"
+        },
+        {
+          "from": "home-use-6--phone",
+          "to": "home-change-picture-10--phone",
+          "label": "Presses Change picture",
+          "origin": "css=button[aria-label=\"Change picture\"]"
+        },
+        {
+          "from": "home-use-3--phone",
+          "to": "home-change-picture-7--phone",
+          "label": "Presses Change picture",
+          "origin": "css=button[aria-label=\"Change picture\"]"
+        },
+        {
+          "from": "home-use-3--phone",
+          "to": "home-categories-4--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-use-2--phone",
+          "to": "home-once-a-month-rent-phone--phone",
+          "label": "Presses 🔑 Once a month Rent, phone, subscriptions",
+          "origin": "css=#sheet-body > div:nth-of-type(3) > div > div > button:nth-of-type(2)"
+        },
+        {
+          "from": "home-use-2--phone",
+          "to": "home-set-aside-health-vacation-emerge--phone",
+          "label": "Presses 🛟 Set aside Health, vacation, emergency cushion",
+          "origin": "css=#sheet-body > div:nth-of-type(3) > div > div > button:nth-of-type(3)"
+        },
+        {
+          "from": "home-use-2--phone",
+          "to": "home-goal-apartment-car-wedding--phone",
+          "label": "Presses 🎯 Goal Apartment, car, wedding",
+          "origin": "css=#sheet-body > div:nth-of-type(3) > div > div > button:nth-of-type(4)"
+        },
+        {
+          "from": "home-use-4--phone",
+          "to": "home-change-picture-8--phone",
+          "label": "Presses Change picture",
+          "origin": "css=button[aria-label=\"Change picture\"]"
+        },
+        {
+          "from": "home-1-5--phone",
+          "to": "home-1-6--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-rent-example-2--phone",
+          "to": "home-groceries-example-3--phone",
+          "label": "Presses 🛒 Groceries (example)",
+          "origin": "css=#tax-env > button:nth-of-type(2)"
+        },
+        {
+          "from": "home-rent-example-2--phone",
+          "to": "home-eating-out-example-2--phone",
+          "label": "Presses ☕ Eating out (example)",
+          "origin": "css=#tax-env > button:nth-of-type(3)"
+        },
+        {
+          "from": "home-rent-example-2--phone",
+          "to": "home-vacation-example-2--phone",
+          "label": "Presses ✈️ Vacation (example)",
+          "origin": "css=#tax-env > button:nth-of-type(4)"
+        },
+        {
+          "from": "home-history-3--phone",
+          "to": "home-clear-search--phone",
+          "label": "Presses Clear search",
+          "origin": "css=button[aria-label=\"Clear search\"]"
+        },
+        {
+          "from": "home-history-3--phone",
+          "to": "home-budget--phone",
+          "label": "Opens Budget",
+          "origin": "Budget"
+        },
+        {
+          "from": "home-2--phone",
+          "to": "home-did-you-mean-2--phone",
+          "label": "Presses Did you mean ₴2?",
+          "origin": "css=#sheet button:has-text(\"Did you mean\")"
+        },
+        {
+          "from": "home-entry--phone",
+          "to": "home-groceries-example-4--phone",
+          "label": "Presses 🛒 Groceries (example)",
+          "origin": "css=#entry-cat > button"
+        },
+        {
+          "from": "home-entry--phone",
+          "to": "home-clear-search--phone",
+          "label": "Presses Save",
+          "origin": "Save"
+        },
+        {
+          "from": "home-export-history--phone",
+          "to": "home-clear-search--phone",
+          "label": "Presses Done",
+          "origin": "Done"
+        },
+        {
+          "from": "home-export-history--phone",
+          "to": "home-everything--phone",
+          "label": "Presses Everything",
+          "origin": "Everything"
+        },
+        {
+          "from": "home-export-history--phone",
+          "to": "home-share-file--phone",
+          "label": "Presses Share file",
+          "origin": "Share file"
+        },
+        {
+          "from": "home-export-history--phone",
+          "to": "home-copy--phone",
+          "label": "Presses Copy",
+          "origin": "Copy"
+        },
+        {
+          "from": "home-1-6--phone",
+          "to": "home-1-7--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-groceries-example-4--phone",
+          "to": "home-rent-example-3--phone",
+          "label": "Presses 🔑 Rent (example)",
+          "origin": "css=#entry-cat > button:nth-of-type(4)"
+        },
+        {
+          "from": "home-1-7--phone",
+          "to": "home-confirm-password--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-confirm-password--phone",
+          "to": "home-1-8--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-1-8--phone",
+          "to": "home-1-9--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-1-9--phone",
+          "to": "home-1-10--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-1-10--phone",
+          "to": "home-password-is-on--phone",
+          "label": "Presses 1",
+          "origin": "1"
+        },
+        {
+          "from": "home-1-10--phone",
+          "to": "home-create-a-password-2--phone",
+          "label": "Presses 2",
+          "origin": "2"
+        }
+      ]
+    }
+  ]
+}

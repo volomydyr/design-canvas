@@ -1,13 +1,14 @@
 /**
- * A one-page app's canvas grouped and named the way a designer reads the app (`page-canvases.mjs`, from what `explore.mjs`
+ * A one-page app's canvases grouped and named the way a designer reads the app (`page-canvases.mjs`, from what `explore.mjs`
  * records of each state):
- *   - one canvas named after the app, at the address its page had;
- *   - its tabs are its pages: one section per tab, named as the tab bar names it, holding the tab at rest and its versions; then
- *     each sheet or dialog shown two or more times, by its title; then the tab's other ones as a set ("Budget dialogs"); a door in
- *     the app's frame beside the tabs (Settings, Spend) is a page of its own, the first run one section, and a phone-only app's
- *     desktop page stands alone; no catch-all of unrelated dialogs across tabs;
- *   - frames named in the app's words: the tab's or the surface's title, then what differs, never a typed digit, a picture alone
- *     or a generic word, and never twice in one section;
+ *   - an app with a main navigation is one canvas per place it leads, named as the navigation names it, in the order a person
+ *     meets them: the first run, the page at rest's tab (at the address its page had), the other tabs, the doors beside them;
+ *   - a section is one surface and its states: the tab or door first, then the surfaces it opens, sheets one list's rows open
+ *     being one section under the list's heading; a surface shown once sits in the section of what it opened over; no section
+ *     is listed twice in a canvas, nor carries another canvas's description; a phone-only app's desktop page stands alone;
+ *   - frames say their state in the app's words (Default, Filled, After Save, an error led by Error), never the section's name
+ *     again, never a typed digit, a picture alone or a generic word, and never twice in one section;
+ *   - one template with other data (a recap per month, a sheet per row) is shown once;
  *   - a run that is no one-page app keeps today's sections and names.
  * The states are the explorer's own output on the demo budget app (judge round 1), with the fields the explorer now records.
  *
@@ -20,8 +21,10 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { pageCanvases } from "../page-canvases.mjs";
+import { unionOf } from "./one-page-union.mjs";
 import { NO_SKILL_DEPS, toolArgs } from "./skill-tools.mjs";
 
 /* ------------------------------------------------------------------ the explorer's output on the demo budget app */
@@ -136,114 +139,179 @@ const run = (states = STATES) => ({
   kinds: [{ id: "Ledger", whatBelongs: "The states of Ledger" }],
   flows: [{ id: "page-home", title: "Ledger", note: "What / shows and what pressing its controls opens", screens: states, edges: EDGES }],
 });
+/*
+ * The demo app has a main navigation (a tab bar with doors beside it), so it is one canvas per place it leads, read here as one
+ * (`one-page-union.mjs`); one template with other data is shown once (`collapseTemplates`), so a screen it stood for is on no
+ * canvas.
+ */
 const canvasOf = (states) => {
-  const canvases = pageCanvases(run(states), { taken: ["design-system", "product"] });
-  assert.equal(canvases.length, 1, "one address, one canvas");
-  return canvases[0];
+  const made = unionOf(run(states));
+  assert.ok(made.canvases.length > 1, "one canvas per place the navigation leads");
+  return made;
 };
-const screensOf = (canvas) => canvas.explored.flows.flatMap((flow) => flow.screens).filter((one) => !one.repeats);
+const screensOf = (canvas) => canvas.explored.flows.flatMap((flow) => flow.screens).filter((one) => !one.repeats && !one.explain);
 const sectionOf = (canvas, id) => screensOf(canvas).find((one) => one.id === id)?.kind;
 const labelOf = (canvas, id) => screensOf(canvas).find((one) => one.id === id)?.label;
+const canvasHolding = (canvas, id) => canvas.canvases.find((one) => screensOf(one).some((screen) => screen.id === id))?.slug;
+const sectionsIn = (canvas, slug) => canvas.canvases.find((one) => one.slug === slug)?.explored.kinds.map((one) => one.id);
 const phone = (name) => `home-${name}--phone`;
 
-test("a one-page app is one canvas named after the app, never Home, at the address its page had", () => {
+test("a one-page app with a main navigation is one canvas per place it leads, in the order a person meets them", () => {
   const canvas = canvasOf();
-  assert.equal(canvas.title, "Ledger");
-  assert.equal(canvas.explored.flows[0].title, "Ledger");
-  assert.equal(canvas.slug, "home", "the canvas keeps its address, so its comments and links stay where they are");
-  assert.equal(canvas.route, "/");
+  assert.deepEqual(canvas.canvases.map((one) => [one.slug, one.title]), [
+    ["first-run", "First run"],
+    ["home", "Budget"],
+    ["history", "History"],
+    ["trends", "Trends"],
+    ["settings", "Settings"],
+    ["spend", "Spend"],
+  ]);
+  const home = canvas.canvases.find((one) => one.slug === "home");
+  assert.equal(home.route, "/", "the page at rest's canvas keeps the address its page had, so its comments and links stay where they are");
+  for (const one of canvas.canvases) assert.notEqual(one.title, "Home");
 });
 
-test("its tabs are its pages: each tab, then its sheets shown twice, then its other ones as a set; doors and the first run apart", () => {
+test("each canvas holds its place's sections: the surface first, then the surfaces it opens; a surface shown once joins what it opened over", () => {
   const canvas = canvasOf();
-  const sections = canvas.explored.kinds.map((one) => one.id);
-  assert.deepEqual(sections, [
-    "Ledger",
-    "Budget", "Extra income", "Everyday spending", "Budget dialogs",
-    "History", "Entry", "Export history",
-    "Trends", "July wrapped", "August wrapped",
-    "Settings", "Hryvnia rate", "Create a password", "Settings dialogs",
-    "Spend",
-    "First run",
-  ]);
-  for (const name of ["Home", "Dialogs", "Menus"]) assert.ok(!sections.includes(name), `no "${name}" section: ${sections.join(", ")}`);
-  /* Every state is in its own tab's sections: the tab at rest goes with its tab, whatever press first reached it. */
-  const screens = screensOf(canvas);
-  const inTab = (tab, names) => STATES.filter((one) => one.tab === tab && !one.firstRun && one.device === "phone").map((one) => one.id).filter((id) => names.includes(sectionOf(canvas, id)));
+  assert.deepEqual(Object.fromEntries(canvas.canvases.map((one) => [one.slug, one.explored.kinds.map((kind) => kind.id)])), {
+    "first-run": ["First run"],
+    home: ["Ledger", "Budget", "Extra income", "Everyday spending"],
+    history: ["History", "Export history"],
+    trends: ["Trends", "Wrapped"],
+    settings: ["Settings", "Hryvnia rate", "Create a password"],
+    spend: ["Spend"],
+  });
+  for (const one of canvas.canvases) {
+    const sections = one.explored.kinds.map((kind) => kind.id);
+    assert.equal(new Set(sections).size, sections.length, `no section is listed twice in ${one.slug}: ${sections.join(", ")}`);
+    for (const name of ["Home", "Dialogs", "Menus"]) assert.ok(!sections.includes(name), `no "${name}" section: ${sections.join(", ")}`);
+    /* Every frame is in a section its own canvas lists (Grouped Screens lays them out section by section, in this order). */
+    assert.deepEqual(screensOf(one).filter((screen) => !sections.includes(screen.kind)).map((screen) => screen.id), [], one.slug);
+  }
+  /* Every state of a tab is on its tab's canvas: the tab at rest goes with its tab, whatever press first reached it. */
+  for (const one of STATES.filter((state) => state.tab === "History" && state.device === "phone" && canvasHolding(canvas, state.id)))
+    assert.equal(canvasHolding(canvas, one.id), "history", one.id);
   assert.equal(sectionOf(canvas, phone("clear-search")), "History", "History at rest");
   assert.equal(sectionOf(canvas, phone("history")), "History", "History filtered from a category's sheet is History");
   assert.equal(sectionOf(canvas, phone("history-5")), "History", "the History tab pressed after a payment");
   assert.equal(sectionOf(canvas, phone("trends")), "Trends");
   assert.equal(sectionOf(canvas, phone("half-year")), "Trends");
-  assert.deepEqual(inTab("History", ["Budget", "Trends", "Settings", "Spend", "First run"]), [], "nothing of History is in another tab's page");
-  /* A sheet shown once joins its own tab's set, never another tab's. */
-  for (const id of screens.filter((one) => one.kind === "Budget dialogs").map((one) => one.id)) assert.equal(STATES.find((one) => one.id === id).tab, "Budget", id);
-  for (const id of ["9-over-the-plan", "edit", "item"]) assert.equal(sectionOf(canvas, phone(id)), "Budget dialogs", id);
-  /* The sheets one list's rows open are one kind, the ones shown once among them: named by the list's heading. */
+  /* A surface shown once sits in the section of what it opened over, never a set of its own. */
+  for (const id of ["9-over-the-plan", "edit", "item"]) assert.equal(sectionOf(canvas, phone(id)), "Budget", id);
+  assert.equal(sectionOf(canvas, phone("entry-2")), "History", "an entry's sheet, shown once, is History's");
+  assert.equal(sectionOf(canvas, phone("item-4")), "Settings", "Erase everything? is opened over Settings");
+  /* The sheets one list's rows open are one kind, named by the list's heading. */
   for (const id of ["groceries", "1-3", "eating-out", "shopping", "health"]) assert.equal(sectionOf(canvas, phone(id)), "Everyday spending", id);
-  /* A door in the app's frame beside the tabs is a page of its own, with what is opened from it. */
+  /* A door in the app's frame beside the tabs is a canvas of its own, with what is opened from it. */
   assert.equal(sectionOf(canvas, phone("settings")), "Settings");
   assert.equal(sectionOf(canvas, phone("update-now")), "Hryvnia rate");
-  assert.equal(sectionOf(canvas, phone("item-4")), "Settings dialogs", "Erase everything? is one of Settings' dialogs");
   assert.equal(sectionOf(canvas, phone("add-spending")), "Spend");
   assert.equal(sectionOf(canvas, phone("all-categories")), "Spend");
-  /* A story opened from several doors is one section a story, card by card. */
-  assert.deepEqual(["review", "you-saved-903-for-savings", "a-few-things-about-july"].map((id) => sectionOf(canvas, phone(id))), ["July wrapped", "July wrapped", "July wrapped"]);
-  assert.equal(sectionOf(canvas, phone("review-2")), "August wrapped");
+  /* A story is one section, card by card; another month's story is one template with other data, shown once. */
+  assert.deepEqual(["review", "you-saved-903-for-savings", "a-few-things-about-july"].map((id) => sectionOf(canvas, phone(id))), ["Wrapped", "Wrapped", "Wrapped"]);
+  assert.equal(canvasHolding(canvas, phone("review-2")), undefined, "August wrapped is July wrapped's template");
   /* The first run, and everything reached through it. */
   assert.deepEqual([sectionOf(canvas, phone("erase-everything")), sectionOf(canvas, phone("load-my-budget"))], ["First run", "First run"]);
-  /* Every frame is in a section the canvas lists (Grouped Screens lays them out section by section, in this order). */
-  assert.deepEqual(screens.filter((one) => !sections.includes(one.kind)).map((one) => one.id), []);
+  assert.equal(canvasHolding(canvas, phone("erase-everything")), "first-run");
 });
 
-test("a phone-only app's desktop shows its one page alone, named by what it says", () => {
+test("a section's description belongs to its own canvas, even where two canvases have a section of one name", () => {
+  const RUN3 = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "one-page", "ledger-explored-3.json"), "utf8"));
+  const { canvases } = unionOf(RUN3);
+  const edits = canvases.filter((one) => one.explored.kinds.some((kind) => kind.id === "Edit"));
+  assert.ok(edits.length >= 2, `"Edit" is a section in two canvases: ${edits.map((one) => one.slug).join(", ")}`);
+  for (const one of canvases) {
+    const sections = one.explored.kinds.map((kind) => kind.id);
+    assert.equal(new Set(sections).size, sections.length, `no section is listed twice in ${one.slug}: ${sections.join(", ")}`);
+    /* Only the first run's canvas holds what the first run opens. */
+    for (const kind of one.explored.kinds) assert.equal(/the first run opens/.test(kind.whatBelongs), one.slug === "first-run" && /the first run opens/.test(kind.whatBelongs), `${one.slug}: "${kind.id}" says "${kind.whatBelongs}"`);
+  }
+  const first = canvases.find((one) => one.slug === "first-run").explored.kinds.find((kind) => kind.id === "Edit");
+  const home = canvases.find((one) => one.slug === "home").explored.kinds.find((kind) => kind.id === "Edit");
+  assert.notEqual(first.whatBelongs, home.whatBelongs);
+});
+
+test("each section declares its order for Grouped Screens: the surface at rest first, errors last (`stateRank`)", () => {
+  const RUN3 = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "one-page", "ledger-explored-3.json"), "utf8"));
+  for (const made of [canvasOf(), unionOf(RUN3)])
+    for (const one of made.canvases) {
+      const bySection = new Map();
+      for (const screen of screensOf(one)) bySection.set(`${screen.device ?? "desktop"}\n${screen.kind}`, [...(bySection.get(`${screen.device ?? "desktop"}\n${screen.kind}`) ?? []), screen]);
+      for (const [key, frames] of bySection) {
+        const ranked = [...frames].sort((a, b) => a.stateRank - b.stateRank);
+        assert.ok(frames.every((frame) => Number.isInteger(frame.stateRank)), `${one.slug} ${key}: every frame is ranked`);
+        assert.equal(new Set(frames.map((frame) => frame.stateRank)).size, frames.length, `${one.slug} ${key}: one place a frame`);
+        const rest = ranked.findIndex((frame) => frame.label === "Default");
+        if (rest >= 0) assert.equal(rest, 0, `${one.slug} ${key}: the surface at rest leads (${ranked.map((frame) => frame.label).join(" | ")})`);
+        const errorAt = ranked.findIndex((frame) => /^Error\b/.test(frame.label));
+        if (errorAt >= 0) assert.ok(ranked.slice(errorAt).every((frame) => /^Error\b/.test(frame.label) || !/^(?:Default|Filled|After)\b/.test(frame.label)), `${one.slug} ${key}: errors come after the surface's own states (${ranked.map((frame) => frame.label).join(" | ")})`);
+      }
+    }
+});
+
+test("a phone-only app's desktop shows its one page alone on the page at rest's canvas, named by what it says", () => {
   const canvas = canvasOf();
   const desktop = screensOf(canvas).filter((one) => !one.device);
   assert.deepEqual(desktop.map((one) => [one.id, one.kind, one.label, one.soloKind]), [["home", "Ledger", "Ledger is made for phones", true]]);
+  assert.equal(canvasHolding(canvas, "home"), "home");
   assert.ok(!screensOf(canvas).some((one) => one.device === "phone" && one.kind === "Ledger"), "and no phone screen joins it");
 });
 
-test("frames are named in the app's words: the tab's or the surface's title, then what differs", () => {
+test("a section of one screen is marked as one in its own canvas, whatever another canvas's section of that name holds", () => {
+  /* The app named like its Settings door: the desktop's one page is a section "Settings" on the Budget canvas, and Settings has
+     a section of that name with three screens on its own canvas. */
+  const canvas = canvasOf(STATES.map((one) => (one.appName ? { ...one, appName: "Settings" } : one)));
+  const inCanvas = (slug) => screensOf(canvas.canvases.find((one) => one.slug === slug)).filter((one) => one.kind === "Settings");
+  assert.deepEqual(inCanvas("home").map((one) => [one.id, one.soloKind]), [["home", true]]);
+  assert.ok(inCanvas("settings").length >= 2 && inCanvas("settings").every((one) => !one.soloKind), JSON.stringify(inCanvas("settings").map((one) => one.id)));
+  /* Everywhere: marked exactly where the canvas's section holds one screen. */
+  for (const one of canvas.canvases) {
+    const count = new Map();
+    for (const screen of screensOf(one)) count.set(screen.kind, (count.get(screen.kind) ?? 0) + 1);
+    for (const screen of screensOf(one)) assert.equal(Boolean(screen.soloKind), count.get(screen.kind) === 1, `${one.slug}: ${screen.id} in "${screen.kind}"`);
+  }
+});
+
+test("frames say their state in the app's words, never the section's name again", () => {
   const canvas = canvasOf();
   const names = {
-    "home--phone": "Budget",
-    "clear-search": "History",
-    "this-week": "History, this week",
-    "all-time": "History, all time",
-    history: "History, from Shopping",
-    "history-5": "History, after Got back in Health",
-    "select-entries-2": "History, select entries",
-    "1-selected-2": "History, 1 selected",
-    "entry-2": "Entry, Eating out Pizza",
-    "entry-4": "Entry, Subscriptions",
-    "subscriptions-2": "Entry, Subscriptions pressed",
-    "export-history": "Export history",
-    copy: "Export history, copied",
+    "home--phone": "Default",
+    "clear-search": "Default",
+    "this-week": "This week",
+    "all-time": "All time",
+    history: "From Shopping",
+    "history-5": "This week, got back in health",
+    "select-entries-2": "Select entries",
+    "1-selected-2": "1 selected",
+    "entry-2": "Entry",
+    "export-history": "Default",
+    copy: "Copied",
     groceries: "Groceries",
     "1-3": "Groceries, $1 typed",
     "split-in-half-4": "Groceries, split in half",
-    "spent-2": "Budget, after Spent in Groceries",
-    "add-to-savings": "Extra income, enter your income",
+    "spent-2": "Success, spent in groceries",
+    "add-to-savings": "Enter your income",
     item: "Remove Eating out?",
     "item-4": "Erase everything?",
-    review: "July wrapped, card 1",
-    "you-saved-903-for-savings": "July wrapped, card 2",
-    "half-year": "Trends, half-year",
-    "update-now": "Hryvnia rate, updated",
-    "create-a-password": "Create a password",
-    "1-5": "Create a password, 1 digit typed",
-    "1-6": "Create a password, 2 digits typed",
-    "erase-everything": "First run",
-    "load-my-budget": "First run, that does not look like a Ledger budget or backup",
-    "all-categories": "Add spending, all categories",
+    review: "Stayed on budget",
+    "you-saved-903-for-savings": "You saved for savings",
+    "half-year": "Half-year",
+    "update-now": "Updated",
+    "create-a-password": "Default",
+    "1-5": "Filled, 1 digit",
+    "1-6": "Filled, 2 digits",
+    "erase-everything": "Default",
+    "load-my-budget": "Error: that does not look like a Ledger budget or backup",
+    "all-categories": "All categories",
   };
   for (const [id, name] of Object.entries(names)) assert.equal(labelOf(canvas, id === "home--phone" ? id : phone(id)), name, id);
-  const PICTURE_ONLY = /^[\p{Extended_Pictographic}\ufe0f\u200d\s]+$/u;
+  const PICTURE_ONLY = /^[\p{Extended_Pictographic}️‍\s]+$/u;
   for (const one of screensOf(canvas)) {
     assert.ok(!/^\d+$/.test(one.label), `a typed digit is no name: ${one.id}`);
     assert.ok(!PICTURE_ONLY.test(one.label), `a picture alone is no name: ${one.id} "${one.label}"`);
     assert.ok(!/^(item|review|icon|tap|control)$/i.test(one.label), `a generic word is no name: ${one.id} "${one.label}"`);
-    assert.ok(!/\b(save|spent|got back|clear search)$/i.test(one.label) || one.label.includes(","), `a press alone is no name: ${one.id} "${one.label}"`);
+    assert.ok(!/^(save|spent|got back|clear search)$/i.test(one.label), `a press alone is no name: ${one.id} "${one.label}"`);
+    assert.ok(!one.label.toLowerCase().startsWith(`${one.kind.toLowerCase()}, `), `"${one.label}" says its section's name again`);
   }
   const seen = new Map();
   for (const one of screensOf(canvas)) {
@@ -253,24 +321,23 @@ test("frames are named in the app's words: the tab's or the surface's title, the
   }
 });
 
-test("a name met twice in one section takes what tells them apart, never a bare number", () => {
-  const twins = [
-    { ...STATES.find((one) => one.id === phone("select-entries-2")) },
-    { ...STATES.find((one) => one.id === phone("select-entries-2")), id: "home-select-entries-3--phone", steps: [...STATES.find((one) => one.id === phone("clear-search")).steps, { click: "Select entries", role: "button" }] },
-  ];
-  const canvas = canvasOf([...STATES, twins[1]]);
-  assert.equal(labelOf(canvas, phone("select-entries-2")), "History, select entries, from Rent", "the state it was reached from tells it apart");
-  assert.equal(labelOf(canvas, "home-select-entries-3--phone"), "History, select entries", "and the one from the tab at rest needs nothing more");
-  assert.equal(labelOf(canvasOf(), phone("select-entries-2")), "History, select entries", "alone in its section, it needs nothing more either");
+test("a name met twice in one section takes what tells them apart, never a bare number; one template with other data is shown once", () => {
+  const twins = { ...STATES.find((one) => one.id === phone("select-entries-2")), id: "home-select-entries-3--phone", steps: [...STATES.find((one) => one.id === phone("clear-search")).steps, { click: "Select entries", role: "button" }] };
+  const canvas = canvasOf([...STATES, twins]);
+  assert.equal(labelOf(canvas, phone("select-entries-2")), "Select entries, from Rent", "the state it was reached from tells it apart");
+  assert.equal(labelOf(canvas, "home-select-entries-3--phone"), "Select entries", "and the one from the tab at rest needs nothing more");
+  assert.equal(labelOf(canvasOf(), phone("select-entries-2")), "Select entries", "alone in its section, it needs nothing more either");
+  /* The same sheet opened again by other doors, alike but for its data, is one template: the first one met stands for them. */
   const doors = ["a", "b"].map((n) => ({ ...STATES.find((one) => one.id === phone("export-history")), id: `home-door-${n}--phone`, label: "Export history", surface: "Export history", steps: [...STATES.find((one) => one.id === phone("clear-search")).steps, { click: `css=#main > div:nth-of-type(${n === "a" ? 1 : 2}) > button` }], note: "After pressing Export" }));
-  const numbered = canvasOf([...STATES, ...doors]);
-  assert.deepEqual(doors.map((one) => labelOf(numbered, one.id)), ["Export history, second", "Export history, third"], "states alike but for their data say which they are, in words");
+  const shown = canvasOf([...STATES, ...doors]);
+  assert.deepEqual([phone("export-history"), ...doors.map((one) => one.id)].map((id) => labelOf(shown, id)), ["Default", undefined, undefined]);
 });
 
 test("a sheet goes with the tab its presses open it over, whatever tab the explorer read live; a story is its door's, card by card", () => {
   /* The explorer works on from wherever a press left the page, so under an open sheet it may read another tab. */
   const misread = STATES.map((one) => (one.id === phone("item") ? { ...one, tab: "History" } : one));
-  assert.equal(sectionOf(canvasOf(misread), phone("item")), "Budget dialogs");
+  assert.equal(sectionOf(canvasOf(misread), phone("item")), "Budget");
+  assert.equal(canvasHolding(canvasOf(misread), phone("item")), "home");
   const trends = STATES.find((one) => one.id === phone("trends")).steps;
   const card = (id, steps, expect, note = "After pressing Review") => ({ id: `home-${id}--phone`, label: "Review", note, route: "/", kind: "Ledger", stateKind: "dialog", surface: "Review", steps: [...trends, ...steps], expect, device: "phone", fleeting: true, tab: "Trends" });
   const door = { click: "Q3 wrapped, not watched yet", role: "button" };
@@ -283,12 +350,14 @@ test("a sheet goes with the tab its presses open it over, whatever tab the explo
     card("q3-facts", [door, tap, answer, tap, tap], ["A few things about Jul – Sept"]),
   ];
   const canvas = canvasOf([...STATES, ...story]);
+  /* The quarter's story is the same feature as the months': its cards the monthly story shows too (the first, the facts) are
+     that story's, and only what it alone shows joins the one section, named by what it shows. */
   assert.deepEqual(story.map((one) => [sectionOf(canvas, one.id), labelOf(canvas, one.id)]), [
-    ["Q3 wrapped", "Q3 wrapped, card 1"],
-    ["Q3 wrapped", "Q3 wrapped, card 2"],
-    ["Q3 wrapped", "Q3 wrapped, card 2, raise to $125 a month"],
-    ["Q3 wrapped", "Q3 wrapped, card 4"],
-  ], "the cards are counted by the taps that turned them, a state met again on the way included");
+    [undefined, undefined],
+    ["Wrapped", "This one keeps going over"],
+    ["Wrapped", "Selected"],
+    [undefined, undefined],
+  ], "each card is named by what it shows, its data left out; a choice made on a card is that card selected");
 });
 
 /* ------------------------------------------------------------------ round two: the canvas filmed for the talk (judge round 2) */
@@ -349,61 +418,61 @@ const ROUND_TWO = [
 
 const roundTwo = (states = ROUND_TWO) => canvasOf(states);
 
-test("sibling sheets of one kind are one section, named by their list's heading; confirmations of one verb one more", () => {
+test("sibling sheets of one kind are one section, named by their list's heading; a sheet shown once joins what it opened over", () => {
   const canvas = roundTwo();
-  const sections = canvas.explored.kinds.map((one) => one.id);
-  assert.deepEqual(sections, [
-    "Budget", "Everyday spending", "Once a month", "Edit", "Remove confirmations", "Goals", "New category", "Budget dialogs",
-    "History", "Trends", "October wrapped",
-    "Settings", "Settings dialogs",
-    "First run", "Example budget",
-  ]);
-  assert.deepEqual(["phone", "internet", "utilities", "utilities-2"].map((id) => sectionOf(canvas, phone(id))), ["Once a month", "Once a month", "Once a month", "Once a month"], "the receipts, a sheet shown once among them");
-  assert.deepEqual(["savings", "new-laptop", "car"].map((id) => sectionOf(canvas, phone(id))), ["Goals", "Goals", "Goals"], "the main goal's card joins the goals under the same heading");
-  assert.deepEqual(["item", "item-2"].map((id) => sectionOf(canvas, phone(id))), ["Remove confirmations", "Remove confirmations"]);
-  assert.deepEqual(screensOf(canvas).filter((one) => one.kind === "Budget dialogs").map((one) => one.label), ["Type", "Categories"], "what is left is a sheet of its own kind each");
+  assert.deepEqual(Object.fromEntries(canvas.canvases.map((one) => [one.slug, one.explored.kinds.map((kind) => kind.id)])), {
+    "first-run": ["First run", "Income", "Budget after the first run", "Groceries (example)"],
+    home: ["Budget", "Everyday spending", "Once a month", "Edit", "Goals", "New category"],
+    history: ["History"],
+    trends: ["Trends", "Wrapped"],
+    settings: ["Settings"],
+  });
+  assert.deepEqual(["phone", "utilities"].map((id) => sectionOf(canvas, phone(id))), ["Once a month", "Once a month"], "the receipts");
+  assert.deepEqual(["savings", "new-laptop"].map((id) => sectionOf(canvas, phone(id))), ["Goals", "Goals"], "the main goal's card joins the goals under the same heading");
+  /* One receipt, goal or confirmation alike but for its data stands for the others (one template). */
+  for (const id of ["internet", "utilities-2", "car", "item-2"]) assert.equal(canvasHolding(canvas, phone(id)), undefined, id);
+  /* A confirmation shown once, the type picker and the categories sheet join the page they opened over. */
+  assert.deepEqual(["item", "type", "categories"].map((id) => sectionOf(canvas, phone(id))), ["Budget", "Budget", "Budget"]);
   /* With no heading recorded (an older run), the kind is named by its first sheet, never a catch-all. */
   const unnamed = roundTwo(ROUND_TWO.map(({ group, ...rest }) => rest));
-  assert.equal(sectionOf(unnamed, phone("internet")), "Phone and 2 more");
+  assert.equal(sectionOf(unnamed, phone("utilities")), "Phone and 1 more");
 });
 
-test("a page a door's sheet closes back to is its tab's: the Budget after a backup is the Budget's, not Settings'", () => {
+test("a page a door's sheet closes back to is its tab's, named by the message it shows: the Budget after a backup is the Budget's, not Settings'", () => {
   const canvas = roundTwo();
-  assert.deepEqual(["copy-backup", "save-backup-file"].map((id) => [sectionOf(canvas, phone(id)), labelOf(canvas, phone(id))]), [
-    ["Budget", "Budget, after Copy backup"],
-    ["Budget", "Budget, after Save backup file"],
+  assert.deepEqual(["copy-backup", "save-backup-file"].map((id) => [canvasHolding(canvas, phone(id)), sectionOf(canvas, phone(id)), labelOf(canvas, phone(id))]), [
+    ["home", "Budget", "Success, copy backup"],
+    ["home", "Budget", "Success, save backup file"],
   ]);
-  assert.deepEqual(screensOf(canvas).filter((one) => one.kind === "Settings").map((one) => one.id), [phone("settings")]);
+  assert.deepEqual(screensOf(canvas).filter((one) => one.kind === "Settings").map((one) => one.id), [phone("settings"), phone("backup-and-restore"), phone("item-6")]);
 });
 
-test("the first run and the example budget it opens are two sections", () => {
+test("the first run and the example budget it opens are sections of the First run canvas", () => {
   const canvas = roundTwo();
-  assert.deepEqual(["erase-everything", "income", "extra-income-2"].map((id) => sectionOf(canvas, phone(id))), ["First run", "First run", "First run"], "the first income is the first run's");
-  assert.deepEqual(["or-start-with-example-categories", "groceries-example", "got-back-7", "eating-out-example"].map((id) => sectionOf(canvas, phone(id))), ["Example budget", "Example budget", "Example budget", "Example budget"]);
-  assert.equal(labelOf(canvas, phone("or-start-with-example-categories")), "Example budget");
-  assert.equal(labelOf(canvas, phone("got-back-7")), "Groceries (example), type an amount first", "a message the press put up, not the press");
+  assert.deepEqual(["erase-everything", "income", "extra-income-2", "or-start-with-example-categories", "groceries-example", "got-back-7"].map((id) => canvasHolding(canvas, phone(id))), Array(6).fill("first-run"));
+  assert.deepEqual(["erase-everything", "income", "extra-income-2"].map((id) => sectionOf(canvas, phone(id))), ["First run", "Income", "Income"], "the first income is the first run's");
+  assert.equal(sectionOf(canvas, phone("or-start-with-example-categories")), "Budget after the first run");
+  assert.equal(labelOf(canvas, phone("or-start-with-example-categories")), "Default");
+  assert.deepEqual(["groceries-example", "got-back-7"].map((id) => sectionOf(canvas, phone(id))), ["Groceries (example)", "Groceries (example)"]);
+  assert.equal(labelOf(canvas, phone("got-back-7")), "Error: type an amount first", "a message the press put up, not the press, led by Error");
 });
 
 test("short names that read well: no word said twice, no badge run into a name, no bare counter, the type picked", () => {
   const canvas = roundTwo();
   const names = {
-    save: "Budget, after Save in Phone",
-    paid: "Budget, after Paid in Utilities",
-    budget: "Budget, after October wrapped",
-    "trends-2": "Trends, after October wrapped",
+    save: "Success, save in phone",
+    paid: "Success, paid in utilities",
     utilities: "Utilities",
-    "utilities-2": "Utilities, paid",
-    "edit-12": "Edit, Savings",
-    "edit-15": "Edit, Goal picked",
-    "edit-8": "Edit, Everyday spending picked",
-    "new-category": "New category, Everyday spending",
-    "new-category-2": "New category, Once a month",
-    "new-category-3": "New category, Set aside",
-    "new-category-4": "New category",
-    "goal-apartment-car-wedding": "New category, Goal pressed",
+    "edit-12": "Savings",
+    "edit-8": "Everyday spending picked",
+    "new-category": "Default",
+    "goal-apartment-car-wedding": "Goal pressed",
   };
   for (const [id, name] of Object.entries(names)) assert.equal(labelOf(canvas, phone(id)), name, id);
+  /* A page a press left behind with nothing to name (a story closed, a tab pressed after it) is the page already shown. */
+  for (const id of ["budget", "trends-2"]) assert.equal(labelOf(canvas, phone(id)), undefined, id);
   for (const one of screensOf(canvas)) {
+    assert.ok(!/^After\b/.test(one.label), `a name built from the press: "${one.label}"`);
     const parts = one.label.split(/,\s*/);
     assert.ok(new Set(parts.map((part) => part.toLowerCase())).size === parts.length, `a part said twice: "${one.label}"`);
     assert.ok(!/\b\d+,|\s\d+$|^\S+ \d+,/.test(one.label) || /\$|typed|card|\d+ (?:nov|oct|dec)/i.test(one.label), `a bare counter: "${one.label}"`);
@@ -418,13 +487,16 @@ test("the explorer's grouping fields stay out of the canvas: it reads each frame
 
 test("a run that is no one-page app keeps today's sections and names", () => {
   const states = STATES.map(({ appName, tab, frame, firstRun, ...rest }) => rest);
-  const canvas = canvasOf(states);
+  const canvases = pageCanvases(run(states), { taken: ["design-system", "product"] });
+  assert.equal(canvases.length, 1, "one address, one canvas");
+  const [canvas] = canvases;
   assert.equal(canvas.title, "Home");
   assert.equal(canvas.explored.kinds[0].id, "Home");
   assert.ok(canvas.explored.kinds.some((one) => one.id === "Dialogs"));
   for (const one of screensOf(canvas)) assert.equal(one.label, states.find((state) => state.id === one.id).label, one.id);
-  /* The phone's Home section holds more than a dozen screens, so it is split into parts (tool/section-cap.mjs). */
-  assert.match(sectionOf(canvas, phone("clear-search")), /^Home(, \d+ of \d+)?$/);
+  /* Over the cap a section splits by state family, never into numbered parts (tool/section-cap.mjs). */
+  assert.equal(sectionOf(canvas, phone("clear-search")), "Home");
+  assert.ok(!canvas.explored.kinds.some((one) => /, \d+ of \d+$/.test(one.id)));
   assert.equal(labelOf(canvas, phone("clear-search")), "Clear search");
 });
 
@@ -537,22 +609,26 @@ test("the explorer records the app's name, each state's tab, a door in the app's
   assert.ok(!states.some((one) => one.firstRun && one !== showing("Every coin counts")), "only the state the erase reached is marked");
   assert.equal(showing("$40 left this month")?.group, "Everyday", `a row's sheet records the heading of the row's list:\n${list}`);
 
-  const [canvas] = pageCanvases(explored, { taken: ["design-system", "coins"] });
+  const canvas = unionOf(explored, { taken: ["design-system", "coins"] });
   const screens = screensOf(canvas);
   const where = (words) => screens.find((one) => (one.expect ?? []).some((line) => line.includes(words)));
-  const named = JSON.stringify(screens.map((one) => [one.kind, one.label]), null, 1);
-  assert.equal(canvas.title, "Coins", named);
+  const named = JSON.stringify(screens.map((one) => [canvasHolding(canvas, one.id), one.kind, one.label]), null, 1);
+  /* One canvas per place the navigation leads: the first run, the tabs as the tab bar names them, the door beside them. */
+  assert.deepEqual(canvas.canvases.map((one) => one.title), ["First run", "Budget", "History", "Settings"], named);
+  assert.equal(canvas.canvases.find((one) => one.title === "Budget")?.route, "/", "the page at rest's canvas is the page's address");
   assert.equal(where("This month: 5 entries")?.kind, "History", named);
-  assert.equal(where("This month: 5 entries")?.label, "History", named);
-  assert.equal(where("This week: 2 entries")?.label, "History, this week", named);
+  assert.equal(canvasHolding(canvas, where("This month: 5 entries")?.id), "history", named);
+  assert.equal(where("This month: 5 entries")?.label, "Default", named);
+  assert.equal(where("This week: 2 entries")?.label, "This week", named);
   assert.equal(where("Everything about Coins")?.kind, "Settings", named);
   assert.equal(where("Every coin counts")?.kind, "First run", named);
+  assert.equal(canvasHolding(canvas, where("Every coin counts")?.id), "first-run", named);
   assert.equal(where("$1")?.label, "Food, $1 typed", named);
   /* The rows' sheets are one kind under their list's heading, once both were opened. */
   if (where("$10 left this month")) assert.deepEqual([where("$40 left this month")?.kind, where("$10 left this month")?.kind], ["Everyday", "Everyday"], named);
-  /* The entries opened are History's: one sheet shown twice is a section of its own, shown once it is one of History's dialogs. */
+  /* The entries opened are History's: one entry's sheet stands for the others (one template), shown once in History. */
   const entries = screens.filter((one) => (one.expect ?? []).some((line) => /Coffee at the station|Bus pass for the month/.test(line)));
-  assert.ok(entries.length >= 1, named);
-  assert.deepEqual([...new Set(entries.map((one) => one.kind))], [entries.length > 1 ? "Entry" : "History dialogs"], named);
+  assert.equal(entries.length, 1, named);
+  assert.deepEqual([entries[0].kind, canvasHolding(canvas, entries[0].id)], ["History", "history"], named);
   assert.ok(!screens.some((one) => ["Home", "Dialogs"].includes(one.kind)), named);
 });

@@ -23,10 +23,14 @@ type World = {
   stolen: boolean
   /** The reviewer presses Send to Claude on a canvas. */
   press: (slug: string) => void
+  /** The session's own folder. */
+  cwd: string
+  /** The addresses Open sent to the browser. */
+  opened: string[]
 }
 
 function world(on: On, clock: { now: () => number }): World {
-  const w: World = { files: new Map(), spawned: [], killed: [], submitted: [], notified: [], stolen: false, press: () => undefined }
+  const w: World = { files: new Map(), spawned: [], killed: [], submitted: [], notified: [], stolen: false, press: () => undefined, cwd: ROOT, opened: [] }
   const presses: Array<() => void> = []
   const children = new Map<string, () => void>()
   let nextPid = 7000
@@ -35,10 +39,11 @@ function world(on: On, clock: { now: () => number }): World {
   const isDir = (path: string) => [...w.files.keys()].some(one => one.startsWith(`${path}/`))
 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: ROOT }))
+  on('session.cwd', () => ({ value: w.cwd }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PID: PID, CLAUDE_PLUGIN_DATA: DATA } }))
   on('ui.log', () => ({ value: undefined }))
   on('ui.toast', () => ({ value: undefined }))
+  on('session.machine', () => ({ value: { sysname: 'Darwin' } }) as never)
   on('ui.notify', (_, e) => {
     w.notified.push(e.text)
     return { value: { isSent: true as const, channel: 'terminal_bell' as const } }
@@ -80,6 +85,9 @@ function world(on: On, clock: { now: () => number }): World {
       children.get(args[0]!)?.()
     }
     if (command === 'rm') for (const path of args.filter(one => !one.startsWith('-'))) w.files.delete(path)
+    if (command === 'open') w.opened.push(args[0]!)
+    if (command === 'node' && args[0]?.endsWith('/tool/serve.mjs'))
+      return { value: { exitCode: 0, stdout: 'http://localhost:4102/design-canvas\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('process.spawn', async function* (_, e) {
@@ -319,4 +327,126 @@ test('the row model picks the most pressing canvas and words each state', () => 
   const gone = { ...base, agent: { startedAt: '2026-11-26T12:00:00.000Z', finishedAt: null, step: { text: 'Capturing screens', done: 1, total: 2 }, sessionPid: 9 }, sessionAlive: false }
   expect(pickRow([gone], { working: null, done: null })).toBe(null)
   for (const text of [...rowText(pickRow([{ ...base, comments: 2 }], { working: null, done: null })!).text]) expect(text).not.toMatch(/[–—]/)
+})
+
+test('a canvas the session makes after it started is found, and a copy of the skill above it is never taken', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on, clock)
+  const project = '/home/me/scratch/repro'
+  w.cwd = project
+  /* The skill's own repository, in the home folder: it has the same folder name and must never count as a canvas. */
+  w.files.set('/home/me/design-canvas/SKILL.md', { text: '# skill', mtimeMs: T0 })
+  w.files.set('/home/me/design-canvas/shots/home/manifest.json', { text: '{"shots":[]}', mtimeMs: T0 })
+  await start($)
+  await clock.advance(1000)
+  expect([...w.files.keys()].some(one => one.startsWith('/home/me/design-canvas/rounds/'))).toBe(false)
+  w.files.set(`${project}/design-canvas/settings.json`, { text: '{}', mtimeMs: clock.now() })
+  w.files.set(`${project}/design-canvas/shots/home/manifest.json`, { text: '{"shots":[]}', mtimeMs: clock.now() })
+  for (let i = 0; i < 11; i += 1) await clock.advance(1000)
+  expect(w.files.has(`${project}/design-canvas/rounds/home/listening-${PID}.json`)).toBe(true)
+  expect([...w.files.keys()].some(one => one.startsWith('/home/me/design-canvas/rounds/'))).toBe(false)
+})
+
+test('a nearer canvas replaces a farther one, and the farther one stops being listened on', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on, clock)
+  const near = `${ROOT}/apps/web`
+  w.cwd = near
+  await start($)
+  await clock.advance(1000)
+  const far = `${ROOT}/design-canvas/rounds/checkout/listening-${PID}.json`
+  expect(w.files.has(far)).toBe(true)
+  w.files.set(`${near}/design-canvas/settings.json`, { text: '{}', mtimeMs: clock.now() })
+  w.files.set(`${near}/design-canvas/shots/home/manifest.json`, { text: '{"shots":[]}', mtimeMs: clock.now() })
+  for (let i = 0; i < 11; i += 1) await clock.advance(1000)
+  expect(w.files.has(`${near}/design-canvas/rounds/home/listening-${PID}.json`)).toBe(true)
+  expect(w.files.has(far)).toBe(false)
+})
+
+test('a snap run is one row for all its canvases: one progress, never one canvas\'s 1 of 1, done only when the run ends', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on, clock)
+  const put = (path: string, record: unknown) => w.files.set(`${ROOT}/design-canvas/${path}`, { text: JSON.stringify(record), mtimeMs: clock.now() })
+  const slugs = ['first-run', 'home', 'history', 'trends', 'settings', 'error-page']
+  for (const slug of slugs) put(`shots/${slug}/manifest.json`, { shots: [{ screenId: `${slug}-1` }, { screenId: `${slug}-2` }] })
+  const canvases = slugs.map(slug => ({ slug, title: slug === 'error-page' ? 'Error page' : slug.replace(/-/g, ' ').replace(/^[a-z]/, c => c.toUpperCase()) }))
+  const started = new Date(T0 + 500).toISOString()
+  const working = { startedAt: started, finishedAt: null, step: { text: 'Capturing screens', done: 1, total: 1 }, session: { pid: Number(PID), start: 'x' } }
+  /* One canvas's own capture is done (1 of 1) while the run goes on with the others. */
+  for (const slug of slugs) put(`rounds/${slug}/agent.json`, slug === 'error-page' ? working : { ...working, step: { text: 'Exploring the app' } })
+  put('rounds/_passed/snap-run.json', { pid: 9100, startedAt: started, endedAt: null, ready: null, label: 'Capturing Home and 3 more', done: 2, total: 8, canvases })
+  await start($)
+  await clock.advance(1000)
+  {
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    const line = await ui.find({ type: 'Text', text: /Capturing/ })
+    expect(line?.text).toContain('Capturing Home and 3 more')
+    expect(line?.text).toContain('2 of 8')
+    expect(line?.text).not.toContain('1 of 1')
+    expect(line?.text).not.toContain('Error page')
+    await ui.unmount()
+  }
+  /* A record that claims every unit done while the run goes on still reads as not done. */
+  put('rounds/_passed/snap-run.json', { pid: 9100, startedAt: started, endedAt: null, ready: null, label: 'Opening the canvas', done: 8, total: 8, canvases })
+  await clock.advance(1000)
+  {
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    expect((await ui.find({ type: 'Box' }))?.text).toContain('7 of 8')
+    await ui.unmount()
+  }
+  /* Open while it runs: the canvas list, since the run makes several canvases and none of them passed yet. */
+  {
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    await ui.press({ key: 'open' })
+    await clock.advance(100)
+    await ui.unmount()
+  }
+  expect(w.opened).toEqual(['http://localhost:4102/design-canvas'])
+  /* The run ends ready: every canvas finishes at once, and the row and the notification say so once, for all of them. */
+  const away = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await away.setWindowFocused(false)
+  const ended = new Date(T0 + 3000).toISOString()
+  for (const slug of slugs) put(`rounds/${slug}/agent.json`, { ...working, finishedAt: ended, step: null })
+  put('rounds/_passed/snap-run.json', { pid: 9100, startedAt: started, endedAt: ended, ready: true, label: 'Canvases ready', done: 8, total: 8, canvases })
+  await clock.advance(2000)
+  await away.unmount()
+  expect((await rowOn($, 'terminal')).words).toBe('6 canvases ready · 12 screens')
+  expect(w.notified).toEqual(['6 canvases ready · 12 screens'])
+})
+
+test('a snap run that stops shows no finished round; Open never goes to a canvas the page does not hold', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on, clock)
+  const put = (path: string, record: unknown) => w.files.set(`${ROOT}/design-canvas/${path}`, { text: JSON.stringify(record), mtimeMs: clock.now() })
+  w.files.delete(`${ROOT}/design-canvas/comments/checkout.json`)
+  put('shots/shortcut/manifest.json', { shots: [{ screenId: 'a' }] })
+  const started = new Date(T0 + 500).toISOString()
+  const canvases = [{ slug: 'shortcut', title: 'Shortcut' }, { slug: 'checkout', title: 'Checkout' }]
+  put('rounds/shortcut/agent.json', { startedAt: started, finishedAt: null, step: { text: 'The last run stopped: fix in progress' }, session: { pid: Number(PID), start: 'x' } })
+  put('rounds/_passed/snap-run.json', { pid: 9100, startedAt: started, endedAt: new Date(T0 + 900).toISOString(), ready: false, label: 'The last run stopped', canvases })
+  await start($)
+  await clock.advance(1000)
+  {
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    const line = await ui.find({ type: 'Text', text: /stopped/ })
+    expect(line?.text).toContain('The last run stopped: fix in progress')
+    expect(line?.text).not.toContain('Shortcut')
+    await ui.press({ key: 'open' })
+    await clock.advance(100)
+    await ui.unmount()
+  }
+  expect(w.notified).toEqual([])
+  /* A one-canvas run whose canvas never passed opens the list; once it passed, the canvas itself. */
+  put('rounds/_passed/snap-run.json', { pid: 9101, startedAt: new Date(T0 + 1500).toISOString(), endedAt: null, ready: null, label: 'Capturing Shortcut', done: 0, total: 2, canvases: [canvases[0]] })
+  await clock.advance(1000)
+  const press = async () => {
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    await ui.press({ key: 'open' })
+    await clock.advance(100)
+    await ui.unmount()
+  }
+  await press()
+  put('rounds/_passed/shortcut/index.json', { at: started, files: {}, declaration: { title: 'Shortcut' } })
+  await press()
+  expect(w.opened).toEqual(['http://localhost:4102/design-canvas', 'http://localhost:4102/design-canvas', 'http://localhost:4102/design-canvas/shortcut'])
 })

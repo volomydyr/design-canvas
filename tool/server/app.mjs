@@ -269,7 +269,7 @@ export async function canvasApp({ projectRoot, onDeclaration = () => {}, deviceT
   const current = (asPassed = false) => withSystem(true, asPassed);
   const shots = api.shotsRoute(() => withSystem(false).canvases, routeOptions);
   const systemShots = api.shotsRoute(() => withSystem(true).canvases, routeOptions);
-  const passedShots = api.shotsRoute(() => withSystem(false, true).canvases, { ...routeOptions, at: passed.resolve });
+  const passedShots = api.shotsRoute(() => withSystem(false, true).canvases, { ...routeOptions, at: passed.resolve, review: passed.comments });
   const passedSystemShots = api.shotsRoute(() => withSystem(true, true).canvases, { ...routeOptions, at: passed.resolve });
   /** A comments answer that carries the review file, as a person's page is served it (`heldComments` in passed-state.mjs). */
   const heldAnswer = async (request, response) => {

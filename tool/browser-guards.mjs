@@ -36,9 +36,11 @@
  *      GraphQL over a socket, Phoenix and LiveView, Socket.IO, Blazor, Meteor, Action Cable) is sent on to the app, and each
  *      message that reads as a save (`socketWriteVerdict`) is held there and counted with the other writes; the page gets the
  *      protocol's error reply where it has one. A socket in any other protocol is not read.
- *      The same route refuses data read from other hosts (`readVerdict` in network.mjs), sockets included, whatever the canvas
- *      says about writes: the page sees a request that failed as offline, a page's own rule answers it first, and `allowReads`
+ *      The same route lets reads from other hosts through (GET, HEAD, OPTIONS: a chart's data, an exchange rate) and refuses
+ *      everything else sent to them (`readVerdict` in network.mjs), sockets and beacons included, whatever the canvas says about
+ *      writes: the page sees a request that failed as offline, a page's own rule answers it first, and `allowReads`
  *      (settings.json) names the hosts a backend lives on. Each refused host is one line, once, and the run ends with the count.
+ *      A read that passes to another host is sent once per run and later identical reads get that first answer (outside-reads.mjs).
  *
  *   5. A `forbid` hit names its remedy. The failure line says which text was forbidden; `forbidRemedy` says what to
  *      do about it, under the failures it explains.
@@ -53,7 +55,8 @@ import path from "node:path";
 
 import { launchTracked } from "./browser-lifecycle.mjs";
 import { toolCommand } from "./project-root.mjs";
-import { isSessionRefresh, QUIET_CAP_MS, readVerdict, socketWatched, socketWriteVerdict, trackRequests, writesPolicy, writeVerdict } from "./network.mjs";
+import { isOutsideRead, isSessionRefresh, QUIET_CAP_MS, readVerdict, socketWatched, socketWriteVerdict, trackRequests, writesPolicy, writeVerdict } from "./network.mjs";
+import { runStore, serveOutside } from "./outside-reads.mjs";
 
 /* Every tool that launches a browser goes through `launchBrowser` below, so every one of them gets the lifecycle (a close in a
    finally, a kill of the process group on exit, on a signal and on the tool's own SIGKILL) and none has to remember to ask. */
@@ -297,21 +300,21 @@ let stoppedOnRefresh = false;
 /** The saved session and the addresses of the last context `openContext` opened (the project's app first). */
 let openedSession = { storageState: undefined, origins: [] };
 
-/** Every data request to another host refused in this process, host to count (`readVerdict`). */
+/** Every request to another host refused in this process (anything but a read), host to count (`readVerdict`). */
 const refusedReads = new Map();
 
-/** "2 data request(s) to other hosts refused: api.monobank.ua x1, cdn.jsdelivr.net x1", or null when none was. */
+/** "2 request(s) to other hosts refused: api.monobank.ua x1, cdn.jsdelivr.net x1", or null when none was. */
 export function readGuardSummary() {
   if (refusedReads.size === 0) return null;
   const total = [...refusedReads.values()].reduce((sum, n) => sum + n, 0);
-  return `${total} data request(s) to other hosts refused: ${[...refusedReads].map(([host, n]) => `${host} x${n}`).join(", ")}`;
+  return `${total} request(s) to other hosts refused (only reads reach them): ${[...refusedReads].map(([host, n]) => `${host} x${n}`).join(", ")}`;
 }
 
 /** The line a refused host is named with, once per run: what happened, and the setting for a backend that lives there. */
 export function readRefusedLine(who, verdict) {
   const hostname = verdict.host.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
   return (
-    `${who}: refused data from another host (${verdict.label}): the page shows it as offline, so no frame holds that moment's live answer. ` +
+    `${who}: refused a request to another host (${verdict.label}): only reads reach other hosts, so the page shows this one as offline. ` +
     `A frame's network rule can answer it; if the app's own backend lives there, list it in design-canvas/settings.json as "allowReads": ["${hostname}"]`
   );
 }
@@ -363,11 +366,19 @@ export function sessionRefreshMessage(label, { storageState, appUrl, otherApp = 
  * nothing, and an address listed in `allowWrites` is not a write. With no saved session there is nothing to refresh, and a
  * missing session is the login redirect's to report. `storageState` and `origins` default to the last context `openContext` opened.
  * `writes: false` (a canvas that declares `{ writes: "allow" }`) lets writes and the app's own sockets through and keeps refusing
- * data from other hosts.
+ * data from other hosts. * A read that passes to another host (`isOutsideRead`) is answered from `outsideReads`, the run's store (outside-reads.mjs): sent
+ * once per run, the same answer after. `outsideReads: null` sends every one.
  */
 export async function guardWrites(
   context,
-  { who = "canvas", log = (line) => console.log(line), storageState = openedSession.storageState, origins = openedSession.origins, writes = true } = {},
+  {
+    who = "canvas",
+    log = (line) => console.log(line),
+    storageState = openedSession.storageState,
+    origins = openedSession.origins,
+    writes = true,
+    outsideReads = runStore(),
+  } = {},
 ) {
   if (!summaryHooked) {
     summaryHooked = true;
@@ -450,6 +461,16 @@ export async function guardWrites(
       }
       if (refuseRead(read)) {
         await route.abort("internetdisconnected").catch(() => {});
+        return;
+      }
+      let outside = false;
+      try {
+        outside = Boolean(outsideReads) && isOutsideRead(request, { origins });
+      } catch {
+        outside = false;
+      }
+      if (outside) {
+        await serveOutside(route, outsideReads).catch(() => route.fallback().catch(() => {}));
         return;
       }
       await route.fallback().catch(() => {});

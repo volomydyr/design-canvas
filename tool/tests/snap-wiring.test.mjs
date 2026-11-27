@@ -398,3 +398,12 @@ test("--whole-page with narrowing flags is refused before anything is done", { t
   assert.match(run.output, /snap: --whole-page explores the whole page without narrowing flags, and this run gives --depth: give one or the other/);
   assert.deepEqual(calls(), []);
 });
+
+test("a rerun settles first: the finished canvases are recorded and the run is marked under way before it installs or explores", () => {
+  const source = readFileSync(path.join(TOOL, "snap.mjs"), "utf8");
+  const settle = source.indexOf("await settleBeforeRun(");
+  assert.ok(settle > 0, "snap settles the reviewer's page before it writes");
+  assert.ok(settle < source.indexOf("startOfRun({"), "before the install");
+  assert.ok(settle < source.indexOf("await step(exploring.label"), "before the explorer rewrites the screen list");
+  assert.match(source.slice(settle, settle + 200), /process\.once\("exit", end\)/, "the mark is removed whenever the run ends");
+});

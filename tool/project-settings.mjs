@@ -11,8 +11,8 @@
  *     "loginRoute": "/login",                          a sign-in route that is not called login or sign-in
  *     "locales": ["messages/en.json"],                 the shipped copy, for the preflight's claim check
  *     "allowWrites": ["/api/auth/verify"],             parts of an address the write guard lets through: a POST that only reads
- *     "allowReads": ["api.staging.example.com"],       hosts besides the app's whose data the pages may read (a backend that lives
- *                                                      elsewhere); data from any other host is refused as offline
+ *     "allowReads": ["api.staging.example.com"],       hosts besides the app's the pages may send more than reads to (a backend
+ *                                                      that lives elsewhere); reads reach any host, anything else is refused
  *     "apps": { "original": "http://localhost:3101" }  a second app the frames of a flow that says `app: "original"` are taken from
  *     "pictureScale": 2                                device pixels per CSS pixel in every web picture: 1 (the default) or 2,
  *                                                      for pictures that stay sharp when a recording zooms in close
@@ -601,7 +601,7 @@ function readPlatformKeys(raw, root, fail) {
           return say(`storage.${area} "${name}" is a string, or { "file": "<path inside the project>" } holding the value`);
         const file = value.file.trim();
         if (!insideProject(root, file))
-          return say(`storage.${area} "${name}" names ${file}, which is not inside the project: keep the value inside it, for example design-canvas/project/seeds/${name}.json`);
+          return say(`storage.${area} "${name}" names ${file}, which is not inside the project: keep the value inside it, for example design-canvas/seeds/${name}.json`);
         storage[area][name] = { file: path.resolve(root, file) };
       }
     }

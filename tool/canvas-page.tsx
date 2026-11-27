@@ -21,14 +21,14 @@ import { SettingsButton } from "./core/canvas-settings";
 import { useCanvasTheme } from "./core/canvas-theme";
 import { SECTION_PANEL, STAGE } from "./core/canvas-surface";
 import { CanvasView } from "./core/canvas-view";
-import { homeGroups } from "./core/canvas-home";
 import { loadComments, loadHome, loadSystem, systemShotUrl, waitingOn } from "./core/comments-client";
 import { cn } from "./core/cn";
 import { layoutKinds } from "./core/graph-layout";
 import { IconComponent, IconHome, IconSearch } from "./core/icons";
 import { systemCellKey } from "./core/system";
 import { SYSTEM_SCREEN } from "./core/system-id.mjs";
-import { allScreens, canvasHidden, type CanvasRegistry } from "./core/types";
+import { allScreens, canvasHidden, type CanvasRegistry, restingScreen } from "./core/types";
+import { listedGroups } from "./core/canvas-home";
 import { expandVariants } from "./core/variants";
 import { TEXT_WRAP_CSS, useLastWordsKept } from "./core/text-wrap";
 
@@ -108,6 +108,21 @@ function framesOf(declaration: CanvasRegistry[string]) {
   return allScreens(expanded).filter(({ view }) => view !== "reference");
 }
 
+/** A canvas's screens by section, in the order its Grouped Screens view lays them out, or as declared when that layout fails. */
+function sectionsOf(declaration: CanvasRegistry[string], shots: Record<string, { w: number; h: number }>) {
+  let expanded = declaration;
+  try {
+    expanded = expandVariants(declaration);
+  } catch {
+    /* Laid out as declared. */
+  }
+  try {
+    return layoutKinds(expanded, (id) => (shots[id] ? { w: shots[id].w, h: shots[id].h } : undefined)).groups.map((group) => group.nodes.map((node) => node.screen));
+  } catch {
+    return [framesOf(declaration).map(({ screen }) => screen)];
+  }
+}
+
 type HomeShot = { src: string; w: number; h: number };
 type HomeFacts = { cover: string | null; covers?: { dark?: number; light?: number }; waits: boolean; parts?: string[]; partCount?: number; shots?: Record<string, HomeShot> };
 
@@ -167,12 +182,12 @@ function useHomeFacts(canvases: CanvasRegistry): Record<string, HomeFacts> {
         const notes = { comments: one?.comments ?? [], waiting: one?.waiting ?? {} };
         const shots = Object.fromEntries(manifest.map((shot) => [shot.screenId, shot]));
         const drawn = framesOf(declaration);
-        const first = drawn.map(({ screen }) => shots[screen.id]).find(Boolean) ?? manifest[0];
+        const resting = restingScreen(sectionsOf(declaration, shots), (id) => Boolean(shots[id]));
+        const first = (resting ? shots[resting.id] : undefined) ?? manifest[0];
         const reviewed = drawn.filter(({ view }) => view !== "explain").map(({ screen, groupId }) => ({ screenId: screen.id, groupId }));
         const found = waitingOn({ frames: reviewed, shots, waiting: notes.waiting, comments: notes.comments });
-        const cover = first
-          ? `/api/design-canvas/shots?canvas=${encodeURIComponent(slug)}&id=${encodeURIComponent(first.screenId)}&v=${first.hash}${first.small ? "&size=small" : ""}`
-          : null;
+        /* The full-size picture, shown smaller than it is: the small one is a quarter of it and would be enlarged on the card. */
+        const cover = first ? `/api/design-canvas/shots?canvas=${encodeURIComponent(slug)}&id=${encodeURIComponent(first.screenId)}&v=${first.hash}` : null;
         const pictures: Record<string, HomeShot> = {};
         for (const shot of manifest)
           pictures[shot.screenId] = {
@@ -219,10 +234,12 @@ const CanvasMini = memo(function CanvasMini({ declaration, shots }: { declaratio
     }
   }, [declaration, shots]);
   /* Drawn at the canvas's own world sizes (canvas-view.tsx and canvas-frame.tsx): each group on its rounded panel with its title,
-     each screen with its name above it and its row of buttons under it. */
+     each screen with its name above it and its row of buttons under it. A screen's name is cut with an ellipsis at its picture's
+     width, as on the canvas (`chromeWidth`), a phone's at its smaller size; a section's title at its panel's inner width. */
   const SECTION_PAD = 90;
   const GROUP_SIZE = 132;
   const NAME_SIZE = 42;
+  const PHONE_NAME_SIZE = 34;
   const CAPTION_GAP = 26;
   const FOOT_GAP = 20;
   const BUTTON_H = 52;
@@ -284,19 +301,20 @@ const CanvasMini = memo(function CanvasMini({ declaration, shots }: { declaratio
           {view.groups.map((group) => (
             <span
               key={`${group.id}-title`}
-              className="absolute whitespace-nowrap font-semibold leading-none"
-              style={{ left: px(group.box.x - view.x0), top: py(group.box.y - view.y0), fontSize: fs(GROUP_SIZE), letterSpacing: fs(-GROUP_SIZE * 0.025), color: ink }}
+              className="absolute overflow-hidden text-ellipsis whitespace-nowrap font-semibold leading-none"
+              style={{ left: px(group.box.x - view.x0), top: py(group.box.y - view.y0), maxWidth: px(group.box.w), fontSize: fs(GROUP_SIZE), letterSpacing: fs(-GROUP_SIZE * 0.025), color: ink }}
             >
               {group.title}
             </span>
           ))}
           {view.nodes.map((node) => {
             const shot = shots?.[node.screen.id];
+            const nameSize = (node.screen.device ?? "desktop") === "phone" ? PHONE_NAME_SIZE : NAME_SIZE;
             return (
               <span key={node.screen.id}>
                 <span
-                  className="absolute whitespace-nowrap font-semibold leading-none"
-                  style={{ left: px(node.x - view.x0), top: py(node.y - CAPTION_GAP - NAME_SIZE - view.y0), fontSize: fs(NAME_SIZE), color: ink }}
+                  className="absolute overflow-hidden text-ellipsis whitespace-nowrap font-semibold leading-none"
+                  style={{ left: px(node.x - view.x0), top: py(node.y - CAPTION_GAP - nameSize - view.y0), width: px(node.w), fontSize: fs(nameSize), letterSpacing: fs(-nameSize * 0.015), color: ink }}
                 >
                   {node.screen.label}
                 </span>
@@ -398,11 +416,11 @@ export function CanvasIndex({ canvases }: { canvases: CanvasRegistry }) {
     .filter((slug) => slug !== system)
     .map((slug) => {
       const drawn = framesOf(canvases[slug]);
-      return { slug, title: canvases[slug].title, address: drawn.find(({ screen }) => screen.route)?.screen.route ?? null, count: drawn.length };
+      return { slug, title: canvases[slug].title, order: canvases[slug].order, address: drawn.find(({ screen }) => screen.route)?.screen.route ?? null, count: drawn.length };
     });
   const counts = Object.fromEntries(pages.map((one) => [one.slug, one.count]));
   /* Areas are worked out over every canvas, so typing never reshapes them; the search only hides what does not match. */
-  const groups = homeGroups(pages)
+  const groups = listedGroups(pages)
     .map((group) => ({ ...group, cards: group.cards.filter((card) => finds(card.slug)) }))
     .filter((group) => group.cards.length > 0);
   const showSystem = system !== null && finds(system);

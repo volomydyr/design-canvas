@@ -105,7 +105,9 @@ async function importBundle(esbuild, entry, inputs = null, tsconfig = null, canv
     metafile: inputs !== null,
     logLevel: "silent",
     ...(plugin ? { plugins: [plugin] } : {}),
-    ...(tsconfig ? { tsconfig } : {}),
+    /* Without the project's own tsconfig, none applies: a tsconfig.json beside the skill's core (Claude Code writes one for mods
+       when the skill folder is loaded with --plugin-dir) must never change how a declaration compiles. */
+    ...(tsconfig ? { tsconfig } : { tsconfigRaw: {} }),
   });
   const js = built.outputFiles[0].text;
   /* The metafile names inputs relative to the working directory esbuild was given, which is this process's own. */

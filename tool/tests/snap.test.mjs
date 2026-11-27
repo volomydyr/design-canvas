@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { canvasSlugOk, cleanupPartial, clearStarter, declareCanvas, partsMissing, reviewerAppDown, snapVerdict, systemJudgment } from "../snap.mjs";
+import { canvasSlugOk, cleanupPartial, clearStarter, declareCanvas, handOverLine, partsMissing, reviewerAppDown, snapVerdict, systemJudgment } from "../snap.mjs";
 import { toolArgs } from "./skill-tools.mjs";
 
 const made = [];
@@ -74,6 +74,16 @@ test("READY FOR REVIEW only when every capture and every check passed; the verdi
   assert.equal(capture.ready, false);
   const system = snapVerdict({ results: [{ slug: "camera", capture: { status: 0 }, check: ran(0, "PASS") }], systemCheck: ran(1, "FAIL (1): missing state 1") });
   assert.equal(system.line, "NOT READY: fix the lines above and run snap again before the reviewer is told (check: PASS; design system: FAIL (1): missing state 1)");
+});
+
+test("the hand-over link: the canvas list once the project holds more than one canvas, else its one canvas", () => {
+  const link = "http://localhost:4999/design-canvas";
+  assert.equal(handOverLine({ link, slugs: ["home"] }), `the canvas, the one link to hand over: ${link}/home`);
+  assert.equal(handOverLine({ link: `${link}/`, slugs: ["home", "home"] }), `the canvas, the one link to hand over: ${link}/home`);
+  assert.equal(handOverLine({ link, slugs: ["home", "budget", "first-run"] }), `the canvas list (3 canvases), the one link to hand over: ${link}`);
+  /* A built Design System is a canvas of the list too. */
+  assert.equal(handOverLine({ link, slugs: ["home"], systemBuilt: true }), `the canvas list (2 canvases), the one link to hand over: ${link}`);
+  assert.equal(handOverLine({ link: null, slugs: ["home"] }), "the canvas: (serve.mjs printed no link: run it again)");
 });
 
 test("the Design System run's failures reach the judgment list: a part not shown alone, one not photographed, nothing shot, a refusal, its exit", () => {

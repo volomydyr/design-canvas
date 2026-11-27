@@ -28,9 +28,11 @@
  * below): a GraphQL mutation, an operation whose type cannot be read, an upload, a REST call, a server action, a popup's request.
  * A screen's own rule runs first, so a frame can answer a save (a refusal) and nothing reaches the server either way.
  *
- * Data from other hosts is refused by the same guard (`readVerdict` below): a fetch, an XHR or a socket to a host that is not the
- * app's, another app's, this machine's or one listed in `allowReads` fails as offline, so a frame never shows that moment's live
- * data from a third party. A rule on its address answers it first, the same way.
+ * Reads from other hosts pass (a GET, HEAD or OPTIONS: a chart's data, an exchange rate), so a frame shows what a person sees.
+ * Each is sent once per run and every later identical read is answered from that first answer (`isOutsideRead` below,
+ * outside-reads.mjs), so the pictures, the check and its proof of Open show the same numbers and no load waits on the service.
+ * Anything else to a host that is not the app's, another app's, this machine's or one listed in `allowReads` (a POST, a beacon, a
+ * socket) is refused by the same guard (`readVerdict` below) and fails as offline. A rule on its address answers it first.
  *
  * A GraphQL operation is named the way the app sends it: the `operationName`, or the name after `query` or `mutation` in the
  * document, exact and case sensitive. A screen's own rule that no request matches is a failed claim: a hold that matches
@@ -560,14 +562,26 @@ export const isLoopback = (hostname) =>
   hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "[::1]" || hostname === "0.0.0.0" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
 
 /**
- * Is this request data read from another host, which the canvas answers instead of sending: `{ refuse: false }` or
- * `{ refuse: true, host, label }`, a pure decision so it is tested without a browser. Refused: a request whose type is not one of
- * the page's own parts (`PAGE_PARTS`: a fetch, an XHR, an event stream, a socket, a beacon, anything else), on the web (http, https,
- * ws, wss), to a host that is not this machine, not the host of an address in `origins` (the pages' own, from `openContext`) or
- * of the settings' `appUrl` and `apps`, and not listed in `allowReads`. A live answer from another host (an exchange rate, a feed)
- * would put that moment's data into a frame, and the press that asked would reach a third party.
+ * Is this request one the canvas refuses instead of sending to another host: `{ refuse: false }` or `{ refuse: true, host, label }`,
+ * a pure decision so it is tested without a browser. A read from another host passes: a GET, HEAD or OPTIONS over http or https
+ * (a chart's data, an exchange rate, a feed), so a frame shows the content a person sees. Refused: anything else whose type is not
+ * one of the page's own parts (`PAGE_PARTS`: a POST or other write, a beacon, a socket), on the web (http, https, ws, wss), to a
+ * host that is not this machine, not the host of an address in `origins` (the pages' own, from `openContext`) or of the
+ * settings' `appUrl` and `apps`, and not listed in `allowReads`. Nothing is sent to a third party but a read.
  */
 export function readVerdict(request, { origins = [] } = {}) {
+  const { outside, ...verdict } = judgeRead(request, { origins });
+  return verdict;
+}
+
+/**
+ * Is this request a plain read the guard lets through to another host (not this machine, not the app's or another app's host,
+ * not one in `allowReads`), whose answer is kept for the run (`serveOutside` in outside-reads.mjs)? The page's own parts
+ * (pictures, scripts, fonts) are not: they load as they always did.
+ */
+export const isOutsideRead = (request, { origins = [] } = {}) => judgeRead(request, { origins }).outside === true;
+
+function judgeRead(request, { origins = [] } = {}) {
   if (PAGE_PARTS.has(request.resourceType?.())) return { refuse: false };
   let url;
   try {
@@ -587,7 +601,11 @@ export function readVerdict(request, { origins = [] } = {}) {
   });
   if (own) return { refuse: false };
   if (readHosts.allowed.some((entry) => (entry.includes(":") ? entry === url.host.toLowerCase() : entry === hostname))) return { refuse: false };
-  const method = String(request.method?.() ?? "GET").toUpperCase();
+  /* A plain read (GET, HEAD, OPTIONS over http or https) passes, so a chart's data or an exchange rate shows as the person sees
+     it. A socket can send as well as read, and a request with no method given is judged as before: both stay refused. */
+  const given = request.method?.();
+  if (given && READ_METHODS.has(String(given).toUpperCase()) && /^https?:$/.test(url.protocol) && request.resourceType?.() !== "websocket") return { refuse: false, outside: true };
+  const method = String(given ?? "GET").toUpperCase();
   return { refuse: true, host: url.host, label: `${method} ${url.host}${url.pathname}` };
 }
 

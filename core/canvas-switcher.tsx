@@ -7,7 +7,7 @@
  */
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "./cn";
 import {
@@ -25,7 +25,7 @@ import {
 } from "./canvas-motion";
 import { MENU_ROW, SettingsLevel } from "./canvas-settings";
 import { IconChevron, IconComponent, IconHome, IconRight, IconSettings } from "./icons";
-import { DESIGN_SYSTEM_SLUG } from "./types";
+import { byCanvasOrder, DESIGN_SYSTEM_SLUG } from "./types";
 
 /** What waits on one canvas, by kind. */
 export type Waits = { fresh: number; changed: number; comments: number };
@@ -75,6 +75,19 @@ function LevelFade({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** A canvas as the switcher lists it. */
+export type SwitcherCanvas = { slug: string; title: string; section: string | null; frames: number | null; order?: number | null; system?: boolean };
+
+/**
+ * The canvases in the order the list shows them: the project's one order (`byCanvasOrder`, the home page's too), then kept
+ * together by `section`, the canvases without one first and each section where its first canvas falls.
+ */
+export function switcherOrder<T extends SwitcherCanvas>(canvases: T[]): T[] {
+  const sorted = [...canvases].sort((a, b) => byCanvasOrder({ ...a, system: a.system || a.slug === DESIGN_SYSTEM_SLUG }, { ...b, system: b.system || b.slug === DESIGN_SYSTEM_SLUG }));
+  const sections = [...new Set(sorted.map((one) => one.section))].sort((a, b) => (a === null ? -1 : b === null ? 1 : 0));
+  return sections.flatMap((section) => sorted.filter((one) => one.section === section));
+}
+
 /** The menu's items, in order, as the arrow keys move through them. */
 const itemsIn = (panel: HTMLElement | null) =>
   panel ? [...panel.querySelectorAll<HTMLElement>("[data-canvas-menu-item]")] : [];
@@ -89,7 +102,7 @@ const navigate = (event: React.MouseEvent<HTMLAnchorElement>, go: () => void) =>
 export function CanvasSwitcher({
   title,
   canvas,
-  siblings,
+  siblings: declared,
   waitingIn,
   waitsElsewhere,
   onOpenChange,
@@ -102,12 +115,13 @@ export function CanvasSwitcher({
   /** This canvas's title, on the button. */
   title: string;
   canvas: string;
-  siblings: Array<{ slug: string; title: string; section: string | null; frames: number | null }>;
+  siblings: SwitcherCanvas[];
   /** What waits on a canvas, or undefined while it has not been read. */
   waitingIn: (slug: string) => Waits | undefined;
   waitsElsewhere: boolean;
 }) {
   const router = useRouter();
+  const siblings = useMemo(() => switcherOrder(declared), [declared]);
   /** Whether the list is open; a press outside or Escape closes it. */
   const [switching, setSwitching] = useState(false);
   const switcherRef = useRef<HTMLDivElement | null>(null);

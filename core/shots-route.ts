@@ -33,6 +33,7 @@ import { systemSetOf } from "./system-id.mjs";
 import {
   allScreens,
   canvasHidden,
+  type CanvasCommentFile,
   type CanvasDeclaration,
   type CanvasRegistry,
   type CanvasShotManifest,
@@ -107,6 +108,12 @@ export type ShotsRouteOptions = {
   canvasDir?: () => string;
   hidden?: () => boolean;
   at?: (file: string) => string;
+  /**
+   * A canvas's review file as a person's page is served it, for the home page's answer: the canvas server holds what a round
+   * under way wrote into it (queued screens, notes marked worked) until that round passes, as it does for the comments route.
+   * Unset, the file is read as it is.
+   */
+  review?: (slug: string, file: CanvasCommentFile) => CanvasCommentFile;
 };
 
 /** Reads a file as `at` maps it. */
@@ -517,10 +524,11 @@ export function shotsRoute(
         await Promise.all(
           Object.entries(registry).map(async ([slug, declaration]) => {
             if (declaration.system) return;
-            const [shots, notes] = await Promise.all([
+            const [shots, read] = await Promise.all([
               briefShots(SHOTS, slug, at),
               readCommentFile(commentPaths(dir, slug)).catch(() => null),
             ]);
+            const notes = read && options.review ? options.review(slug, read) : read;
             /* Each cover's version (its file time), so the home page asks for a new one only after a round has replaced it. */
             const cover: Record<string, number> = {};
             for (const theme of ["dark", "light"]) {

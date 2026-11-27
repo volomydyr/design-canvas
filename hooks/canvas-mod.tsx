@@ -13,6 +13,9 @@
  *   working on, which is what ends that work on the canvas (the same step the skill's hand-over took by starting the waiter).
  * - The row shows, most pressing first: Claude working on what was handed over, a run in progress with its counts, a finished
  *   round, open notes (waiting to be sent, or sent and not done yet). No open note: no row.
+ * - A snap run is one run however many canvases it makes (`rounds/_passed/snap-run.json`, tool/passed-state.mjs): one progress
+ *   across all of them, done only when the run ends, and one finished round when it ends ready. Open goes to the canvas list
+ *   when the run made several canvases, and never to a canvas the reviewer's page does not hold.
  */
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
@@ -69,6 +72,7 @@ const LISTENING_SECTION = {
 /* Kept in the module: a reload starts them over, and the next tick reads the files again. */
 let root: string | null = null
 let lookedForRootAt = -Infinity
+let rootIsSessionFolder = false
 let pid: string | null = null
 let pluginData: string | null = null
 let startedAt = ''
@@ -89,6 +93,74 @@ let titles: Record<string, string> = {}
 let titlesAt = -Infinity
 let lastRow = 'null'
 let lastViews: CanvasView[] = []
+
+/** A snap run's progress as tool/passed-state.mjs writes it, read defensively. */
+type SnapRun = {
+  pid: number
+  startedAt: string | null
+  endedAt: string | null
+  ready: boolean | null
+  label: string
+  done?: number
+  total?: number
+  canvases: { slug: string; title: string }[]
+}
+const STOPPED_STEP = 'The last run stopped: fix in progress'
+let snapRun: SnapRun | null = null
+let snapRunAt = -1
+let snapRunAlive = false
+/** The snap run whose end was already shown, by its start. */
+let shownRunEnd: string | null = null
+/** A finished snap run that made several canvases: one row for all of them. */
+let doneRun: { count: number; screens: number } | null = null
+
+function snapRunOf(record: unknown): SnapRun | null {
+  if (!record || typeof record !== 'object') return null
+  const raw = record as Record<string, unknown>
+  if (!Number.isSafeInteger(raw.pid) || (raw.pid as number) <= 1) return null
+  const time = (value: unknown) => (typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : null)
+  const count = (value: unknown) => (Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null)
+  const canvases = Array.isArray(raw.canvases)
+    ? (raw.canvases as { slug?: unknown; title?: unknown }[])
+        .filter(one => typeof one?.slug === 'string' && SLUG.test(one.slug))
+        .map(one => ({ slug: one.slug as string, title: typeof one.title === 'string' && one.title.trim() ? one.title.trim() : nameFromSlug(one.slug as string) }))
+    : []
+  const done = count(raw.done)
+  const total = count(raw.total)
+  return {
+    pid: raw.pid as number,
+    startedAt: time(raw.startedAt),
+    endedAt: time(raw.endedAt),
+    ready: typeof raw.ready === 'boolean' ? raw.ready : null,
+    label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim().slice(0, 120) : 'Exploring the app',
+    ...(done !== null && total !== null && total > 0 ? { done: Math.min(done, total - (time(raw.endedAt) ? 0 : 1)), total } : {}),
+    canvases,
+  }
+}
+
+/** Where a run's row opens: its one canvas, or the canvas list (an empty slug) when it made several or none yet. */
+const runSlug = (run: SnapRun) => (run.canvases.length === 1 ? run.canvases[0]!.slug : '')
+
+/** The row a snap run stands for, or null: its progress while it runs, its stop while Claude fixes it. */
+function snapRow(views: readonly CanvasView[]): CanvasRow | null {
+  const run = snapRun
+  if (!run) return null
+  const title = run.canvases.length === 1 ? run.canvases[0]!.title : 'Canvases'
+  if (!run.endedAt && snapRunAlive)
+    return { kind: 'run', slug: runSlug(run), title, label: run.label, ...(run.total ? { done: run.done ?? 0, total: run.total } : {}), startedAt: run.startedAt }
+  if (run.endedAt && run.ready === false) {
+    const mine = new Set(run.canvases.map(one => one.slug))
+    const fixing = views.some(view => mine.has(view.slug) && isWorking(view.agent) && view.sessionAlive && view.agent?.step?.text === STOPPED_STEP)
+    if (fixing) return { kind: 'run', slug: runSlug(run), title, label: STOPPED_STEP, startedAt: run.startedAt }
+  }
+  return null
+}
+
+/** The row's words: a finished run of several canvases reads as one. */
+function wordsOf(current: CanvasRow): { text: string; figure?: string } {
+  if (current.kind === 'done' && current.slug === '') return { text: `${current.title} ready · ${current.screens} ${current.screens === 1 ? 'screen' : 'screens'}` }
+  return rowText(current)
+}
 
 const canvasDir = () => `${root}/design-canvas`
 const roundsOf = (slug: string) => `${canvasDir()}/rounds/${slug}`
@@ -111,26 +183,63 @@ function debug($: Engine, line: string) {
   $.ui.log(`${PLUGIN}: ${line}`, { to: 'debug' })
 }
 
-/** The project's root: the nearest folder up from the session's that holds a `design-canvas/` folder. */
+/** Whether `dir/design-canvas` is a project's canvas data folder; a copy of the skill itself (its repository) never is. */
+async function holdsCanvas($: Engine, dir: string): Promise<boolean> {
+  const folder = `${dir}/design-canvas`
+  try {
+    if ((await $.fs.stat(folder)).kind !== 'dir') return false
+  } catch {
+    return false
+  }
+  if ((await $.fs.exists(`${folder}/SKILL.md`)) || (await $.fs.exists(`${folder}/.claude-plugin`))) return false
+  for (const marker of ['settings.json', 'shots', 'project']) if (await $.fs.exists(`${folder}/${marker}`)) return true
+  return false
+}
+
+/** Stops listening on the current root's canvases, as the end of the session does. */
+async function stopListening($: Engine) {
+  if (!root || !pid) return
+  const files = lastViews.map(view => `${roundsOf(view.slug)}/listening-${pid}.json`)
+  if (files.length > 0) await $.process.run(['rm', '-f', ...files]).catch(() => undefined)
+}
+
+/**
+ * The project's root: the nearest folder up from the session's that holds a canvas data folder. Until that is the session's
+ * own folder, it is looked for again now and then, so a canvas made after the session started, nearer than the one found,
+ * replaces it.
+ */
 async function findRoot($: Engine, now: number): Promise<string | null> {
-  if (root) return root
-  if (now - lookedForRootAt < NO_CANVAS_RETRY_MS) return null
+  if (rootIsSessionFolder || now - lookedForRootAt < NO_CANVAS_RETRY_MS) return root
   lookedForRootAt = now
-  let dir = await $.session.cwd()
+  const start = await $.session.cwd()
+  let found: string | null = null
+  let dir = start
   for (let hops = 0; hops < 12 && dir; hops += 1) {
-    try {
-      if ((await $.fs.stat(`${dir}/design-canvas`)).kind === 'dir') {
-        root = dir
-        return root
-      }
-    } catch {
-      /* Not here: one folder up. */
+    if (await holdsCanvas($, dir)) {
+      found = dir
+      break
     }
     const up = dir.replace(/\/[^/]+\/?$/, '')
     if (up === dir || !up) break
     dir = up
   }
-  return null
+  if (found !== root) {
+    await stopListening($)
+    if (root) debug($, `left the canvas at ${root} for ${found ?? 'none'}`)
+    root = found
+    lastViews = []
+    agentCache.clear()
+    commentCache.clear()
+    screenCache.clear()
+    wasWorking.clear()
+    titles = {}
+    titlesAt = -Infinity
+    /* Waiters on the old root end once they say they wait. */
+    for (const one of waiters.values()) one.keep = false
+    if (!root) await publish($, [])
+  }
+  rootIsSessionFolder = root !== null && root === start
+  return root
 }
 
 /** The canvases with pictures, as the waiter and the comments route count them: a manifest, or the Design System's parts. */
@@ -260,6 +369,7 @@ async function runWaiter($: Engine, slug: string, keep: boolean) {
   if (!root || !pluginData || waiters.has(slug)) return
   const state = { keep }
   waiters.set(slug, state)
+  const ownRounds = roundsOf(slug)
   const began = await $.clock.now()
   const out = `${pluginData}/prompt-${slug}-${Math.floor(began)}.txt`
   const argv = [
@@ -307,7 +417,7 @@ async function runWaiter($: Engine, slug: string, keep: boolean) {
         waitingSince !== null &&
         childPid !== null &&
         now - waitingSince >= IDLE_WAITER_MS &&
-        (await $.fs.exists(`${roundsOf(slug)}/listening-${childPid}.json`))
+        (await $.fs.exists(`${ownRounds}/listening-${childPid}.json`))
       if ((idle || now - began > WAITER_CAP_MS) && childPid && /^\d+$/.test(childPid)) {
         await $.process.run(['kill', childPid]).catch(() => undefined)
       }
@@ -381,7 +491,10 @@ async function mayStart($: Engine, view: CanvasView | undefined, now: number): P
 /** Writes the row when it changed; a drawing reads it. */
 async function publish($: Engine, canvases?: readonly CanvasView[]) {
   const views = canvases ?? lastViews
-  const picked = pickRow(views, { working, done })
+  /* A snap run is one row for all its canvases; a finished one of several canvases opens the canvas list. */
+  const picked =
+    snapRow(views) ??
+    (doneRun && !working ? ({ kind: 'done', slug: '', title: `${doneRun.count} canvases`, screens: doneRun.screens } as CanvasRow) : pickRow(views, { working, done }))
   /* A run carries the time it was drawn at, so its clock moves once a second. */
   const next: CanvasRow | null = picked?.kind === 'run' ? { ...picked, now: Math.floor((await $.clock.now()) / 1000) * 1000 } : picked
   const text = JSON.stringify(next)
@@ -410,14 +523,32 @@ async function tick($: Engine) {
     const views: CanvasView[] = []
     for (const slug of slugs) views.push(await viewOf($, slug, listings.get(slug) ?? [], now))
     lastViews = views
+    await readSnapRun($, now)
+    const run = snapRun
+    const inRun = new Set(run && (!run.endedAt || run.endedAt >= startedAt) ? run.canvases.map(one => one.slug) : [])
 
     for (const view of views) {
       const nowWorking = isWorking(view.agent) && view.sessionAlive
-      if (wasWorking.get(view.slug) && !nowWorking && view.agent?.finishedAt) {
+      /* A canvas of a snap run finishes with the run, shown once for all of its canvases below. */
+      if (wasWorking.get(view.slug) && !nowWorking && view.agent?.finishedAt && !inRun.has(view.slug)) {
         done = { slug: view.slug }
+        doneRun = null
         void finished($, view)
       }
       wasWorking.set(view.slug, nowWorking)
+    }
+    if (run?.endedAt && run.ready === true && run.startedAt && run.startedAt !== shownRunEnd && run.endedAt >= startedAt) {
+      shownRunEnd = run.startedAt
+      const made = views.filter(view => inRun.has(view.slug))
+      if (run.canvases.length === 1 && made[0]) {
+        done = { slug: made[0].slug }
+        doneRun = null
+        void finished($, made[0])
+      } else if (run.canvases.length > 1) {
+        done = null
+        doneRun = { count: run.canvases.length, screens: made.reduce((sum, view) => sum + view.screens, 0) }
+        void notify($, wordsOf({ kind: 'done', slug: '', title: `${doneRun.count} canvases`, screens: doneRun.screens }).text)
+      }
     }
 
     if (!turnRunning && !submitting) {
@@ -446,9 +577,30 @@ async function tick($: Engine) {
   }
 }
 
+/** The project's snap run, read again only when its file changed; whether its process still runs, asked now and then. */
+async function readSnapRun($: Engine, now: number) {
+  const file = `${canvasDir()}/rounds/_passed/snap-run.json`
+  let at = -1
+  try {
+    at = (await $.fs.stat(file)).mtimeMs
+  } catch {
+    snapRun = null
+    snapRunAt = -1
+    return
+  }
+  if (at !== snapRunAt) {
+    snapRun = snapRunOf(await readJson($, file))
+    snapRunAt = at
+  }
+  snapRunAlive = snapRun !== null && !snapRun.endedAt && (await sessionAlive($, snapRun.pid, now))
+}
+
 /** A round finished: the row says so, and a person away from the terminal hears it. */
 async function finished($: Engine, view: CanvasView) {
-  const text = rowText({ kind: 'done', slug: view.slug, title: view.title, screens: view.screens }).text
+  await notify($, rowText({ kind: 'done', slug: view.slug, title: view.title, screens: view.screens }).text)
+}
+
+async function notify($: Engine, text: string) {
   if (windowFocused === true) return
   await $.ui.notify(text, { title: 'Design Canvas' }).catch(() => undefined)
 }
@@ -471,8 +623,22 @@ async function roundRunning($: Engine, now: number): Promise<boolean> {
 /** When a canvas was last active: its comments, its run and its pictures. */
 const activity = (view: CanvasView) => Math.max(view.commentsAt, view.activeAt)
 
+/**
+ * Whether the reviewer's page holds a canvas: the Design System once it has pictures, any other canvas once a round of it passed
+ * (`rounds/_passed/<slug>/index.json`) and while the screen list still names it (when the server's list could be read).
+ */
+async function canvasShown($: Engine, slug: string): Promise<boolean> {
+  if (!slug || !SLUG.test(slug)) return false
+  if (slug === DESIGN_SYSTEM) return $.fs.exists(`${canvasDir()}/shots/_system/manifest.json`)
+  if (!(await $.fs.exists(`${canvasDir()}/rounds/_passed/${slug}/index.json`))) return false
+  titlesAt = -Infinity
+  await refreshTitles($, await $.clock.now())
+  return Object.keys(titles).length === 0 || Object.hasOwn(titles, slug)
+}
+
 async function openCanvas($: Engine, slug: string) {
   done = null
+  doneRun = null
   await publish($)
   if (!root) return
   try {
@@ -482,7 +648,8 @@ async function openCanvas($: Engine, slug: string) {
       $.ui.toast('The canvas did not open: its server did not start')
       return
     }
-    const url = `${link}/${slug}`
+    /* The canvas list stands in for a canvas the page does not hold (never passed, or no longer declared). */
+    const url = (await canvasShown($, slug)) ? `${link}/${slug}` : link
     const system = (await $.session.machine()).sysname
     await $.process.run([system === 'Darwin' ? 'open' : 'xdg-open', url], { timeoutMs: 10_000 })
   } catch {
@@ -507,10 +674,7 @@ export const register: Register = on => {
 
   on('session.end', async ($, e, next) => {
     timer?.cancel()
-    if (root && pid) {
-      const files = lastViews.map(view => `${roundsOf(view.slug)}/listening-${pid}.json`)
-      if (files.length > 0) await $.process.run(['rm', '-f', ...files]).catch(() => undefined)
-    }
+    await stopListening($)
     return next(e)
   })
 
@@ -537,8 +701,9 @@ export const register: Register = on => {
 
   on('prompt.submit', ($, e, next) => {
     /* The person's own prompt: a finished round has been seen. */
-    if (e.origin?.kind !== 'plugin' && done) {
+    if (e.origin?.kind !== 'plugin' && (done || doneRun)) {
       done = null
+      doneRun = null
       void publish($).catch(() => undefined)
     }
     return next(e)
@@ -559,7 +724,7 @@ export const register: Register = on => {
     const current = await read($, row)
     if (e.props.hasSurvey || current === null) return next(e)
     const { Box, Text, Button, Progress } = $.ui.resolve(e)
-    const words = rowText(current)
+    const words = wordsOf(current)
     const open = <Button key="open" label="Open" onPress={() => void openCanvas($, current.slug)} />
     /* The window's focus, told by a surface module that draws nothing; mobile and vscode have no Client. */
     let focus = null
@@ -609,7 +774,7 @@ export const register: Register = on => {
     const current = await read($, row)
     if (current === null) return next(e)
     const { Text } = $.ui.resolve(e)
-    const words = rowText(current)
+    const words = wordsOf(current)
     return <Text dimColor>{words.figure ? `${words.text} · ${words.figure}` : words.text}</Text>
   })
 

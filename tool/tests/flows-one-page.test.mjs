@@ -7,6 +7,9 @@
  *     drawn in the flows only), so every press the explorer recorded is an arrow of some flow, with its origin;
  *   - versions of a page no press leads to (loading, empty, failed) stay in Grouped Screens, out of the journeys;
  *   - nothing changes for a run that is no one-page app.
+ * The app has a main navigation, so it is one canvas per place it leads, read here as one (`one-page-union.mjs`): a press between
+ * two canvases is drawn on each side as an arrow to or from that canvas's boundary card, and a frame one template's other
+ * instance stood for (`collapseTemplates`) is on no canvas.
  *
  *   node --test tool/tests/flows-one-page.test.mjs
  */
@@ -16,26 +19,38 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { pageCanvases } from "../page-canvases.mjs";
+import { branchOrder, onePage, pageCanvases } from "../page-canvases.mjs";
+import { arrowsOf, canvasOfIds, cardSlug, drawnAs, keptScreens, unionOf } from "./one-page-union.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUN = JSON.parse(readFileSync(path.join(HERE, "fixtures", "one-page", "ledger-explored.json"), "utf8"));
 const MOST = 20;
 
+/* A one-page app with a main navigation: one canvas per place it leads, read as one (`one-page-union.mjs`). */
 const canvasOf = (run = RUN) => {
+  const { canvases, explored } = unionOf(run);
+  assert.ok(canvases.length > 1, "one canvas per place the navigation leads");
+  return { explored, canvases };
+};
+/* A run that is no one-page app: one canvas a page, as before. */
+const pageCanvasOf = (run) => {
   const canvases = pageCanvases(structuredClone(run), { taken: ["design-system", "product"] });
   assert.equal(canvases.length, 1);
   return canvases[0];
 };
 const original = RUN.flows[0];
-const ids = new Set(original.screens.map((one) => one.id));
+/* One template with other data is shown once (`collapseTemplates`): the screens the canvases keep. */
+const ids = new Set(keptScreens(RUN).map((one) => one.id));
 
 test("a one-page app's flows are its journeys: several, each named in the app's words, none of them a tall column", () => {
-  const { explored } = canvasOf();
+  const { explored, canvases } = canvasOf();
   const flows = explored.flows.filter((flow) => !flow.groupedOnly);
   const titles = flows.map((flow) => flow.title);
   assert.ok(flows.length >= 8, `one flow per journey: ${titles.join(" | ")}`);
-  assert.equal(flows[0].id, "page-home", "the first journey keeps the page's flow id");
+  /* The page at rest's canvas keeps the page's address and flow id; each other canvas's first journey takes its own. */
+  for (const canvas of canvases)
+    assert.equal(canvas.explored.flows.find((flow) => !flow.groupedOnly)?.id, `page-${canvas.slug}`, `the first journey of ${canvas.slug} carries its canvas's flow id`);
+  assert.equal(canvases.find((canvas) => canvas.slug === "home")?.explored.flows.find((flow) => !flow.groupedOnly)?.id, "page-home", "the first journey keeps the page's flow id");
   assert.equal(new Set(explored.flows.map((flow) => flow.id)).size, explored.flows.length, "flow ids are unique");
   assert.equal(new Set(titles).size, titles.length, `journey names are unique: ${titles.join(" | ")}`);
   for (const name of ["Budget", "History", "Trends", "Settings", "Spend", "First run"]) assert.ok(titles.includes(name), `a journey named "${name}": ${titles.join(" | ")}`);
@@ -44,7 +59,7 @@ test("a one-page app's flows are its journeys: several, each named in the app's 
     assert.ok(title.split(" ").length <= 6, `a short name: "${title}"`);
   }
   for (const flow of flows) {
-    const own = flow.screens.filter((one) => !one.repeats);
+    const own = flow.screens.filter((one) => !one.repeats && !one.explain);
     assert.ok(own.length <= MOST, `"${flow.title}" holds ${own.length} screens: over ${MOST} it splits at its next branching press`);
     assert.ok(flow.screens.length <= MOST + 8, `"${flow.title}" draws ${flow.screens.length} frames`);
   }
@@ -55,11 +70,12 @@ test("every screen sits in exactly one journey; a journey's way in shows the scr
   const seen = new Map();
   for (const flow of explored.flows)
     for (const one of flow.screens) {
-      if (one.repeats) continue;
+      if (one.repeats || one.explain) continue;
       assert.ok(!seen.has(one.id), `${one.id} is in "${seen.get(one.id)}" and "${flow.title}"`);
       seen.set(one.id, flow.title);
     }
   assert.deepEqual([...ids].filter((id) => !seen.has(id)), [], "no screen is left out");
+  assert.deepEqual([...seen.keys()].filter((id) => !ids.has(id)), [], "and none is made up");
   const repeats = explored.flows.flatMap((flow) => flow.screens.filter((one) => one.repeats));
   assert.ok(repeats.length > 0);
   for (const one of repeats) {
@@ -80,18 +96,26 @@ test("every screen sits in exactly one journey; a journey's way in shows the scr
  * as the run's one arrow from its first screen to its last, whose screens between are compared in Grouped Screens only.
  */
 const CLOSING_TAPS = new Set(["home-october-in-short--phone>home-trends-2--phone"]);
-const pressesDrawn = (explored, run = RUN) => {
+/*
+ * Across canvases, a press that crosses two is drawn from its screen to the card of the canvas it lands in and from the card of
+ * the canvas it comes from to its screen (`drawnAs`); `crosses` says so. Presses with an end that one template's other instance
+ * stood for are gone with it.
+ */
+const pressesDrawn = (canvases, run = RUN) => {
   const page = run.flows[0];
-  const repeatOf = new Map(explored.flows.flatMap((flow) => flow.screens.filter((one) => one.repeats).map((one) => [one.id, one.repeats])));
-  const drawn = explored.flows.flatMap((flow) => flow.edges.map((edge) => ({ ...edge, flow, from: repeatOf.get(edge.from) ?? edge.from, to: repeatOf.get(edge.to) ?? edge.to })));
-  const between = new Set(explored.flows.filter((flow) => flow.groupedOnly).flatMap((flow) => flow.screens.map((one) => one.id)));
-  return page.edges.map((edge) => {
-    /* The tap that closes a story reads "Close" (flows-story-close). */
-    const label = CLOSING_TAPS.has(`${edge.from}>${edge.to}`) ? "Close" : edge.label;
-    const found = drawn.filter((one) => one.to === edge.to && one.from === edge.from && one.label === label);
-    const typed = found.length === 0 && (between.has(edge.from) || between.has(edge.to)) ? drawn.filter((one) => /^Types \d+ digits$/.test(one.label)) : [];
-    return { edge, found, typed };
-  });
+  const kept = new Set(keptScreens(run).map((one) => one.id));
+  const drawn = arrowsOf(canvases);
+  const where = canvasOfIds(canvases);
+  const between = new Set(canvases.flatMap((canvas) => canvas.explored.flows.filter((flow) => flow.groupedOnly).flatMap((flow) => flow.screens.map((one) => one.id))));
+  return page.edges
+    .filter((edge) => kept.has(edge.from) && kept.has(edge.to))
+    .map((edge) => {
+      /* The tap that closes a story reads "Close" (flows-story-close). */
+      const label = CLOSING_TAPS.has(`${edge.from}>${edge.to}`) ? "Close" : edge.label;
+      const found = drawnAs(drawn, where, edge, label);
+      const typed = found.length === 0 && (between.has(edge.from) || between.has(edge.to)) ? drawn.filter((one) => /^Types \d+ digits$/.test(one.label)) : [];
+      return { edge, found, typed, crosses: where.get(edge.from) !== where.get(edge.to) };
+    });
 };
 
 /*
@@ -108,33 +132,39 @@ const LOOK_ALIKE = new Set([
 const LOOK_ALIKE_2 = new Set(["home-entry--phone>home-1-selected--phone", "home-categories-2--phone>home-goal-apartment-car-wedding--phone"]);
 
 test("every press the explorer recorded is an arrow of some journey, with its origin; a journey's arrows stay inside it", () => {
-  const { explored } = canvasOf();
-  const all = pressesDrawn(explored);
-  for (const { edge, found, typed } of all) {
+  const { explored, canvases } = canvasOf();
+  const all = pressesDrawn(canvases);
+  for (const { edge, found, typed, crosses } of all) {
     if (typed.length > 0) continue;
     if (LOOK_ALIKE.has(`${edge.from}>${edge.to}`)) {
       assert.equal(found.length, 0, `${edge.from} → ${edge.to} (${edge.label}) lands on a look-alike: drawn nowhere`);
       continue;
     }
-    assert.equal(found.length, 1, `${edge.from} → ${edge.to} (${edge.label}) is drawn ${found.length} times`);
-    assert.equal(found[0].origin, edge.origin, "with the control it starts at, so its press highlight shows");
+    /* Within one canvas once; across two, on each side of the boundary that canvas draws. */
+    assert.ok(crosses ? found.length >= 1 : found.length === 1, `${edge.from} → ${edge.to} (${edge.label}) is drawn ${found.length} times`);
+    for (const one of found.filter((arrow) => arrow.from === edge.from)) assert.equal(one.origin, edge.origin, "with the control it starts at, so its press highlight shows");
   }
-  const runs = all.filter((one) => one.typed.length > 0).length;
-  const drawnCount = explored.flows.reduce((sum, flow) => sum + flow.edges.length, 0);
-  assert.equal(drawnCount, original.edges.length - runs - LOOK_ALIKE.size + explored.flows.flatMap((flow) => flow.edges).filter((edge) => /^Types \d+ digits$/.test(edge.label)).length, "no arrow is drawn that the explorer did not record");
+  /* No arrow is drawn that the explorer did not record: each one draws a recorded press, a typed run or a story's Close. */
+  const where = canvasOfIds(canvases);
+  const recorded = original.edges.map((edge) => ({ ...edge, label: CLOSING_TAPS.has(`${edge.from}>${edge.to}`) ? "Close" : edge.label }));
+  for (const arrow of arrowsOf(canvases)) {
+    if (/^Types \d+ digits$/.test(arrow.label)) continue;
+    assert.ok(recorded.some((edge) => !LOOK_ALIKE.has(`${edge.from}>${edge.to}`) && drawnAs([arrow], where, edge, edge.label).length === 1), `"${arrow.flow}" draws ${arrow.ends.map((end) => end.id ?? `card ${end.card}`).join(" → ")} (${arrow.label}), which no press recorded`);
+  }
   for (const flow of explored.flows) {
     const here = new Set(flow.screens.map((one) => one.id));
     for (const edge of flow.edges) assert.ok(here.has(edge.from) && here.has(edge.to), `"${flow.title}": ${edge.from} → ${edge.to} leaves its journey`);
     if (!flow.groupedOnly && flow.screens.length > 1) {
       /* A journey is a chain: every frame in it is reached from where it starts. */
-      const reached = new Set(flow.screens.filter((one) => !flow.edges.some((edge) => edge.to === one.id)).map((one) => one.id));
+      /* It starts where nothing leads in, or at a boundary card: the way in from another canvas, which may be its way out too. */
+      const reached = new Set(flow.screens.filter((one) => cardSlug(one) || !flow.edges.some((edge) => edge.to === one.id)).map((one) => one.id));
       for (let grew = true; grew; ) {
         grew = false;
         for (const edge of flow.edges) if (reached.has(edge.from) && !reached.has(edge.to)) grew = reached.add(edge.to) && true;
       }
       assert.equal(reached.size, flow.screens.length, `"${flow.title}" is one chain from its start`);
       /* Past where it begins (its own first screens, the screens its way in comes from), every frame is reached by a press in it. */
-      const unentered = flow.screens.filter((one) => !one.repeats && !flow.edges.some((edge) => edge.to === one.id));
+      const unentered = flow.screens.filter((one) => !one.repeats && !one.explain && !flow.edges.some((edge) => edge.to === one.id));
       assert.ok(unentered.length <= 1, `"${flow.title}": ${unentered.map((one) => one.label).join(" | ")} sit without the press that leads to them`);
     }
   }
@@ -156,15 +186,16 @@ test("versions of a page no press leads to stay in Grouped Screens, not in a jou
 test("Grouped Screens keeps every screen in its section; the repeats are not drawn there", () => {
   const { explored } = canvasOf();
   const kinds = new Set(explored.kinds.map((one) => one.id));
-  const screens = explored.flows.flatMap((flow) => flow.screens);
+  /* A boundary card is drawn at the end of the section that leads to it (core/graph-layout.ts), never a section's own frame. */
+  const screens = explored.flows.flatMap((flow) => flow.screens).filter((one) => !one.explain);
   for (const one of screens) assert.ok(kinds.has(one.kind), `${one.id} is in a declared section`);
-  assert.equal(screens.filter((one) => !one.flowOnly).length, original.screens.length);
+  assert.equal(screens.filter((one) => !one.flowOnly).length, ids.size);
 });
 
 test("a run that is no one-page app keeps its one flow per page", () => {
   const run = structuredClone(RUN);
   for (const one of run.flows[0].screens) delete one.appName;
-  const { explored } = canvasOf(run);
+  const { explored } = pageCanvasOf(run);
   assert.equal(explored.flows.length, 1);
   assert.equal(explored.flows[0].screens.length, original.screens.length);
   assert.equal(explored.flows[0].edges.length, original.edges.length);
@@ -188,27 +219,65 @@ const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h 
 
 test("the journeys are stacked down the board in their order, each a band of its own starting at the left, as every flow is", async () => {
   const { layoutFlows, FLOW_GAP } = await core("graph-layout.ts");
-  const { explored } = canvasOf();
-  const journeys = explored.flows.filter((flow) => !flow.groupedOnly);
-  assert.ok(journeys.every((flow) => flow.journey === true), "every journey says it is one");
-  const layout = layoutFlows(phoneOnly(declarationOf(explored)));
-  const { groups } = layout;
-  assert.deepEqual(groups.map((group) => group.title), journeys.filter((flow) => flow.screens.some((one) => one.device === "phone")).map((flow) => flow.title), "in the journeys' own order");
-  for (const [n, group] of groups.entries()) {
-    assert.equal(group.box.x, groups[0].box.x, `"${group.title}" starts at the left edge like the others`);
-    if (n > 0) assert.equal(Math.round(group.box.y), Math.round(groups[n - 1].box.y + groups[n - 1].box.h + FLOW_GAP), `"${group.title}" sits one flow gap under "${groups[n - 1].title}"`);
-    for (const node of group.nodes) assert.ok(node.y >= group.box.y && node.y + node.h <= group.box.y + group.box.h + 1, `${node.screen.id} sits inside "${group.title}"`);
-    const rows = new Set(group.nodes.map((node) => Math.round(node.y))).size;
-    assert.ok(rows <= 7, `"${group.title}" stands ${rows} frames tall: a fan of presses that tall splits into journeys of its own`);
+  /* Each canvas is a board of its own. */
+  for (const { explored } of canvasOf().canvases) {
+    const journeys = explored.flows.filter((flow) => !flow.groupedOnly);
+    assert.ok(journeys.every((flow) => flow.journey === true), "every journey says it is one");
+    const layout = layoutFlows(phoneOnly(declarationOf(explored)));
+    const { groups } = layout;
+    assert.deepEqual(groups.map((group) => group.title), journeys.filter((flow) => flow.screens.some((one) => one.device === "phone")).map((flow) => flow.title), "in the journeys' own order");
+    for (const [n, group] of groups.entries()) {
+      assert.equal(group.box.x, groups[0].box.x, `"${group.title}" starts at the left edge like the others`);
+      if (n > 0) assert.equal(Math.round(group.box.y), Math.round(groups[n - 1].box.y + groups[n - 1].box.h + FLOW_GAP), `"${group.title}" sits one flow gap under "${groups[n - 1].title}"`);
+      for (const node of group.nodes) assert.ok(node.y >= group.box.y && node.y + node.h <= group.box.y + group.box.h + 1, `${node.screen.id} sits inside "${group.title}"`);
+      /* How many frames tall: bands of frames stacked one under another. A boundary card is shorter than a frame and centered on
+         its row, so a row is told by overlap, never by an equal top. */
+      let rows = 0;
+      let bottom = -Infinity;
+      for (const node of [...group.nodes].sort((a, b) => a.y - b.y)) {
+        if (node.y >= bottom) rows += 1;
+        bottom = node.y >= bottom ? node.y + node.h : Math.max(bottom, node.y + node.h);
+      }
+      assert.ok(rows <= 7, `"${group.title}" stands ${rows} frames tall: a fan of presses that tall splits into journeys of its own`);
+    }
+    assert.deepEqual(layout.problems, [], "every arrow is routed");
   }
-  assert.deepEqual(layout.problems, [], "every arrow is routed");
+});
+
+test("a journey lists a frame that leads on to more frames first, so the diagram gives it the middle rows", async () => {
+  /* A fan: the root opens four sheets; the third opens two more, the fourth one more. */
+  const frame = (id) => ({ id, label: id, note: "n", kind: "K", device: "phone" });
+  const screens = ["root", "a", "b", "c", "d", "c1", "c2", "d1"].map(frame);
+  const edges = [
+    { from: "root", to: "a", label: "Presses A" },
+    { from: "root", to: "b", label: "Presses B" },
+    { from: "root", to: "c", label: "Presses C" },
+    { from: "root", to: "d", label: "Presses D" },
+    { from: "c", to: "c1", label: "Presses One" },
+    { from: "c", to: "c2", label: "Presses Two" },
+    { from: "d", to: "d1", label: "Presses Three" },
+  ];
+  assert.deepEqual(branchOrder(screens, edges).map((one) => one.id), ["root", "c", "d", "a", "b", "c1", "c2", "d1"], "more screens past it first, ties in their order");
+  /* A loop back to the start counts each frame once. */
+  assert.deepEqual(branchOrder(screens.slice(0, 2), [{ from: "root", to: "a" }, { from: "a", to: "root" }]).map((one) => one.id), ["root", "a"]);
+  /* Drawn, the branch that goes on sits beside its press and the fan stands no taller than its screens need. */
+  const { layoutFlows } = await core("graph-layout.ts");
+  const height = (list) => {
+    const layout = layoutFlows({ title: "T", note: "", viewport: { w: 1440, h: 900 }, devices: { phone: { w: 402, h: 874 } }, frameScale: 0.8, flows: [{ id: "f", title: "F", note: "n", journey: true, screens: list, edges }] });
+    return new Set(layout.groups[0].nodes.map((node) => Math.round(node.y))).size;
+  };
+  const worst = ["root", "a", "b", "d", "c", "d1", "c1", "c2"].map(frame);
+  assert.equal(height(worst), 5, "listed with the forking branch last, the fan stands a row taller");
+  assert.equal(height(branchOrder(worst, edges)), 4);
+  /* And every flow of the demo app's canvases comes out in this order. */
+  for (const flow of canvasOf().explored.flows.filter((one) => !one.groupedOnly)) assert.deepEqual(flow.screens.map((one) => one.id), branchOrder(flow.screens, flow.edges).map((one) => one.id), flow.title);
 });
 
 test("flows that are no journeys are stacked down the board as before", async () => {
   const { layoutFlows } = await core("graph-layout.ts");
   const run = structuredClone(RUN);
   for (const one of run.flows[0].screens) delete one.appName;
-  const single = declarationOf(canvasOf(run).explored);
+  const single = declarationOf(pageCanvasOf(run).explored);
   const again = single.flows[0].screens.slice(0, 3).map((one) => ({ ...one, id: `${one.id}-again` }));
   /* One press between two of its phone frames: a flow with no edges is a set to compare, drawn in no flow (`isJourney`). */
   const [from, to] = again.filter((one) => one.device === "phone");
@@ -250,18 +319,28 @@ const labelIn = (explored, id) => explored.flows.flatMap((flow) => flow.screens)
 
 test("a frame is named by the press that leads to it now, never by the press that first found it", () => {
   const { explored } = canvas2();
+  /*
+   * Both frames are one entry's sheet among several, shown once on the canvas (one template), so their names are read where the
+   * organizer makes them (`onePage`): the journeys' long name, and the frame's own, state first.
+   */
+  const page = RUN2.flows[0];
+  const laid = onePage(page.screens, page.screens.find((one) => one.appName)?.appName, page.edges);
+  const names = (id) => {
+    const at = page.screens.findIndex((one) => one.id === id);
+    return [laid.journeyLabels[at], laid.labels[at]];
+  };
   /* Its steps press the Eating out entry's category, though the explorer first met this look through Subscriptions. */
-  assert.equal(labelIn(explored, "home-subscriptions-2--phone"), "Entry, Eating out pressed");
+  assert.deepEqual(names("home-subscriptions-2--phone"), ["Entry, Eating out pressed", "Eating out pressed"]);
   /* Its steps open the Rent payment from Rent's History, though the explorer first met it through Change date. */
-  assert.equal(labelIn(explored, "home-entry-5--phone"), "Entry, Rent");
+  assert.deepEqual(names("home-entry-5--phone"), ["Entry, Rent", "Rent"]);
   for (const flow of explored.flows)
     for (const edge of flow.edges) {
       const to = flow.screens.find((one) => one.id === edge.to);
-      if (to.repeats || !/^Presses /.test(edge.label)) continue;
+      const from = flow.screens.find((one) => one.id === edge.from);
+      if (to.repeats || to.explain || from.explain || !/^Presses /.test(edge.label)) continue;
       const step = Object.values(to.steps.at(-1) ?? {})[0];
       /* An arrow from the screen the frame's own steps come through says the very press its steps make. */
       const parentSteps = JSON.stringify(to.steps.slice(0, -1));
-      const from = flow.screens.find((one) => one.id === edge.from);
       if (typeof step === "string" && !step.startsWith("css=") && JSON.stringify(from.steps) === parentSteps) assert.ok(edge.label.replace(/^Presses /, "").startsWith(step) || step.startsWith(edge.label.replace(/^Presses /, "")), `${edge.from} → ${edge.to}: "${edge.label}" for the step "${step}"`);
     }
 });
@@ -282,7 +361,10 @@ test("a press is drawn in the journey where it is made; the screen before is sho
     const flow = flowOf(explored, edge.from);
     assert.ok(flow.edges.some((one) => one.from === edge.from && flow.screens.find((s) => s.id === one.to)?.repeats === result || (one.from === edge.from && one.to === result)), `${edge.from}'s Save is drawn in "${flow.title}"`);
   }
-  assert.equal(labelIn(explored, result), "Budget, after Save");
+  /* Named state first in its section (Budget): what was done, never the section's name again. */
+  assert.equal(labelIn(explored, result), "Success, save");
+  /* A message a save shows is the Budget's, in its messages part when the section is split by state family. */
+  assert.match(flowOf(explored, result)?.screens.find((one) => one.id === result)?.kind ?? "", /^Budget(?:: messages)?$/);
   /* The first run starts at its own first screen; erasing leads into it from Settings. */
   const firstRun = explored.flows.find((flow) => flow.title === "First run");
   assert.ok(!firstRun.screens.some((one) => one.repeats && /Erase/.test(one.label)), firstRun.screens.map((one) => one.label).join(" | "));
@@ -299,8 +381,10 @@ test("a code typed key by key is one step: its first and last screens, one arrow
   }
   const between = explored.flows.filter((one) => one.groupedOnly).flatMap((one) => one.screens.map((screen) => screen.id));
   assert.ok(between.includes("home-1-6--phone"), "the screens between stay in Grouped Screens");
-  for (const { edge, found, typed: run } of pressesDrawn(explored, RUN2))
-    assert.ok(found.length === (LOOK_ALIKE_2.has(`${edge.from}>${edge.to}`) ? 0 : 1) || run.length > 0, `${edge.from} → ${edge.to} (${edge.label}) is drawn ${found.length} times`);
+  for (const { edge, found, typed: run, crosses } of pressesDrawn(canvas2().canvases, RUN2)) {
+    const drawnOk = LOOK_ALIKE_2.has(`${edge.from}>${edge.to}`) ? found.length === 0 : crosses ? found.length >= 1 : found.length === 1;
+    assert.ok(drawnOk || run.length > 0, `${edge.from} → ${edge.to} (${edge.label}) is drawn ${found.length} times`);
+  }
 });
 
 test("a phone-only app opens on the phone: its desktop notice is compared in Grouped Screens, never a journey", async () => {
@@ -309,10 +393,14 @@ test("a phone-only app opens on the phone: its desktop notice is compared in Gro
   assert.ok(desktop.length > 0 && desktop.every((flow) => flow.groupedOnly), desktop.map((flow) => flow.title).join(" | "));
   const { openingDevice } = await core("types.ts");
   assert.equal(openingDevice(declarationOf(explored)), "phone");
-  /* A canvas whose desktop has journeys opens on the desktop, as before. */
+  /* Even with a journey on the desktop, the phone holds most of the screens, so it opens there. */
   const run = structuredClone(RUN);
   for (const one of run.flows[0].screens) delete one.appName;
-  assert.equal(openingDevice(declarationOf(canvasOf(run).explored)), "desktop");
+  assert.equal(openingDevice(declarationOf(pageCanvasOf(run).explored)), "phone");
+  /* A canvas whose screens are mostly on the desktop opens on the desktop. */
+  const desktopMost = declarationOf(explored);
+  desktopMost.flows = [...desktopMost.flows, { id: "desk", title: "Desk", note: "n", edges: [], screens: Array.from({ length: 400 }, (_, at) => ({ id: `desk-${at}`, label: `Desk ${at}`, note: "n", route: "/", kind: "Pages" })) }];
+  assert.equal(openingDevice(desktopMost), "desktop");
   /* The check reads the canvas on the device it opens on, by the same rule, over the screens the canvas serves. */
   const { openingDevice: checked } = await import("../check-canvas.mjs");
   const { allScreens } = await core("types.ts");

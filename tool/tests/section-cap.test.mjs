@@ -1,45 +1,61 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { capSections, oversizedSections, SECTION_CAP } from "../section-cap.mjs";
+import { capSections, familyOf, oversizedSections, SECTION_CAP } from "../section-cap.mjs";
 
 test("a section within the cap keeps its name", () => {
-  const names = Array.from({ length: SECTION_CAP }, () => "Dialogs");
+  const names = Array.from({ length: SECTION_CAP }, () => "Budget");
+  assert.deepEqual(capSections(names, names.map(() => "errors")), names);
+});
+
+test("a section over the cap splits by state family, never by count", () => {
+  const names = Array.from({ length: 16 }, () => "Budget");
+  const families = [...Array(10).fill("states"), ...Array(3).fill("messages"), ...Array(3).fill("errors")];
+  const out = capSections(names, families);
+  assert.deepEqual(out, [...Array(10).fill("Budget"), ...Array(3).fill("Budget: messages"), ...Array(3).fill("Budget: errors")]);
+  assert.ok(out.every((name) => !/\d+ of \d+/.test(name)));
+});
+
+test("a family of one screen stays with its surface: no part is ever one screen", () => {
+  const names = Array.from({ length: 14 }, () => "Budget");
+  const families = [...Array(12).fill("states"), "errors", "messages"];
+  assert.deepEqual(capSections(names, families), names);
+});
+
+test("a section of one family over the cap stays whole: nothing splits it by meaning", () => {
+  const names = Array.from({ length: 20 }, () => "History");
   assert.deepEqual(capSections(names), names);
-});
-
-test("a section over the cap is split into consecutive parts of at most the cap", () => {
-  const names = [...Array.from({ length: 30 }, () => "Product Details"), "Menus", "Menus"];
-  const out = capSections(names);
-  const parts = [...new Set(out.slice(0, 30))];
-  assert.deepEqual(parts, ["Product Details, 1 of 3", "Product Details, 2 of 3", "Product Details, 3 of 3"]);
-  for (const part of parts) assert.ok(out.filter((one) => one === part).length <= SECTION_CAP);
-  assert.deepEqual(out.slice(30), ["Menus", "Menus"]);
-});
-
-test("one subject's versions stay in one part when they fit", () => {
-  const names = Array.from({ length: 14 }, () => "Sheets");
-  const subjects = [...Array(10).fill("Share"), ...Array(4).fill("Export")];
-  const out = capSections(names, subjects);
-  assert.equal(new Set(out.slice(10)).size, 1, "the four Export states share a part");
-  assert.ok(out.slice(0, 10).every((one) => one === out[0]), "the ten Share states share a part");
-  assert.notEqual(out[0], out[10]);
-});
-
-test("the canvas check names a section over the cap, per device, and skips frames Grouped Screens does not draw", () => {
-  const screen = (id, extra = {}) => ({ id, kind: "Product Details", device: "desktop", view: "flow", ...extra });
-  const screens = [
-    ...Array.from({ length: 13 }, (_, at) => screen(`d${at}`)),
-    ...Array.from({ length: 13 }, (_, at) => screen(`p${at}`, { device: "phone", flowOnly: at > 0 })),
-    screen("ref", { view: "reference" }),
-  ];
-  const lines = oversizedSections(screens);
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /section "Product Details" \(desktop\) holds 13 screens; a section holds at most 12/);
 });
 
 test("each device's tab is counted on its own", () => {
   const names = Array.from({ length: 16 }, () => "Home");
   const devices = [...Array(8).fill("desktop"), ...Array(8).fill("phone")];
-  assert.deepEqual(capSections(names, [], devices), names);
+  const families = names.map((_, at) => (at % 4 === 0 ? "errors" : "states"));
+  assert.deepEqual(capSections(names, families, devices), names);
+});
+
+test("a frame's family is read from its name", () => {
+  assert.equal(familyOf("Default"), "states");
+  assert.equal(familyOf("Filled, $12"), "states");
+  assert.equal(familyOf("Error: type an amount first"), "errors");
+  assert.equal(familyOf("Passwords didn't match"), "errors");
+  assert.equal(familyOf("Could not get a rate right now"), "errors");
+  assert.equal(familyOf("Copied"), "messages");
+  assert.equal(familyOf("Success: backup copied"), "messages");
+});
+
+test("the canvas check names a section over the cap only when a split by family would shrink it", () => {
+  const screen = (id, extra = {}) => ({ id, kind: "Budget", device: "desktop", view: "flow", label: `State ${id}`, ...extra });
+  const mixed = [
+    ...Array.from({ length: 10 }, (_, at) => screen(`d${at}`)),
+    ...Array.from({ length: 3 }, (_, at) => screen(`e${at}`, { label: `Error: wrong ${at}` })),
+    ...Array.from({ length: 13 }, (_, at) => screen(`p${at}`, { device: "phone", flowOnly: at > 0 })),
+    screen("ref", { view: "reference" }),
+  ];
+  const lines = oversizedSections(mixed);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /section "Budget" \(desktop\) holds 13 screens/);
+  assert.match(lines[0], /"Budget: errors"/);
+  const oneFamily = Array.from({ length: 20 }, (_, at) => screen(`s${at}`));
+  assert.deepEqual(oversizedSections(oneFamily), []);
 });

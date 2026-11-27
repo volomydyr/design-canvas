@@ -7,3 +7,6 @@ node_modules
 
 # notes about one machine, never committed
 .local/
+
+# Written by Claude Code for mods when this folder is loaded with --plugin-dir
+/tsconfig.json

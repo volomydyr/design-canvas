@@ -7,6 +7,8 @@
  * two parts of two or more. Everything is sorted by name, so a new canvas takes its place without moving the others.
  */
 
+import { byCanvasOrder } from "./types";
+
 export const HEADINGS_FROM = 9;
 export const SPLIT_OVER = 12;
 export const CHIPS_OVER = 5;
@@ -92,4 +94,17 @@ export function homeGroups(canvases: HomeCanvas[]): HomeGroup[] {
   groups.sort((a, b) => (a.area ?? "").localeCompare(b.area ?? "", undefined, { sensitivity: "base" }));
   if (other.length) groups.push({ area: OTHER, cards: other.sort(byName).map((one) => ({ ...one, name: one.title })) });
   return groups;
+}
+
+/**
+ * The home page's groups in the project's one canvas order (`byCanvasOrder`, the canvas switcher's too): the canvases with an
+ * `order` first, under no heading, then the rest as `homeGroups` sorts and groups them (A to Z, into areas once there are many).
+ */
+export function listedGroups(pages: Array<{ slug: string; title: string; address: string | null; order?: number }>): HomeGroup[] {
+  const ordered = pages.filter((one) => typeof one.order === "number" && Number.isFinite(one.order)).sort(byCanvasOrder);
+  const rest = homeGroups(pages.filter((one) => !ordered.includes(one)));
+  if (ordered.length === 0) return rest;
+  const cards = ordered.map((one) => ({ slug: one.slug, title: one.title, address: one.address, name: one.title }));
+  if (rest[0]?.area === null) return [{ area: null, cards: [...cards, ...rest[0].cards] }, ...rest.slice(1)];
+  return [{ area: null, cards }, ...rest];
 }

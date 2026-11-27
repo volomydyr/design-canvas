@@ -91,6 +91,7 @@ import { prepareProject } from "./prepare.mjs";
 import { textLength } from "./shot-guard.mjs";
 import { drawnPartsOptions, frameClock, frameStorage, touchContext, touchOf } from "./runtime-bundle.mjs";
 import { parseClock } from "./runtime/canvas-runtime.js";
+import { brokenLoads, watchLoads } from "./load-failures.mjs";
 import { frameStamp, handOverDir, HOLD_SLOW_TIMERS, measureOrigins, pictureParts, QUICK_MOTION, pageLength, shootFrame, shotEntry, SLOW_TIMER_MS, THAW, WATCH_CHANGES, writeHandOverIndex, writeHandOverPicture } from "./shoot.mjs";
 import { whatOpened } from "./explore-doors.mjs";
 import { decideWholePage, keepsPointer, MAX_STEPS, measurePage, PLACEHOLDERS, pointerAway, readClaims, readSurfaceText, runSteps, scrollStepFor } from "./steps.mjs";
@@ -1101,6 +1102,28 @@ export function deltaOf(before, after) {
 const pressOf = (control) => `${control.kind}|${control.role}|${datesOut(String(control.name ?? ""))}`;
 /** Words with their numbers, days and months taken out: a date is data. */
 const MONTHS_AND_DAYS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?|mon(day)?|tue(sday)?|wed(nesday)?|thu(rsday)?|fri(day)?|sat(urday)?|sun(day)?)\b/gi;
+/** How alike two pages must be (their kinds of element and their lines, numbers out, each shared over all) for a press that closed a
+    surface or saved to have left the same page. */
+const SAME_PAGE = 0.8;
+/** How many of each page's dropped files its last picture was judged with: only a file dropped since then spoils a picture. */
+const droppedSeen = new WeakMap();
+/** How many of a page's own stylesheets, scripts and fonts (its origin's, never another site's) failed to load so far (`watchLoads`). */
+const ownDropped = (page) => {
+  const home = (() => {
+    try {
+      return new URL(page.url()).origin;
+    } catch {
+      return null;
+    }
+  })();
+  return brokenLoads(page).filter((one) => {
+    try {
+      return new URL(one.url).origin === home;
+    } catch {
+      return false;
+    }
+  }).length;
+};
 const datesOut = (text) => text.replace(/\d+([.,:]\d+)*/g, "#").replace(MONTHS_AND_DAYS, "~");
 /**
  * Whether a state comes before another in the app (`rank`): the places of the presses that reach it, compared one by one, the
@@ -1422,6 +1445,7 @@ async function explorePageNow(route, device = "desktop") {
   await routeStaticFiles(context, { base, stack: STACK, timeoutMs: LOAD_MS });
   await seedDismissals(context, DISMISSALS.seeds);
   const page = await context.newPage();
+  watchLoads(page);
   const links = new Set();
   /* What this page found of the app's frame, settled when it is written (`FROZEN`, `finish`). */
   const ownSurfaces = new Map();
@@ -1584,7 +1608,9 @@ async function explorePageNow(route, device = "desktop") {
       if (HASH_ROUTES && page.url() !== "about:blank") await page.goto("about:blank").catch(() => undefined);
       const response = await page.goto(base + route, { waitUntil: "domcontentloaded", timeout: 60_000 });
       /* An address that answers with an image or data (a tracking pixel, a feed) is not a page a person sees. */
-      if (response && !/html/.test(response.headers()["content-type"] ?? "html")) throw Object.assign(new Error("not a page"), { notPage: true });
+      if (response && !/html/.test(response.headers()["content-type"] ?? "html")) throw Object.assign(new Error("answers with a file, not a page"), { notPage: true });
+      /* An address the server answers with an error (a missing file's "not found" page) is the server's page, not the app's. */
+      if (response && response.status() >= 400) throw Object.assign(new Error(`answers with the server's error ${response.status()}, not a page`), { notPage: true });
       /* Nothing is read or pressed on a page still loading: its skeleton would be keyed as the page, and two records of one page
          would read as one. `--ready` names what loaded means, so with it the wait is short and the ready target decides. */
       const loading = await loadedEnough(page, READY_STEPS.length > 0 ? 5_000 : LOAD_MS);
@@ -1680,15 +1706,29 @@ async function explorePageNow(route, device = "desktop") {
       }
       const shotScreen = { id: screen.id, route, url: route, steps: screen.steps ?? [], expect: screen.expect ?? [], ...(screen.fullPage ? { fullPage: true } : {}), ...(screen.fleeting ? { fleeting: true } : {}), ...(touch ? { device } : {}) };
       /* Bounded: a picture that cannot be taken in its time is the capture's to take, and never holds the run. */
-      let timer = null;
-      shot = await timed("photo", () =>
-        Promise.race([
-          shootFrame(w.page, context, shotScreen, { shotViewport: size, scale: PICTURE_SCALE, mobile: Boolean(touchDevice), stack: STACK, partNames: PARTS, drawnOptions: drawnPartsOptions(ADAPTER, ROOT, route), dismiss: dismissNow, notes: [], quick: QUICK_SHOT, release: true, lap: shotLap() }),
-          new Promise((_, reject) => (timer = setTimeout(() => reject(new Error("the picture took too long")), PHOTO_LIMIT_MS))),
-        ]).finally(() => clearTimeout(timer)),
-        screen.id,
-      );
+      const shootOnce = () => {
+        let timer = null;
+        return timed("photo", () =>
+          Promise.race([
+            shootFrame(w.page, context, shotScreen, { shotViewport: size, scale: PICTURE_SCALE, mobile: Boolean(touchDevice), stack: STACK, partNames: PARTS, drawnOptions: drawnPartsOptions(ADAPTER, ROOT, route), dismiss: dismissNow, notes: [], quick: QUICK_SHOT, release: true, lap: shotLap() }),
+            new Promise((_, reject) => (timer = setTimeout(() => reject(new Error("the picture took too long")), PHOTO_LIMIT_MS))),
+          ]).finally(() => clearTimeout(timer)),
+          screen.id,
+        );
+      };
+      /* A page that lost one of its own stylesheets, scripts or fonts (a server dropping connections under load) draws without it:
+         its picture is never kept. The state is opened again and taken once more; failing again, the capture takes it. */
+      const before = droppedSeen.get(w.page) ?? 0;
+      shot = await shootOnce();
+      droppedSeen.set(w.page, ownDropped(w.page));
       if (shot.focusTaken) return;
+      if (ownDropped(w.page) > before) {
+        if (!(await w.open(screen.steps ?? []).then(() => true, () => false))) return;
+        const again = ownDropped(w.page);
+        shot = await shootOnce();
+        droppedSeen.set(w.page, ownDropped(w.page));
+        if (shot.focusTaken || ownDropped(w.page) > again) return;
+      }
       if (record && candidates.length > 0) {
         const measured = await measureOrigins(w.page, candidates, { view: shot.view, width: size.w, height: shot.shotH, wholePage: shot.wholePage });
         record.originBoxes = new Map(measured.origins.map((one) => [one.origin, one]));
@@ -1796,6 +1836,20 @@ async function explorePageNow(route, device = "desktop") {
         ? `${structureOf(read)}|${[...new Set([...read.lines].filter((line) => !read.notices?.has(line) && !line.startsWith(PICKED)).map(wordsOf))].sort().join("\n")}`
         : keyOf(new Set([...read.lines].filter((line) => !read.notices?.has(line) && !line.startsWith(`${PICKED}look `))), read.surfaces);
     const seenUnder = new Set([underKey(first)]);
+    /* The pages kept (no surface open), by their structure and their lines with numbers out, the looks of controls aside: a press that
+       closes a surface or saves and leaves one of them with a mark moved or a number changed has left that page (`returned-fold`). */
+    const pageLines = (read) => new Set([...read.lines].filter((line) => !read.notices?.has(line) && !line.startsWith(`${PICKED}look `)).map(wordsOf));
+    const pagesKept = [];
+    /* Alike: the kinds of element it shows (a mark's class moved aside) and its lines, each shared over all at `SAME_PAGE` or more. */
+    const alikeSets = (a, b) => {
+      const shared = [...a].filter((one) => b.has(one)).length;
+      return shared / (a.size + b.size - shared || 1) >= SAME_PAGE;
+    };
+    const nearPage = (read) => {
+      const lines = pageLines(read);
+      const kinds = new Set(read.kinds ?? []);
+      return pagesKept.find((one) => alikeSets(kinds, one.kinds) && alikeSets(lines, one.lines));
+    };
     /* Returns what to take back should the state turn out not to be one (`undo` in `pressOne`). */
     const show = (lines) => {
       const added = [[...lines].filter((line) => !shownLines.has(line)), [...new Set([...lines].map(wordsOf))].filter((words) => !shownWords.has(words))];
@@ -1838,6 +1892,7 @@ async function explorePageNow(route, device = "desktop") {
     const queue = [{ id: rootId, rank: [], structure: structureOf(first), kinds: first.kinds, title: first.title ?? null, door: "", steps: [], path: [], lines: first.lines, key: keyOf(first.lines, first.surfaces), depth: 0, surfaces: first.surfaces, panels: first.panels, parent: null, surfaceName: WHOLE_APP ? null : await page.evaluate(SURFACE_NAME).catch(() => null) }];
     /** Every state queued, by its key too: a one-page app's tab works on from the state a press left it on (`drainWhole`). */
     const records = [queue[0]];
+    if (WHOLE_APP && first.surfaces === 0) pagesKept.push({ id: rootId, kinds: new Set(first.kinds ?? []), lines: pageLines(first) });
     const recordByKey = new Map([[queue[0].key, queue[0]]]);
     const enqueueState = (record) => {
       queue.push(record);
@@ -2300,14 +2355,24 @@ async function explorePageNow(route, device = "desktop") {
            record somewhere else) is that page: folded, unless it brings a notice of a kind not kept yet. The tab's app now holds the
            saved data, so what it shows next is checked from a fresh load. */
         const noticeLook = WHOLE_APP ? [...(after.notices ?? [])].map(namesOut).sort().join("\n") : "";
-        if (!to && WHOLE_APP && after.surfaces === 0 && (await writesOf(page)) > writesBefore) {
+        const wrote = !to && WHOLE_APP && after.surfaces === 0 && (await writesOf(page)) > writesBefore;
+        if (wrote) {
           w.trail = null;
           if (seenUnder.has(underKey(after)) && (!noticeLook || noticesKept.has(noticeLook))) {
             decided(state, control, "saved-fold");
             return { at: null };
           }
-          if (noticeLook) addOnce(noticesKept, noticeLook);
         }
+        /* A press that closed a surface or saved, back on a page already kept but for a mark moved or a number changed (a story
+           watched, a total updated): it leads to that page, which stays the one state, unless it brings a notice not kept yet. */
+        if (!to && WHOLE_APP && after.surfaces === 0 && (state.surfaces > 0 || wrote) && (!noticeLook || noticesKept.has(noticeLook))) {
+          const near = nearPage(after);
+          if (near) {
+            decided(state, control, "returned-fold", near.id);
+            return wrote ? { at: null } : back(key);
+          }
+        }
+        if (wrote && noticeLook) addOnce(noticesKept, noticeLook);
         if (!to && !adds) {
           decided(state, control, "adds-nothing", [...after.lines].filter((line) => !state.lines.has(line)).map((line) => `${line}${shownWords.has(wordsOf(line)) ? "" : "*"}`).join(" ~ ").slice(0, 300));
           return back(key);
@@ -2491,7 +2556,9 @@ async function explorePageNow(route, device = "desktop") {
           const tab = WHOLE_APP ? await page.evaluate(TAB_NAME).catch(() => null) : null;
           const firstRun = WHOLE_APP && Boolean(state.confirming) && DESTRUCTIVE.test(control.name ?? "") && WHOLE_RESET.test(control.name ?? "");
           const group = WHOLE_APP && control.css ? await page.evaluate(GROUP_NAME, control.css).catch(() => null) : null;
-          const whole = WHOLE_APP && !atScreen && (await asksWholePage(page));
+          /* A state that shows a message (a toast, a banner) is one screenful, as the person sees it, even when the action also
+             changed the page under it: the message is the point of the state, never one more copy of the long page. */
+          const whole = WHOLE_APP && !atScreen && after.notices.size === 0 && (await asksWholePage(page));
           screens.push({
             id: to,
             label: label.slice(0, 48),
@@ -2505,6 +2572,8 @@ async function explorePageNow(route, device = "desktop") {
             /* What proves it: the lines it adds, else its own short lines, so every state claims something. */
             expect: (fresh.length > 0 ? fresh : readable(own)).slice(0, 2),
             ...(fleeting ? { fleeting: true } : {}),
+            /* The message it shows over the page (a toast, a banner): what names a page a press left behind. */
+            ...(WHOLE_APP && after.notices.size > 0 ? { notice: String([...after.notices][0]).slice(0, 60) } : {}),
             /* A one-page app's state is photographed whole when the page itself is what it shows: not a toast or a menu over a
                page already kept, nor a state with a dialog, sheet, menu or popover open (`asksWholePage`). */
             ...(whole ? { fullPage: true } : {}),
@@ -2525,6 +2594,11 @@ async function explorePageNow(route, device = "desktop") {
           const confirming = WHOLE_APP && DESTRUCTIVE.test(control.name ?? "") && surfaceTitle !== null && surfaceTitle !== state.surfaceTitle;
           /* A toast over a page already kept is kept, and nothing is pressed under it: the page is the one already explored. */
           addOnce(seenUnder, underKey(after));
+          if (WHOLE_APP && after.surfaces === 0 && after.notices.size === 0) {
+            const kept = { id: to, kinds: new Set(after.kinds ?? []), lines: pageLines(after) };
+            pagesKept.push(kept);
+            undo.push(() => pagesKept.splice(pagesKept.indexOf(kept), 1));
+          }
           if (WHOLE_APP) {
             for (const line of after.lines) if (claimable(line) && !state.lines.has(line)) addOnce(changesKept, `${pressOf(control)}|${wordsOf(line)}`);
             addOnce(changesKept, `${pressOf(control)}|${deltaOf(state, after)}`);
@@ -2940,6 +3014,7 @@ async function explorePageNow(route, device = "desktop") {
       help: async () => {
         const extra = await context.newPage().catch(() => null);
         if (!extra) return;
+        watchLoads(extra);
         try {
           await (ORDERED ? drainOrdered(makeWorker(extra)) : WHOLE_APP ? drainWhole(makeWorker(extra)) : drain(makeWorker(extra)));
         } finally {
@@ -3048,6 +3123,7 @@ async function explorePageNow(route, device = "desktop") {
         const workers = [owner];
         for (let more = Math.min(LANES - 1, missing.length - 1); more > 0; more -= 1) {
           const extra = await context.newPage().catch(() => null);
+          if (extra) watchLoads(extra);
           if (extra) workers.push(makeWorker(extra));
         }
         await timed("revisit", () => Promise.all(workers.map((w) => keepAgain(w))));
@@ -3108,6 +3184,7 @@ async function explorePageNow(route, device = "desktop") {
     const probe = async (read, [word, condition, ruleOf, note]) => {
       const rule = ruleOf(read);
       const tab = await context.newPage();
+      watchLoads(tab);
       let control = null;
       try {
         control = await applyNetwork(tab, mergeNetwork([], [rule]));
@@ -3620,6 +3697,11 @@ console.log(`\nexplored ${byRoute.size} page(s): ${states} state(s)${atDevices.l
   const shutter = [...PHASES].filter(([name]) => name.startsWith("photo:"));
   console.log(`time by phase, summed over the tabs: ${order.map((name) => `${name} ${seconds(PHASES.get(name))} (${COUNTS.get(name)})`).join(", ")}${backInPlace > 0 ? `; ${backInPlace} way(s) back pressed in place` : ""}`);
   if (shutter.length > 0) console.log(`the pictures' time, summed: ${shutter.map(([name, ms]) => `${name.slice(6)} ${(ms / 1000).toFixed(1)}s`).join(", ")}`);
+}
+{
+  /* Addresses that turned out to be no page of the app (a file to download, an error answer, another site): never a state or a canvas. */
+  const notPages = [...done.values()].filter((one) => one?.offsite).map((one) => `${one.route}${one.device && one.device !== "desktop" ? ` (${one.device})` : ""} ${one.offsite}`);
+  if (notPages.length > 0) console.log(`not pages, left out: ${[...new Set(notPages)].join("; ")}`);
 }
 if (dismissedCount.size > 0) console.log(`dismissed from design-canvas/dismiss.json: ${[...dismissedCount].map(([name, count]) => `"${name}" x${count}`).join(", ")}`);
 /* A canvas of this name that declares no device sizes would photograph these phone screens at the desktop's size, and these
