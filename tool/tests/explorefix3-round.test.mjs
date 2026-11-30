@@ -100,6 +100,7 @@ html[data-look="night"] .pill { background: #2d2640; color: #ddd3ff; border-radi
 html[data-look="night"] .link, html[data-look="night"] .tab.on { color: #a78bfa; }
 html[data-look="night"] .tabs { background: #1d1a26; box-shadow: none; }
 html[data-look="night"] .tab { color: #b9b3c9; }
+html[data-look="night"] .bar-month { color: #a89aa2; }
 `;
 const optionFile = (label, look) => `export const option = { label: "${label}", note: "Every category in one table" };
 export const look = "${look}";

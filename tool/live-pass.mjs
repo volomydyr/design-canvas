@@ -39,8 +39,11 @@
  *
  * A frame owed a visit may already be proved by this run's exploration (`exploredProofs`): the explorer opened it on the very
  * address Open lands on, pressed the steps it declares, read its claims, and the capture adopted that picture. Such a frame is
- * recorded proved with the kind `exploredKind` and not opened again; a few samples per canvas still are, because the explorer
- * never takes the canvas server's way in. Under `--only` or `--live-all`, and on a device, every frame is visited as before.
+ * recorded proved with the kind `exploredKind` and not opened again. A frame this run's capture photographed itself on that
+ * address, as declared now, is proved the same way by that visit (`capturedMiss`, kind `capturedKind`): the capture opens it
+ * fresh, presses its steps and reads its claims through the modules the check's own visit uses. A few samples per canvas are
+ * still opened, because neither takes the canvas server's way in. Under `--only` or `--live-all`, and on a device, every frame
+ * is visited as before.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
@@ -91,13 +94,16 @@ export function proofKind(feed) {
  */
 function readRecord(canvasDir, slug) {
   const file = unprovenFile(canvasDir, slug);
-  const empty = { frames: new Set(), provenOn: new Map(), provenHow: new Map(), openOf: new Map() };
+  const empty = { frames: new Set(), provenOn: new Map(), provenHow: new Map(), openOf: new Map(), capturedOn: new Map() };
   if (!existsSync(file)) return empty;
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8"));
     const frames = new Set((Array.isArray(parsed.frames) ? parsed.frames : []).filter((id) => typeof id === "string"));
     const strings = (value) => new Map(Object.entries(value && typeof value === "object" ? value : {}).filter(([, one]) => typeof one === "string"));
-    return { frames, provenOn: strings(parsed.provenOn), provenHow: strings(parsed.provenHow), openOf: strings(parsed.openOf) };
+    const capturedOn = new Map(
+      Object.entries(parsed.capturedOn && typeof parsed.capturedOn === "object" ? parsed.capturedOn : {}).filter(([, one]) => typeof one?.address === "string" && typeof one?.at === "string"),
+    );
+    return { frames, provenOn: strings(parsed.provenOn), provenHow: strings(parsed.provenHow), openOf: strings(parsed.openOf), capturedOn };
   } catch {
     return empty;
   }
@@ -115,8 +121,11 @@ export const readProvenHow = (canvasDir, slug) => readRecord(canvasDir, slug).pr
 /** Frame id to the Open stamp it was last captured with (`openStamp`). */
 export const readOpenOf = (canvasDir, slug) => readRecord(canvasDir, slug).openOf;
 
+/** Frame id to where and when the capture last photographed it (`{ address, at }`, `markRetaken`). */
+export const readCapturedOn = (canvasDir, slug) => readRecord(canvasDir, slug).capturedOn;
+
 /** Written whole and renamed into place, so a capture killed mid-write cannot leave half a list for the oracle to read. */
-function write(canvasDir, slug, { frames, provenOn, provenHow, openOf = new Map() }) {
+function write(canvasDir, slug, { frames, provenOn, provenHow, openOf = new Map(), capturedOn = new Map() }) {
   const file = unprovenFile(canvasDir, slug);
   mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;
@@ -125,11 +134,12 @@ function write(canvasDir, slug, { frames, provenOn, provenHow, openOf = new Map(
     `${JSON.stringify(
       {
         contract:
-          "Frames whose Open waits for a live visit, the app address each proved frame passed on and how it was proved, and the Open stamp (route, steps, network rules) each frame was last captured with. Written by capture.mjs and check-canvas.mjs. Scratch.",
+          "Frames whose Open waits for a live visit, the app address each proved frame passed on and how it was proved, the Open stamp (route, steps, network rules) each frame was last captured with, and the app address and time of that capture. Written by capture.mjs and check-canvas.mjs. Scratch.",
         frames: [...frames].sort(),
         provenOn: Object.fromEntries([...provenOn].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
         provenHow: Object.fromEntries([...provenHow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
         openOf: Object.fromEntries([...openOf].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+        ...(capturedOn.size > 0 ? { capturedOn: Object.fromEntries([...capturedOn].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) } : {}),
       },
       null,
       2,
@@ -147,6 +157,7 @@ export function markUnproven(canvasDir, slug, ids) {
     record.provenOn.delete(id);
     record.provenHow.delete(id);
     record.openOf.delete(id);
+    record.capturedOn.delete(id);
   }
   write(canvasDir, slug, record);
   return record.frames;
@@ -177,9 +188,11 @@ const owesVisit = (record, screen, declaration) =>
 /**
  * The capture re-photographed these frames (`screens`, as it read them, with its `declaration`): each whose Open changed since
  * it was proved is unproven until a live visit passes, and every one keeps the Open stamp it was captured with. A proof with no
- * stamp on record (an older record) is visited once more. Returns the ids now waiting for a visit among `screens`.
+ * stamp on record (an older record) is visited once more. `address` and `at`, when the capture names them, record where and when
+ * it photographed them (`capturedMiss`); without them a frame's earlier record is dropped. Returns the ids now waiting for a
+ * visit among `screens`.
  */
-export function markRetaken(canvasDir, slug, screens, declaration) {
+export function markRetaken(canvasDir, slug, screens, declaration, { address = null, at = null } = {}) {
   const record = readRecord(canvasDir, slug);
   const marked = [];
   for (const screen of screens) {
@@ -190,6 +203,8 @@ export function markRetaken(canvasDir, slug, screens, declaration) {
       marked.push(screen.id);
     }
     record.openOf.set(screen.id, openStamp(screen, declaration));
+    if (address && at) record.capturedOn.set(screen.id, { address: addressOf(address), at });
+    else record.capturedOn.delete(screen.id);
   }
   write(canvasDir, slug, record);
   return marked;
@@ -229,12 +244,13 @@ export function markProven(canvasDir, slug, ids, { declared, address, how } = {}
     else record.provenHow.delete(id);
   }
   if (declared)
-    for (const id of new Set([...record.frames, ...record.provenOn.keys(), ...record.provenHow.keys(), ...record.openOf.keys()]))
+    for (const id of new Set([...record.frames, ...record.provenOn.keys(), ...record.provenHow.keys(), ...record.openOf.keys(), ...record.capturedOn.keys()]))
       if (!declared.has(id)) {
         record.frames.delete(id);
         record.provenOn.delete(id);
         record.provenHow.delete(id);
         record.openOf.delete(id);
+        record.capturedOn.delete(id);
       }
   write(canvasDir, slug, record);
   return record.frames;
@@ -403,7 +419,7 @@ export function chooseLive({ screens, only = [], all = false, later = false, unp
     mode = "changed";
     const here = address ? addressOf(address) : null;
     const elsewhere = (id) => here !== null && provenOn.get(id) !== here;
-    const otherWay = (id) => how !== null && provenHow.get(id) !== how && provenHow.get(id) !== exploredKind(how);
+    const otherWay = (id) => how !== null && ![how, exploredKind(how), capturedKind(how)].includes(provenHow.get(id));
     visit = eligible.filter((screen) => unproven.has(screen.id) || elsewhere(screen.id) || otherWay(screen.id));
     const moved = visit.filter((screen) => !unproven.has(screen.id)).length;
     const away = visit.filter((screen) => !unproven.has(screen.id) && elsewhere(screen.id)).length;
@@ -428,36 +444,59 @@ export function chooseLive({ screens, only = [], all = false, later = false, unp
  */
 export const exploredKind = (how) => `${how}, by exploring`;
 
+/** How a frame proved by its capture is recorded (`capturedMiss`), kept and redone as `exploredKind` is. */
+export const capturedKind = (how) => `${how}, by its capture`;
+
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /**
- * Why the explorer's visit of this frame does not prove its Open, or null when it does. It does when every one holds:
- *   - the explorer explored the address Open lands on: the hand-over's `base`, the explored declaration's `appUrl` and the
- *     settings' `appUrl` are all `base` (a server snap built for the explorer is another address, so its frames are visited);
- *   - the explorer declared this frame on the same route with the same steps the frame declares now;
- *   - the capture adopted the explorer's picture as this frame's (the manifest entry is the hand-over's: taken at, hash, stamp),
- *     settled and with every claim met;
- *   - the frame's Open is the one it was captured with (`openOf`, `openStamp`);
- *   - nothing the explorer does not prove applies: a pinned state, `opens`, another app, its own network rules, words it must
- *     not show or a selector, a canvas that forbids text, a project that films.
- * A frame shown again on purpose (`repeats`) is passed the hand-over of the frame it repeats, whose picture its own is a copy of.
+ * Whether an adopted picture's stamp is the explorer's. The capture writes the frame's current stamp on a picture it adopts, and
+ * a screen shown again gains its repeats' arrows (`origins`, `handedOrigins` in capture.mjs), which changes `decl` alone. Such a
+ * stamp still counts when the app's files are the explorer's and `ownArrowsDecl` (the frame's `declStamp` as declared now, with
+ * only the arrows the explorer recorded) is the explorer's `decl`: every other part of the declaration (address, claims, steps,
+ * viewport, storage, clock) is then the one the explorer opened.
  */
-export function exploredMiss(screen, { shot, hand, exploredFrame, exploredAppUrl, appUrl, base, openOf, network = [], forbid = [], films = false }) {
+function sameStamp(stamp, entry, ownArrowsDecl) {
+  if (same(stamp, entry.stamp)) return true;
+  if (!stamp || !entry.stamp || !ownArrowsDecl || ownArrowsDecl !== entry.stamp.decl) return false;
+  return ["product", "sources", "slotless"].every((part) => same(stamp[part], entry.stamp[part]));
+}
+
+/** What no visit outside the check proves (`exploredMiss`, `capturedMiss`), or null. */
+function directVisitMiss(screen, { appUrl, base, forbid, films }) {
   if (!base) return "no app address";
-  const here = addressOf(base);
-  if (!appUrl || addressOf(appUrl) !== here) return "Open lands on another address than the settings' appUrl";
-  if (!exploredAppUrl || addressOf(exploredAppUrl) !== here) return "explored on another address";
+  if (!appUrl || addressOf(appUrl) !== addressOf(base)) return "Open lands on another address than the settings' appUrl";
   if (films) return "the project films";
   if (forbid.length > 0) return "the canvas forbids text";
   if (!hasOpenDestination(screen)) return "no Open destination";
   if (screen.state || screen.opens || screen.app) return "a pinned state, an own address or another app";
   if (screen.network?.length) return "network rules of its own";
   if (screen.expectMissing?.length || screen.expectSelector) return "words it must not show, or a selector";
+  return null;
+}
+
+/**
+ * Why the explorer's visit of this frame does not prove its Open, or null when it does. It does when every one holds:
+ *   - the explorer explored the address Open lands on: the hand-over's `base`, the explored declaration's `appUrl` and the
+ *     settings' `appUrl` are all `base` (a server snap built for the explorer is another address, so its frames are visited);
+ *   - the explorer declared this frame on the same route with the same steps the frame declares now;
+ *   - the capture adopted the explorer's picture as this frame's (the manifest entry is the hand-over's: taken at, hash, stamp,
+ *     or a stamp that differs only by the arrows a screen shown again gains, `sameStamp`), settled and with every claim met;
+ *   - the frame's Open is the one it was captured with (`openOf`, `openStamp`);
+ *   - nothing the explorer does not prove applies: a pinned state, `opens`, another app, its own network rules, words it must
+ *     not show or a selector, a canvas that forbids text, a project that films.
+ * A frame shown again on purpose (`repeats`) is passed the hand-over of the frame it repeats, whose picture its own is a copy of.
+ */
+export function exploredMiss(screen, { shot, hand, exploredFrame, exploredAppUrl, appUrl, base, openOf, network = [], forbid = [], films = false, ownArrowsDecl = null }) {
+  const unprovable = directVisitMiss(screen, { appUrl, base, forbid, films });
+  if (unprovable) return unprovable;
+  const here = addressOf(base);
+  if (!exploredAppUrl || addressOf(exploredAppUrl) !== here) return "explored on another address";
   if (!hand || addressOf(hand.base) !== here) return "not explored on this address";
   if (!exploredFrame) return "not a frame the explorer declared";
   if ((exploredFrame.route ?? null) !== (screen.route ?? null) || !same(exploredFrame.steps ?? [], screen.steps ?? [])) return "steps or route other than the explorer's";
   const entry = hand.entry ?? {};
-  if (!shot || !shot.capturedAt || shot.capturedAt !== entry.capturedAt || shot.hash !== entry.hash || !same(shot.stamp, entry.stamp)) return "its picture is not the explorer's";
+  if (!shot || !shot.capturedAt || shot.capturedAt !== entry.capturedAt || shot.hash !== entry.hash || !sameStamp(shot.stamp, entry, ownArrowsDecl)) return "its picture is not the explorer's";
   if (!entry.stable || !Array.isArray(entry.claims) || entry.claims.some((claim) => !claim.met)) return "the explorer's picture did not settle or missed a claim";
   if ((entry.url ?? null) !== (screen.url ?? null)) return "the explorer's picture is of another address";
   if (!openOf || openOf !== openStamp(screen, { network })) return "its Open changed since its capture";
@@ -465,17 +504,58 @@ export function exploredMiss(screen, { shot, hand, exploredFrame, exploredAppUrl
 }
 
 /**
- * Splits the frames a check would visit (`visit`) into those this run's exploration proves (`proven`, `exploredMiss`) and those
- * still visited. Proven frames are visited anyway where the explorer never takes their Open path (through the canvas server, its
- * replay of the steps): the one with the most steps (the first when none has steps), and the fleeting one with the most steps,
- * whose moment the replay holds its own way. `samples` names them; a sample that fails leaves the rest owed (check-canvas.mjs).
+ * Why the capture's visit of this frame does not prove its Open, or null when it does: the capture opens the frame's address
+ * fresh, presses its steps and reads its claims through the same modules as the check's own visit (steps.mjs). It does when
+ * every one holds:
+ *   - the capture photographed it on the address Open lands on (`capturedOn`, written by `markRetaken`), and the frame's picture
+ *     is the one it took then (taken no later than that record);
+ *   - the picture settled, every claim met, and it is of the frame's address;
+ *   - the frame's declaration is the one it was photographed with: the picture's `decl` is one of `decls`, the frame's
+ *     `declStamp` now, or with the arrows its picture records when those hold every arrow it declares (a screen shown again
+ *     gains its repeats' arrows, which change `decl` alone): the same address, claims, steps, viewport, storage and clock;
+ *   - the frame's Open is the one it was captured with (`openOf`, `openStamp`);
+ *   - it is no frame shown again (`repeats`), whose picture is a copy and whose own steps the capture never pressed;
+ *   - nothing a direct visit does not prove applies (`directVisitMiss`).
+ */
+export function capturedMiss(screen, { shot, capturedOn, decls = [], appUrl, base, openOf, network = [], forbid = [], films = false }) {
+  const unprovable = directVisitMiss(screen, { appUrl, base, forbid, films });
+  if (unprovable) return unprovable;
+  if (screen.repeats) return "a frame shown again, whose picture is a copy";
+  if (!capturedOn || capturedOn.address !== addressOf(base)) return "not photographed on this address";
+  if (!shot || !shot.capturedAt || !(Date.parse(shot.capturedAt) <= Date.parse(capturedOn.at))) return "its picture is not the capture's";
+  if (shot.stable === false || !Array.isArray(shot.claims) || shot.claims.some((claim) => !claim.met)) return "its picture did not settle or missed a claim";
+  if ((shot.url ?? null) !== (screen.url ?? null)) return "its picture is of another address";
+  if (!shot.stamp?.decl || !decls.includes(shot.stamp.decl)) return "declared otherwise since its capture";
+  if (!openOf || openOf !== openStamp(screen, { network })) return "its Open changed since its capture";
+  return null;
+}
+
+/**
+ * Splits the frames a check would visit (`visit`) into those this run's exploration proves (`proven`, `exploredMiss`), those its
+ * capture proves (`captured`, `capturedMiss`, asked only of frames the exploration does not prove) and those still visited.
+ * Proven frames are visited anyway where neither the explorer nor the capture takes their Open path (through the canvas server,
+ * its replay of the steps): the one with the most steps (the first when none has steps), and the fleeting one with the most
+ * steps, whose moment the replay holds its own way, chosen among both kinds. `samples` names them; a sample that fails leaves the
+ * rest owed (check-canvas.mjs).
  */
 export function exploredProofs(visit, context) {
-  const proven = visit.filter((screen) => exploredMiss(screen, context.of(screen)) === null);
+  const byCapture = new Set();
+  const proven = visit.filter((screen) => {
+    const of = context.of(screen);
+    if (exploredMiss(screen, of) === null) return true;
+    if (!of.capture || capturedMiss(screen, { ...of, ...of.capture }) !== null) return false;
+    byCapture.add(screen.id);
+    return true;
+  });
   const most = (list) => list.reduce((best, screen) => ((screen.steps?.length ?? 0) > (best?.steps?.length ?? -1) ? screen : best), null);
   const samples = [...new Set([most(proven), most(proven.filter((screen) => screen.fleeting))].filter(Boolean))];
   const kept = proven.filter((screen) => !samples.includes(screen));
-  return { proven: kept.map((screen) => screen.id), visit: visit.filter((screen) => !kept.includes(screen)), samples: samples.map((screen) => screen.id) };
+  return {
+    proven: kept.filter((screen) => !byCapture.has(screen.id)).map((screen) => screen.id),
+    captured: kept.filter((screen) => byCapture.has(screen.id)).map((screen) => screen.id),
+    visit: visit.filter((screen) => !kept.includes(screen)),
+    samples: samples.map((screen) => screen.id),
+  };
 }
 
 /** The one line the oracle prints about it, so a skipped frame is said out loud and the flag that opens it is named. */
@@ -483,7 +563,12 @@ export function describeLive(choice, { waiting = 0 } = {}) {
   /* Frames whose device was off or without the app were not visited: they are counted apart, never as visited. */
   const visited = Math.max(0, choice.visit.length - waiting);
   const explored = choice.explored ?? 0;
-  const byExploring = explored > 0 ? `, ${explored} proved by this run's exploration (the explorer opened them on this address with the same steps, and the capture adopted its pictures)${choice.samples?.length ? `, ${choice.samples.join(" and ")} visited anyway to prove the Open path` : ""}` : "";
+  const captured = choice.captured ?? 0;
+  const byExploring = [
+    explored > 0 ? `, ${explored} proved by this run's exploration (the explorer opened them on this address with the same steps, and the capture adopted its pictures)` : "",
+    captured > 0 ? `, ${captured} proved by this run's capture (it opened them on this address with the same steps and read their claims)` : "",
+    explored + captured > 0 && choice.samples?.length ? `, ${choice.samples.join(" and ")} visited anyway to prove the Open path` : "",
+  ].join("");
   const base = `${visited} of ${choice.eligible} live Open destination(s) visited${waiting > 0 ? `, ${waiting} wait for their device` : ""}${byExploring}: ${choice.why}`;
   if (choice.left === 0) return base;
   return choice.mode === "changed"

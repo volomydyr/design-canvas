@@ -287,6 +287,49 @@ test("waitFor waits for a control or a test id, up to its seconds", async () => 
   assert.ok(clock.now() - started >= 3_000 && clock.now() - started < 10_000);
 });
 
+/** A first screen whose headline the app wraps: a text node, its label with the line break the tree reports. */
+const HEADLINE = {
+  route: "/",
+  surfaces: [],
+  nodes: [
+    { id: "n1", tag: null, role: "text", label: "Managing health\nis hard...", value: null, hint: null, box: { x: 71, y: 86, w: 259, h: 80 }, actions: [], enabled: true, selected: false, focused: false, surface: null },
+    { id: "n2", tag: null, role: "button", label: "Get\nstarted", value: null, hint: null, box: { x: 20, y: 700, w: 360, h: 56 }, actions: ["tap"], enabled: true, selected: false, focused: false, surface: null },
+  ],
+};
+
+test("waitFor with no role is met by a headline that shows as that one line, its line break read as a space", async () => {
+  const { driver, clock, open } = app({ states: { blank: { route: "/", surfaces: [], nodes: [] }, first: HEADLINE }, later: { blank: { reads: 4, go: "first" } } });
+  await open();
+  driver.goTo("blank");
+  await runDeviceSteps(driver, [{ waitFor: "Managing health is hard...", seconds: 120 }], { clock });
+  await runDeviceSteps(driver, [{ waitFor: "Managing health\nis hard..." }], { clock });
+  /* Part of the line is not the line. */
+  const part = await failure(() => runDeviceSteps(driver, [{ waitFor: "Managing health", seconds: 2 }], { clock }));
+  assert.equal(part.kind, "missing");
+  /* A role asked for is a control of that role, never words. */
+  const role = await failure(() => runDeviceSteps(driver, [{ waitFor: "Managing health is hard...", role: "button", seconds: 2 }], { clock }));
+  assert.match(role.message, /no visible button named "Managing health is hard\.\.\." within 2s/);
+});
+
+test("a control whose label the app wraps is pressed by its name on one line, and a failure line never breaks at a line break", async () => {
+  const { driver, clock, open } = app({ states: { first: HEADLINE }, routes: {} });
+  await open();
+  driver.goTo("first");
+  await runDeviceSteps(driver, [{ click: "Get started" }], { clock });
+  assert.deepEqual(acted(driver), ["tap n2"]);
+  const error = await failure(() => runDeviceSteps(driver, [{ waitFor: "Never\nshown", seconds: 1 }], { clock }));
+  assert.equal(error.message.split("\n").length, 1, error.message);
+  assert.match(error.message, /no visible control named "Never shown" within 1s/);
+});
+
+test("waitText is met by words a label wraps onto two lines", async () => {
+  const { driver, clock, open } = app({ states: { first: HEADLINE } });
+  await open();
+  driver.goTo("first");
+  await runDeviceSteps(driver, [{ waitText: "health is hard" }], { clock });
+  await runDeviceSteps(driver, [{ waitText: "Managing health\nis" }], { clock });
+});
+
 test("hover and scroll to an offset are refused even when the steps were not parsed for a device", async () => {
   const { driver, clock, open } = app();
   await open();

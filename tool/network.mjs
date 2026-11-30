@@ -31,6 +31,9 @@
  * Reads from other hosts pass (a GET, HEAD or OPTIONS: a chart's data, an exchange rate), so a frame shows what a person sees.
  * Each is sent once per run and every later identical read is answered from that first answer (`isOutsideRead` below,
  * outside-reads.mjs), so the pictures, the check and its proof of Open show the same numbers and no load waits on the service.
+ * A page's own files from another host (a font stylesheet, a font, a CDN script or stylesheet, an image: `isOutsidePart`) are
+ * fetched once per run the same way; one that does not answer within a short cutoff is failed for the page and for the rest of
+ * the run, so no load waits on it (`servePart` in outside-reads.mjs).
  * Anything else to a host that is not the app's, another app's, this machine's or one listed in `allowReads` (a POST, a beacon, a
  * socket) is refused by the same guard (`readVerdict` below) and fails as offline. A rule on its address answers it first.
  *
@@ -556,6 +559,11 @@ export const allowReads = ({ apps = [], hosts = [] } = {}) => {
 
 /** The request types that are the page's own parts and load as they always did: they draw the page, they carry no live data. */
 const PAGE_PARTS = new Set(["document", "script", "stylesheet", "image", "font", "media"]);
+/**
+ * The page parts that, from another host, are kept for the run and cut when they do not answer (`isOutsidePart`). A document (a
+ * frame from another site) loads as it always did, and media is read in ranges as it plays, which one kept answer cannot serve.
+ */
+const KEPT_PARTS = new Set(["script", "stylesheet", "image", "font"]);
 
 /** This machine, by name: the app's dev server, the canvas server and another app on a port of their own all live here. */
 export const isLoopback = (hostname) =>
@@ -570,7 +578,7 @@ export const isLoopback = (hostname) =>
  * settings' `appUrl` and `apps`, and not listed in `allowReads`. Nothing is sent to a third party but a read.
  */
 export function readVerdict(request, { origins = [] } = {}) {
-  const { outside, ...verdict } = judgeRead(request, { origins });
+  const { outside, outsidePart, ...verdict } = judgeRead(request, { origins });
   return verdict;
 }
 
@@ -581,17 +589,18 @@ export function readVerdict(request, { origins = [] } = {}) {
  */
 export const isOutsideRead = (request, { origins = [] } = {}) => judgeRead(request, { origins }).outside === true;
 
-function judgeRead(request, { origins = [] } = {}) {
-  if (PAGE_PARTS.has(request.resourceType?.())) return { refuse: false };
-  let url;
-  try {
-    url = new URL(request.url());
-  } catch {
-    return { refuse: false };
-  }
-  if (!/^(?:https?|wss?):$/.test(url.protocol)) return { refuse: false };
+/**
+ * Is this request one of the page's own files (a script, a stylesheet, a font, an image: `KEPT_PARTS`) fetched with a GET over
+ * http or https from another host (not this machine, not the app's or another app's host, not one in `allowReads`)? Its first
+ * fetch of the run is kept and served to every later load, and cut when it does not answer (`servePart` in outside-reads.mjs).
+ * The app's own files, wherever its server is, never are.
+ */
+export const isOutsidePart = (request, { origins = [] } = {}) => judgeRead(request, { origins }).outsidePart === true;
+
+/** Is `url` on another host: not this machine, not the host of an address in `origins` or of an app, not listed in `allowReads`? */
+function isOtherHost(url, origins) {
   const hostname = url.hostname.toLowerCase();
-  if (isLoopback(hostname)) return { refuse: false };
+  if (isLoopback(hostname)) return false;
   const own = [...origins, ...readHosts.apps].some((one) => {
     try {
       return (String(one).includes("://") ? new URL(one).hostname : String(one)).toLowerCase() === hostname;
@@ -599,8 +608,25 @@ function judgeRead(request, { origins = [] } = {}) {
       return false;
     }
   });
-  if (own) return { refuse: false };
-  if (readHosts.allowed.some((entry) => (entry.includes(":") ? entry === url.host.toLowerCase() : entry === hostname))) return { refuse: false };
+  if (own) return false;
+  return !readHosts.allowed.some((entry) => (entry.includes(":") ? entry === url.host.toLowerCase() : entry === hostname));
+}
+
+function judgeRead(request, { origins = [] } = {}) {
+  const type = request.resourceType?.();
+  const part = PAGE_PARTS.has(type);
+  let url;
+  try {
+    url = new URL(request.url());
+  } catch {
+    return { refuse: false };
+  }
+  if (part) {
+    if (!KEPT_PARTS.has(type) || !/^https?:$/.test(url.protocol) || String(request.method?.() ?? "GET").toUpperCase() !== "GET") return { refuse: false };
+    return isOtherHost(url, origins) ? { refuse: false, outsidePart: true } : { refuse: false };
+  }
+  if (!/^(?:https?|wss?):$/.test(url.protocol)) return { refuse: false };
+  if (!isOtherHost(url, origins)) return { refuse: false };
   /* A plain read (GET, HEAD, OPTIONS over http or https) passes, so a chart's data or an exchange rate shows as the person sees
      it. A socket can send as well as read, and a request with no method given is judged as before: both stay refused. */
   const given = request.method?.();

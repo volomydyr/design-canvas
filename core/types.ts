@@ -62,6 +62,20 @@ export type CanvasEvidence = {
   marks?: CanvasBox[];
 };
 
+/**
+ * One reference picture an exploration option was built from: another product's screen, drawn above the option's frame at its
+ * true size so the two compare at a glance. Written by the round from the question map's plan; never commented on, never opened.
+ */
+export type CanvasReference = {
+  /** Its path inside `design-canvas/evidence/<slug>/`, as the plan names it ("references/<page>/<name>.webp"). */
+  file: string;
+  /** Its pixel size, so the canvas lays it out before it has loaded. */
+  w: number;
+  h: number;
+  /** Which screen of which product, in plain words: the line drawn above it. */
+  of: string;
+};
+
 /** One screen: a real route, and what it is. Adding a screen to the canvas is one entry. */
 export type CanvasScreen = {
   /** Stable id, recorded on every comment. Renaming it orphans that screen's comments. */
@@ -180,6 +194,11 @@ export type CanvasScreen = {
    * right belongs beside it too. Never tinted, never commented on.
    */
   evidence?: CanvasEvidence[];
+  /**
+   * In an exploration, written by the round: the reference pictures this option frame was built from, drawn above it at their
+   * true size, each named by product and screen. Pictures only: no comments, no Open, no verdicts.
+   */
+  references?: CanvasReference[];
   /**
    * A sticky note beside the frame: a few words, in neutral language, saying why. A note, not a paragraph, because a
    * text-heavy board does not get read; nothing caps its length, so keeping it short is the author's job. Drawn on the

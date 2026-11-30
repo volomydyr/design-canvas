@@ -20,10 +20,10 @@
  * Before any of that, a build-step app's `prepare` command runs when it is due (prepare.mjs), so the round opens what its
  * sources say now; one that fails stops the round with its last lines.
  *
- * The same check measures memory (`app-health.mjs`): a dev server grown past its limit, or a machine deep in memory pressure,
- * makes every frame crawl, so it stops the run in the same way, naming the dev command that starts a fresh server. A server is
- * told to restart only when a restart would make it smaller (`serverVerdict`): one that started minutes ago, or one no bigger than
- * a fresh server of this app, goes on with a line naming "memory": { "serverLimitGb" } in design-canvas/settings.json.
+ * The same check measures memory (`app-health.mjs`): only a machine short of memory stops the run, after a short wait, since it
+ * makes every frame crawl. The dev server's size is said in one line and the run goes on: a dev server grows while it compiles
+ * pages. This server is the reviewer's, not one the run started, so it is never told to restart; a caller that started its own
+ * passes `health: { ownServer: true }` and gets the restart advice, naming the dev command, as `restart`.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
@@ -159,11 +159,12 @@ export function productionLine(appUrl, root) {
 }
 
 /**
- * The one check every round-like tool calls before it opens anything: `{ mode, problem }`, `problem` the refusal line when
- * `appUrl` is a production build, or when memory would make the run crawl (`app-health.mjs`), else null. Exempt from the
+ * The one check every round-like tool calls before it opens anything: `{ mode, problem }` (and `restart` when there is advice), `problem` the refusal line when
+ * `appUrl` is a production build, or when this machine is short of memory (`app-health.mjs`), else null. Exempt from the
  * dev-server question: an explicit production build (`build`, recorded as "production"), a native app photographed in the
  * simulator ("simulator"), and no address (the tool's own check names it); for those only the machine's memory is asked. What was
- * measured is printed as one line when the run goes on. `health` passes options to the memory check (tests inject a reader).
+ * measured is printed as one line when the run goes on. `health` passes options to the memory check (tests inject a reader;
+ * `ownServer` asks for `restart`, the advice for a server this run started).
  */
 export async function checkDevServer({ appUrl, root, build = false, health = {}, ...probe }) {
   const phone = nativeApp(root);
@@ -175,8 +176,7 @@ export async function checkDevServer({ appUrl, root, build = false, health = {},
   }
   const native = !build && phone;
   const served = !build && !native && appUrl;
-  /* A round needs the dev server, so a bloated one is fixed by a fresh dev server, never by a production build. Asked for only
-     when the server has grown past what a fresh one holds (`serverVerdict`). */
+  /* The restart advice, for a caller whose own server this is (`health.ownServer`): a fresh dev server, never a production build. */
   const command = devCommand(root).command;
   const fix = (found) => `${stopClause(found)} and ${command ? `start a fresh dev server with \`${command}\`` : "start the app's server again"}`;
   const devProbe = native || build ? null : (webStackOf(root)?.devProbe ?? null);
@@ -186,5 +186,5 @@ export async function checkDevServer({ appUrl, root, build = false, health = {},
   ]);
   if (served && mode === "production") return { mode, problem: productionLine(appUrl, root) };
   if (memory.line) console.log(memory.line);
-  return { mode, problem: memory.problem };
+  return { mode, problem: memory.problem, ...(memory.restart ? { restart: memory.restart } : {}) };
 }

@@ -129,27 +129,131 @@ export const mapFile = (canvasDir, slug) => path.join(canvasDir, "project", "exp
 /** The option registry, project-relative: it imports every option file, and the slot adapter every frame reaches imports it. */
 export const OPTION_REGISTRY = "design-canvas/generated/explore.tsx";
 
-/** The map as JSON, or `{ error }`. */
+/**
+ * The map as JSON, or `{ error }`. Every place the map names code by something that survives edits (a `slot` or a state's
+ * `source` written as `<file>#<function>` or `<file>@<anchor text>`) reads, in memory, as the `<file>:<line>` it stands for
+ * now, so every reader of the map sees lines; `durableMap` gives the written forms back before the map is written.
+ */
 export function readMap(canvasDir, slug) {
   const file = mapFile(canvasDir, slug);
   if (!existsSync(file)) return { error: `no question map at ${path.relative(path.dirname(canvasDir), file)}: write it first (see references/declaration.md, "The question map")` };
+  let map;
   try {
-    return { map: JSON.parse(readFileSync(file, "utf8")), file };
+    map = JSON.parse(readFileSync(file, "utf8"));
   } catch (error) {
     return { error: `the question map is not valid JSON: ${error.message}` };
   }
+  return { map: resolveMapRefs(map, path.dirname(canvasDir)), file };
 }
 
-/** A `file:line` that exists in the project, or why not. */
+/* ------------------------------------------------------------------ code named by what survives an edit */
+
+/*
+ * A map names code in three forms. `<file>#<name>` is the line that defines a function, method, class or constant of that name.
+ * `<file>@<text>` is the first line holding that text: an anchor comment written for the purpose (`// design-canvas:anchor budget`)
+ * or a selector as the code writes it (`id="main"`). Both survive any edit that keeps the name or the text. `<file>:<line>` is a
+ * line, as older maps have it; an edit above it moves it, and the check follows the code it held (`staleLineProblems`).
+ */
+const LINE_REF = /^(.+):(\d+)$/;
+const NAME_REF = /^([^#@]+)#([A-Za-z_$][\w$]*)$/;
+const ANCHOR_REF = /^([^#@]+)@(.+)$/;
+/** The written form of a value read from a name or an anchor, kept beside it in memory; never written to the map. */
+export const WRITTEN_REF = Symbol("written-ref");
+
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The ways a name is defined across stacks: a function, method, class, constant or field, in JS, TS, Swift, Kotlin, Dart, Python. */
+const definitionRe = (name) =>
+  new RegExp(
+    `(?:\\b(?:function\\*?|class|def|func|fun|struct|enum|interface|type)\\s+${escapeRe(name)}\\b)|` +
+      `(?:\\b(?:const|let|var|val)\\s+${escapeRe(name)}\\s*[=:])|` +
+      `(?:^\\s*(?:(?:export|default|async|static|public|private|protected|override|get|set)\\s+)*${escapeRe(name)}\\s*(?:\\([^)]*\\)\\s*(?::[^{]*)?\\{|[:=]\\s*(?:async\\s+)?(?:function\\b|\\([^)]*\\)\\s*=>|[A-Za-z_$][\\w$]*\\s*=>)))`,
+  );
+
+/** The lines of a project file, or null. */
+const fileLines = (root, file) => {
+  try {
+    return readFileSync(path.join(root, file), "utf8").split("\n");
+  } catch {
+    return null;
+  }
+};
+
+/** Whether a value is a plain `<file>:<line>`, the one form an edit can move. */
+export const isLineRef = (value) => typeof value === "string" && LINE_REF.test(value) && !NAME_REF.test(value) && !ANCHOR_REF.test(value);
+
+/**
+ * Where a named place in the code is now: `{ file, line, form }` with `form` "line", "name" or "anchor", or `{ problem }` when the
+ * file or the name is not there. A name or an anchor found at several lines reads as the first and says so in `note`.
+ */
+export function resolveRef(root, value) {
+  const text = String(value ?? "");
+  const named = NAME_REF.exec(text);
+  const anchored = named ? null : ANCHOR_REF.exec(text);
+  if (!named && !anchored) {
+    const match = LINE_REF.exec(text);
+    if (!match) return { problem: `"${text}" names no code: write <file>#<function>, <file>@<anchor text> or <file>:<line>` };
+    return { file: match[1], line: Number(match[2]), form: "line" };
+  }
+  const [, file, what] = named ?? anchored;
+  const lines = fileLines(root, file);
+  if (!lines) return { problem: `${file} does not exist` };
+  const pattern = named ? definitionRe(what) : null;
+  const found = lines.map((line, k) => ((pattern ? pattern.test(line) : line.includes(what)) ? k + 1 : null)).filter(Boolean);
+  if (found.length === 0)
+    return { problem: named ? `${file} defines nothing called ${what}: name a function, method, class or constant the file defines` : `no line of ${file} holds "${what}": write the anchor's text as the file holds it` };
+  return {
+    file,
+    line: found[0],
+    form: named ? "name" : "anchor",
+    ...(found.length > 1 ? { note: `"${text}" is at ${found.length} lines of ${file} (${found.slice(0, 5).join(", ")}${found.length > 5 ? ", ..." : ""}): the first is read; a longer anchor names one` } : {}),
+  };
+}
+
+/** Each object of the map that names code, with the key it names it under: every question's `slot`, every state's `source`. */
+function refHolders(map) {
+  const out = [];
+  for (const question of [...(Array.isArray(map?.questions) ? map.questions : []), ...(Array.isArray(map?.later) ? map.later : [])]) {
+    if (!question || typeof question !== "object") continue;
+    if (typeof question.slot === "string") out.push({ holder: question, key: "slot" });
+    for (const state of Array.isArray(question.states) ? question.states : []) if (state && typeof state === "object" && typeof state.source === "string") out.push({ holder: state, key: "source" });
+  }
+  return out;
+}
+
+/** The map with every name or anchor read as the `<file>:<line>` it is at now; one that cannot be found stays as written. */
+export function resolveMapRefs(map, root) {
+  for (const { holder, key } of refHolders(map)) {
+    const written = holder[key];
+    if (isLineRef(written)) continue;
+    const at = resolveRef(root, written);
+    if (at.problem) continue;
+    holder[key] = `${at.file}:${at.line}`;
+    holder[WRITTEN_REF] = { ...(holder[WRITTEN_REF] ?? {}), [key]: { written, read: holder[key] } };
+  }
+  return map;
+}
+
+/** A copy of the map to write: each value read from a name or an anchor, and unchanged since, goes back to its written form. */
+export function durableMap(map) {
+  const copy = JSON.parse(JSON.stringify(map));
+  const from = refHolders(map);
+  const to = refHolders(copy);
+  for (const [at, { holder, key }] of from.entries()) {
+    const kept = holder[WRITTEN_REF]?.[key];
+    if (kept && holder[key] === kept.read && to[at]) to[at].holder[key] = kept.written;
+  }
+  return copy;
+}
+
+/** A named place that exists in the project, or why not. */
 function sourceProblem(root, source) {
-  const match = /^(.+):(\d+)$/.exec(String(source));
-  if (!match) return `"${source}" is not <file>:<line>`;
-  const file = path.join(root, match[1]);
-  if (!existsSync(file)) return `${match[1]} does not exist`;
-  const lines = readFileSync(file, "utf8").split("\n");
-  const line = Number(match[2]);
-  if (line < 1 || line > lines.length) return `${match[1]} has ${lines.length} lines, not ${line}`;
-  if (lines[line - 1].trim() === "") return `${source} is an empty line, so it shows no code that produces the state`;
+  const at = resolveRef(root, source);
+  if (at.problem) return at.problem;
+  if (at.form !== "line") return null;
+  const lines = fileLines(root, at.file);
+  if (!lines) return `${at.file} does not exist`;
+  if (at.line < 1 || at.line > lines.length) return `${at.file} has ${lines.length} lines, not ${at.line}`;
+  if (lines[at.line - 1].trim() === "") return `${source} is an empty line, so it shows no code that produces the state`;
   return null;
 }
 
@@ -241,38 +345,49 @@ export function acceptSeen({ canvasDir, slug, state }) {
 export const lineRecordFile = (canvasDir, slug) => path.join(canvasDir, "rounds", `explore-${slug}.lines.json`);
 
 /**
- * Every `<file>:<line>` the map names (a question's `slot`, a state's `source`), with where it is named, a short name for a moved
- * line, and `set`, which writes a new value into a map of the same shape at the same place.
+ * Every plain `<file>:<line>` the map names (a question's `slot`, a state's `source`, on the pages drawn now and the pages kept for
+ * later rounds), with where it is named, a short name for a moved line, and `set`, which writes a new value into a map of the same
+ * shape at the same place. A value read from a function or an anchor is not one: it never drifts.
  */
 function namedLines(map) {
   const out = [];
-  for (const [q, question] of (Array.isArray(map?.questions) ? map.questions : []).entries()) {
-    if (typeof question?.slot === "string")
-      out.push({ where: `question ${question.id}: "slot"`, short: `${question.id} slot`, value: question.slot, set: (into, value) => (into.questions[q].slot = value) });
-    for (const [s, state] of (Array.isArray(question?.states) ? question.states : []).entries())
-      if (typeof state?.source === "string")
-        out.push({ where: `question ${question.id}, state ${state.id}: "source"`, short: `${question.id} ${state.id} source`, value: state.source, set: (into, value) => (into.questions[q].states[s].source = value) });
-  }
+  for (const list of ["questions", "later"])
+    for (const [q, question] of (Array.isArray(map?.[list]) ? map[list] : []).entries()) {
+      if (isLineRef(question?.slot) && !question[WRITTEN_REF]?.slot)
+        out.push({ where: `question ${question.id}: "slot"`, short: `${question.id} slot`, value: question.slot, set: (into, value) => (into[list][q].slot = value) });
+      for (const [s, state] of (Array.isArray(question?.states) ? question.states : []).entries())
+        if (isLineRef(state?.source) && !state[WRITTEN_REF]?.source)
+          out.push({ where: `question ${question.id}, state ${state.id}: "source"`, short: `${question.id} ${state.id} source`, value: state.source, set: (into, value) => (into[list][q].states[s].source = value) });
+    }
   return out;
 }
 
 /** The text of `<file>:<line>` in the project, trimmed, or null when there is no such line. */
 function lineText(root, value) {
-  const match = /^(.+):(\d+)$/.exec(String(value));
+  const match = LINE_REF.exec(String(value));
   if (!match) return null;
-  try {
-    return readFileSync(path.join(root, match[1]), "utf8").split("\n")[Number(match[2]) - 1]?.trim() ?? null;
-  } catch {
-    return null;
+  return fileLines(root, match[1])?.[Number(match[2]) - 1]?.trim() ?? null;
+}
+
+/** The function, method or class a line sits in: the nearest definition at or above it, as `<file>#<name>`, or null. */
+export function enclosingName(root, value) {
+  const match = LINE_REF.exec(String(value));
+  const lines = match ? fileLines(root, match[1]) : null;
+  if (!lines) return null;
+  const DEF = /(?:\b(?:function\*?|class|def|func|fun|struct)\s+([A-Za-z_$][\w$]*))|(?:\b(?:const|let|var|val)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>))/;
+  for (let k = Math.min(Number(match[2]), lines.length) - 1; k >= 0; k -= 1) {
+    const found = DEF.exec(lines[k]);
+    if (found) return `${match[1]}#${found[1] ?? found[2]}`;
   }
+  return null;
 }
 
 /**
- * The named lines whose code moved since the map last passed its check. When that code now sits at exactly one line of the same
- * file and the map is on disk, the value is rewritten in map.json and in `map` itself, one line is printed per moved value, and the
- * check goes on as if it had passed. Code found at several lines, or a map that is not on disk, is a problem with the line to write
- * instead. Code that is gone from the file is a note (the line may have been rewritten in place), and the record takes the line as
- * it is now. Returns `{ problems, notes, moved }`.
+ * The plain lines the map names whose code moved since the map last passed its check. Line drift is never a refusal: each moved
+ * value follows its code to where it is now (the nearest line holding it, when several do), in map.json when the map is on disk
+ * and in `map` itself, one line printed per moved value, with the function it sits in as the form that never needs this again.
+ * Code that is gone from the file is a note (the line may have been rewritten in place), and the record takes the line as it is now.
+ * Returns `{ problems, notes, moved }`; `problems` stays empty and is kept for its callers.
  */
 export function staleLineProblems({ root, canvasDir, slug, map }) {
   const problems = [];
@@ -290,27 +405,23 @@ export function staleLineProblems({ root, canvasDir, slug, map }) {
     const was = record[value];
     const now = lineText(root, value);
     if (typeof was !== "string" || now === null || now === was) continue;
-    const [, file, at] = /^(.+):(\d+)$/.exec(value);
-    let lines = [];
-    try {
-      lines = readFileSync(path.join(root, file), "utf8").split("\n");
-    } catch {
+    const [, file, at] = LINE_REF.exec(value);
+    const lines = fileLines(root, file);
+    if (!lines) continue;
+    const held = lines.map((line, k) => (line.trim() === was ? k + 1 : null)).filter(Boolean);
+    if (held.length === 0) {
+      notes.push(`${where} ${value} no longer holds ${quote(was)} (it holds ${quote(now)}): make sure it still names the code the map means`);
       continue;
     }
-    const moved = lines.map((line, k) => (line.trim() === was ? k + 1 : null)).filter(Boolean);
-    if (moved.length === 1 && onDisk) moves.push({ short, value, next: `${file}:${moved[0]}`, set });
-    else if (moved.length > 1)
-      problems.push(`${where} ${value} held ${quote(was)} when the map last passed, and that code is now at ${moved.length} lines (${moved.join(", ")}): write the one the map means as "${file}:<line>" (line ${at} holds ${quote(now)})`);
-    else if (moved.length === 1)
-      problems.push(`${where} ${value} held ${quote(was)} when the map last passed, and that code is now line ${moved[0]}: write "${file}:${moved[0]}" (line ${at} holds ${quote(now)})`);
-    else notes.push(`${where} ${value} no longer holds ${quote(was)} (it holds ${quote(now)}): make sure it still names the code the map means`);
+    /* Several lines hold the same code (a closing brace, say): the one nearest the old line is the likeliest to be it. */
+    const nearest = held.reduce((best, line) => (Math.abs(line - Number(at)) < Math.abs(best - Number(at)) ? line : best), held[0]);
+    moves.push({ short, value, next: `${file}:${nearest}`, set, several: held.length > 1 });
   }
-  if (moves.length) {
+  if (moves.length && onDisk) {
     /* The file is read again so only the moved values change in it, whatever else the caller holds in memory. */
     const file = mapFile(canvasDir, slug);
     const onFile = JSON.parse(readFileSync(file, "utf8"));
     for (const one of moves) {
-      one.set(map, one.next);
       try {
         one.set(onFile, one.next);
       } catch {
@@ -319,12 +430,20 @@ export function staleLineProblems({ root, canvasDir, slug, map }) {
     }
     writeFileSync(file, `${JSON.stringify(onFile, null, 2)}\n`);
   }
-  const movedLines = moves.map((one) => `moved ${one.short}: ${one.value} to :${one.next.split(":").at(-1)}`);
+  for (const one of moves) one.set(map, one.next);
+  const movedLines = moves.map((one) => {
+    const name = enclosingName(root, one.next);
+    return (
+      `moved ${one.short}: ${one.value} to :${one.next.split(":").at(-1)}` +
+      `${one.several ? " (the nearest of the lines holding that code)" : ""}` +
+      `${name ? `; "${name}" names it by its function and never moves` : ""}`
+    );
+  });
   for (const line of movedLines) console.log(line);
   return { problems, notes, moved: movedLines };
 }
 
-/** Keep the map's named lines as they read now, once the map passed its check. */
+/** Keep the map's plain named lines as they read now, once the map passed its check. */
 export function recordLines({ root, canvasDir, slug, map }) {
   const record = {};
   for (const { value } of namedLines(map)) {
@@ -574,10 +693,10 @@ export function mapProblems(map, { root, slug, apps, devices = {}, adapter, sett
           );
         else if (question.slot !== undefined) {
           const bad = sourceProblem(root, question.slot);
-          if (bad) say(`${where}: "slot" ${bad}: the slot is <file>:<line>, the element of today's screen the options redesign, where they are drawn`);
+          if (bad) say(`${where}: "slot" ${bad}: the slot names the element of today's screen the options redesign, where they are drawn, by its function (<file>#<name>) or an anchor line (<file>@<text>), which survive edits`);
         } else if (inScreen)
           say(
-            `${where}: today's product has this screen, so its options are built inside it: name the part they redesign as "slot": "<file>:<line>" ` +
+            `${where}: today's product has this screen, so its options are built inside it: name the part they redesign as "slot": "<file>#<function>" or "<file>@<anchor text>" ` +
               `(the element they replace), where each option is drawn with the screen's real data around it. A page of its own only when the ` +
               `reviewer asks for one: "standalone": true`,
           );
@@ -626,7 +745,7 @@ export function mapProblems(map, { root, slug, apps, devices = {}, adapter, sett
         say(`${at2}: "relaunchAfter" is true only for a state that leaves something open over every later screen (a modal, an app-wide confirm): the simulator starts the app again after it`);
       if (state?.new === true) {
         if (state.source) say(`${at2}: a state is either new or produced by today's code, not both`);
-      } else if (!state?.source) say(`${at2}: no "source": name the code that produces this state (<file>:<line>), or mark it "new": true`);
+      } else if (!state?.source) say(`${at2}: no "source": name the code that produces this state ("<file>#<function>", or "<file>@<anchor text>"), or mark it "new": true`);
       else {
         const problem = sourceProblem(root, state.source);
         if (problem) say(`${at2}: ${problem}`);
@@ -1221,6 +1340,71 @@ export function builderPromptIds(directions, map) {
   const first = map?.questions?.[0];
   const count = Number.isInteger(first?.options) ? first.options : 0;
   return Array.from({ length: count }, (_, at) => `${at + 1}`);
+}
+
+/* ------------------------------------------------------------------ a big exploration, built in rounds of pages */
+
+/*
+ * Directions over several pages are planned and given their go once, over every page in scope, and then built in rounds: the first
+ * round draws only the main page in every direction, and each round after it adds the next pages of the confirmed list, with no
+ * new question. The map keeps the drawn pages in `questions`, which every reader of the map draws, and the pages still to come in
+ * `later`, in the confirmed order; `newPages` names the pages the current round added, for the builders' briefs.
+ */
+/** Pages each round after the first adds, unless the map says `pagesPerRound`. */
+export const PAGES_PER_ROUND = 2;
+
+/** Every page in scope, in the confirmed order: the pages drawn so far, then the pages kept for later rounds. */
+export const scopeOf = (map) => [...(Array.isArray(map?.questions) ? map.questions : []), ...(Array.isArray(map?.later) ? map.later : [])];
+
+/** The map with every page in scope as a question, for the plan's checks, its print and its go. */
+export const wholeScope = (map) => {
+  const { later, ...rest } = map ?? {};
+  return Array.isArray(later) && later.length ? { ...rest, questions: scopeOf(map) } : map;
+};
+
+/** The main page: the one at the app's opening address with nothing pressed, else the first page confirmed. */
+export function mainPageOf(questions) {
+  const list = (questions ?? []).filter((one) => one && typeof one.id === "string");
+  const opening = list.find((one) => {
+    const route = String(one.today?.route ?? "").split(/[?#]/)[0];
+    return (route === "/" || route === "") && one.today && !(one.today.steps ?? []).length && !one.today.app;
+  });
+  return opening ?? list[0] ?? null;
+}
+
+/**
+ * The map split for its first round when it plans directions over several pages: the main page drawn, every other page kept in
+ * `later` in its confirmed order. A map already split, or of one page, comes back as it is, with `staged: false`.
+ */
+export function firstRoundOf(map, { directions = true } = {}) {
+  if (!directions || (Array.isArray(map?.later) && map.later.length) || (map?.questions ?? []).length < 2) return { map, staged: false };
+  const main = mainPageOf(map.questions);
+  const rest = map.questions.filter((one) => one !== main);
+  return { map: { ...map, questions: [main], later: rest, newPages: [main.id] }, staged: true, main: main.id, later: rest.map((one) => one.id) };
+}
+
+/** How many pages the next round adds. */
+export const pagesPerRound = (map) => (Number.isInteger(map?.pagesPerRound) && map.pagesPerRound > 0 ? map.pagesPerRound : PAGES_PER_ROUND);
+
+/** The map with the next pages of `later` drawn: `{ map, added }`, `added` empty when every page in scope is drawn already. */
+export function nextPagesOf(map) {
+  const later = Array.isArray(map?.later) ? map.later : [];
+  if (later.length === 0) return { map, added: [] };
+  const take = later.slice(0, pagesPerRound(map));
+  const { later: _, ...rest } = map;
+  const left = later.slice(take.length);
+  return { map: { ...rest, questions: [...(map.questions ?? []), ...take], ...(left.length ? { later: left } : {}), newPages: take.map((one) => one.id) }, added: take.map((one) => one.id) };
+}
+
+/** The line that says where a big exploration stands and what comes next, or null for a map drawn whole. */
+export function stageLine(map, { tool, slug }) {
+  const later = Array.isArray(map?.later) ? map.later.map((one) => one?.id).filter(Boolean) : [];
+  if (later.length === 0) return null;
+  const next = later.slice(0, pagesPerRound(map));
+  return (
+    `This round draws ${(map.questions ?? []).map((one) => one.id).join(", ")}; ${later.length} confirmed page(s) follow (${later.join(", ")}). ` +
+    `Hand this round over as soon as it is ready, then, without asking, run ${tool} --canvas ${slug} --next-pages: it adds ${next.join(", ")} and starts their builders.`
+  );
 }
 
 /* An exploration's frames are whole pages; a question whose reviewer asked for the first screen only says `screenful: true`. */
@@ -1967,10 +2151,154 @@ export function planProblems(map, { root, canvasDir, slug, option = TODAY_OPTION
     }
     if (bare > 0 && earlier() > 0) unchecked.push(question.id);
   }
+  if (directionList.length) problems.push(...directionPatternProblems(map, directionList));
   const notes = unchecked.length
     ? [`${unchecked.join(", ")}: the options already built there were planned before requirement plans were required, so their plans are not checked; any new option there needs a full plan.`]
     : [];
   return { problems, notes };
+}
+
+/* ------------------------------------------------------------------ each direction's own pattern, from its app's screens */
+
+/*
+ * A direction follows one product (`app`) and is built around what is most distinctive in that product's screens. Each page in
+ * scope says what kind of page it is (`pageKind` on the map's question), each reference which kind of screen it shows (`kind`),
+ * and each direction keeps at least REFERENCE_FLOOR screens of its product for every page, of the same kind as that page. Per
+ * page, `pattern` names the product's structure the direction takes, part by part, and the reference screens it is taken from.
+ * Two directions whose patterns say the same in SAME_STRUCTURE_PARTS parts or more are one structure twice; colors, type and
+ * icons are never compared here.
+ */
+
+/** The kinds of page a reference and a redesigned page are sorted into: a reference shows the same kind as the page it serves. */
+export const PAGE_KINDS = { list: "a home or a list", detail: "a detail or an editor", input: "an input (an amount, a form, a choice)" };
+/** The fewest reference screens a direction keeps for each page in scope. */
+export const REFERENCE_FLOOR = 3;
+/** The structural parts of a page's pattern, as `pattern` writes them, and how each is named in a refusal. */
+export const PATTERN_PARTS = ["navigation", "leads", "grouping", "actions"];
+const PATTERN_NAMES = {
+  navigation: "how a person moves between pages (tab bar, top tabs, sidebar, a stack of pushed screens)",
+  leads: "what leads the screen and the order of what follows",
+  grouping: "how the content is grouped and read (rows, cards, a grid, sections)",
+  actions: "where the main actions sit and how they are reached",
+};
+/** Words each part of a pattern needs at least. */
+export const PATTERN_WORDS = 5;
+/** Two parts that share this much say the same; two patterns the same in this many parts are one structure. */
+export const SAME_PATTERN_PART = 0.5;
+export const SAME_STRUCTURE_PARTS = 2;
+
+const pagesOfRef = (ref) => [...(typeof ref?.page === "string" ? [ref.page] : []), ...(Array.isArray(ref?.pages) ? ref.pages : [])];
+const refName = (ref) => (typeof ref?.ref === "string" ? ref.ref.trim() : "");
+const sameText = (a, b) => (squeezed(a) !== "" && squeezed(a) === squeezed(b)) || overlap(a, b) >= SAME_PATTERN_PART;
+
+/** Every reason the directions do not each follow their own product's structure, with enough reference screens per page. */
+export function directionPatternProblems(map, directions) {
+  const problems = [];
+  const questions = (Array.isArray(map?.questions) ? map.questions : []).filter((one) => one && typeof one.id === "string");
+  const kinds = Object.keys(PAGE_KINDS);
+  const kindText = kinds.map((kind) => `"${kind}" (${PAGE_KINDS[kind]})`).join(", ");
+  const valid = (Array.isArray(directions) ? directions : []).filter(
+    (one) => one && typeof one === "object" && typeof one.id === "string" && one.pages && typeof one.pages === "object" && !Array.isArray(one.pages),
+  );
+  const planned = questions.filter((question) => valid.some((one) => Object.hasOwn(one.pages, question.id)));
+  const kindOf = new Map();
+  for (const question of planned) {
+    if (kinds.includes(question.pageKind)) kindOf.set(question.id, question.pageKind);
+    else problems.push(`page ${question.id}: "pageKind" says which kind of page it is, ${kindText}: each direction's references for it are screens of that kind`);
+  }
+  const patterns = new Map();
+  for (const one of valid) {
+    const who = `direction ${one.id}`;
+    const app = typeof one.app === "string" ? one.app.trim() : "";
+    if (!app) problems.push(`${who}: "app" names the one product whose screens this direction follows ("Cash App"): a direction is built around that product's own pattern`);
+    const refs = (Array.isArray(one.references) ? one.references : []).filter((ref) => ref && typeof ref === "object" && refName(ref));
+    for (const ref of refs) {
+      if (!kinds.includes(ref.kind)) problems.push(`${who}: reference "${refName(ref)}" says no "kind": which kind of screen it shows, ${kindText}`);
+      if (app && !String(ref.of ?? "").toLowerCase().includes(app.toLowerCase()))
+        problems.push(`${who}: reference "${refName(ref)}" is "${ref.of ?? ""}", no screen of ${app}: a direction follows its own product's screens, named in "of"`);
+    }
+    for (const question of planned) {
+      if (!Object.hasOwn(one.pages, question.id)) continue;
+      const where = `${who}, page ${question.id}`;
+      const kind = kindOf.get(question.id);
+      const usable = refs.filter((ref) => pagesOfRef(ref).length === 0 || pagesOfRef(ref).includes(question.id));
+      if (kind) {
+        for (const ref of usable)
+          if (pagesOfRef(ref).includes(question.id) && kinds.includes(ref.kind) && ref.kind !== kind)
+            problems.push(`${where}: reference "${refName(ref)}" shows ${PAGE_KINDS[ref.kind]}, and ${question.id} is ${PAGE_KINDS[kind]}: a page's references show the same kind of page`);
+        const fitting = [...new Set(usable.filter((ref) => ref.kind === kind).map(refName))];
+        if (fitting.length < REFERENCE_FLOOR)
+          problems.push(
+            `${where}: ${fitting.length} reference screen(s) of ${PAGE_KINDS[kind]}${fitting.length ? ` (${fitting.join(", ")})` : ""}; keep at least ${REFERENCE_FLOOR} of ${app || "its product"}'s, ` +
+              `${REFERENCE_FLOOR - fitting.length} more, in references/${question.id}/ with "page": "${question.id}" and "kind": "${kind}"`,
+          );
+      }
+      const pattern = one.pages[question.id]?.pattern;
+      if (!pattern || typeof pattern !== "object" || Array.isArray(pattern)) {
+        problems.push(
+          `${where}: no "pattern": name ${app || "its product"}'s own structure on this page, { ${PATTERN_PARTS.map((part) => `"${part}"`).join(", ")}, "from": [<its reference screens>] }, ` +
+            `each part what that product does: ${PATTERN_PARTS.map((part) => `${part}, ${PATTERN_NAMES[part]}`).join("; ")}`,
+        );
+        continue;
+      }
+      let whole = true;
+      for (const part of PATTERN_PARTS) {
+        const count = wordsOf(pattern[part]).length;
+        if (typeof pattern[part] !== "string" || count < PATTERN_WORDS) {
+          whole = false;
+          problems.push(`${where}: "pattern" ${part} says ${count} word(s): say ${PATTERN_NAMES[part]}, as ${app || "its product"} does it, in at least ${PATTERN_WORDS} words`);
+        }
+      }
+      const from = (Array.isArray(pattern.from) ? pattern.from : [pattern.from]).filter((name) => typeof name === "string" && name.trim()).map((name) => name.trim());
+      const names = new Set(usable.map(refName));
+      if (from.length === 0) problems.push(`${where}: "pattern" names no reference screen it is taken from: "from": [<the "ref" of each>]`);
+      for (const name of from) if (!names.has(name)) problems.push(`${where}: "pattern" is taken from "${name}", which is no reference this direction keeps for ${question.id}`);
+      if (whole) {
+        if (!patterns.has(question.id)) patterns.set(question.id, []);
+        patterns.get(question.id).push({ id: one.id, pattern });
+      }
+    }
+  }
+  /* The same structure twice: compared part by part on each page, never on the look. */
+  for (const [page, list] of patterns)
+    for (const [k, one] of list.entries())
+      for (const other of list.slice(0, k)) {
+        const same = PATTERN_PARTS.filter((part) => sameText(one.pattern[part], other.pattern[part]));
+        if (same.length >= SAME_STRUCTURE_PARTS)
+          problems.push(
+            `page ${page}: directions ${other.id} and ${one.id} have the same structure, the same ${same.join(" and ")}: each direction takes what is most distinctive ` +
+              `in its own product's screens, so two directions differ in at least ${PATTERN_PARTS.length - SAME_STRUCTURE_PARTS + 1} of ${PATTERN_PARTS.join(", ")}`,
+          );
+      }
+  return problems;
+}
+
+/** A direction's pattern on one page as `--plan` shows it: the product it follows, each structural part, and its reference screens. */
+export function patternLines(direction, page) {
+  const pattern = direction?.pages?.[page]?.pattern;
+  if (!pattern || typeof pattern !== "object") return [];
+  const lines = [`The structure it takes${typeof direction.app === "string" && direction.app.trim() ? ` from ${direction.app.trim()}` : ""}:`];
+  for (const part of PATTERN_PARTS) if (typeof pattern[part] === "string") lines.push(`- ${part}: ${pattern[part]}`);
+  const from = (Array.isArray(pattern.from) ? pattern.from : [pattern.from]).filter((name) => typeof name === "string" && name.trim());
+  if (from.length) lines.push(`- taken from: ${from.join(", ")}`);
+  return lines;
+}
+
+/** What the card adds on scope and structure: which pages an exploration covers, and how each direction follows its product. */
+export function scopeCardText() {
+  return [
+    "Pages in scope, asked once:",
+    "- When the reviewer asks for the most important pages (in any words), propose the list yourself in ONE question with the list in it:",
+    "  every page of the main navigation that differs from the others, and every big part reused in many places. They confirm or edit",
+    "  it once. An answer already given (a list of pages, or the choice left to you) is never asked again: plan from it.",
+    "Each direction follows its own product:",
+    `- Each question says "pageKind": ${Object.entries(PAGE_KINDS).map(([kind, text]) => `"${kind}" (${text})`).join(", ")}.`,
+    `- Each direction names its "app"; each of its references names that app in "of" and says its "kind". Keep at least ${REFERENCE_FLOOR}`,
+    "  of that app's screens per page, of the same kind as the page.",
+    `- Per page, "pattern": { ${PATTERN_PARTS.map((part) => `"${part}"`).join(", ")}, "from": [<reference refs>] }: the app's own structure on`,
+    "  this page, taken from the screens named. Two directions the same in two parts or more are refused: colors and type do not count.",
+    "- Build the structure first, then the look; the beside pictures are compared screen by screen.",
+  ].join("\n");
 }
 
 /** The two or three lines an option's plan is shown in before the build: the idea, what it takes from which reference, how it differs. */
@@ -2694,7 +3022,7 @@ export async function removeQuestion({ canvasDir, slug, questionId, now = new Da
   keepOutOfBuild(aside);
   mkdirSync(folder, { recursive: true });
   writeFileSync(path.join(folder, REMOVED_MARK), `${JSON.stringify({ at: now.toISOString(), notes: found.notes.map((one) => one.id) }, null, 2)}\n`);
-  writeFileSync(read.file, `${JSON.stringify({ ...read.map, questions: questions.filter((one) => one.id !== questionId) }, null, 2)}\n`);
+  writeFileSync(read.file, `${JSON.stringify(durableMap({ ...read.map, questions: questions.filter((one) => one.id !== questionId) }), null, 2)}\n`);
   writeOptionRegistry(canvasDir, { option });
   const question = questions.find((one) => one.id === questionId);
   /* A DOM slot (`at`) has no lines in the app's file to take out. */
@@ -3090,7 +3418,7 @@ if (isMain) void (async () => {
   /* A flag this tool does not read is refused, never ignored: an ignored action flag would fall through to --check and exit 0. */
   {
     const valued = ["canvas", "project", "next-round", "keep", "restore", "options", "remove", "remove-frame", "verdicts-from", "verdicts-canvas", "plan", "from-chat", "brief", "beside", "references", "assets-brief"];
-    const plain = ["check", "print", "done", "retire", "remove-canvas", "asked-for-more", "seen", "go", "from-directions", "start", "base-ready", "base", "force", "ask-references", "no-references"];
+    const plain = ["check", "print", "done", "retire", "remove-canvas", "asked-for-more", "seen", "go", "next-pages", "from-directions", "start", "base-ready", "base", "force", "ask-references", "no-references"];
     const unknown = [];
     for (let at = 0; at < argv.length; at += 1) {
       /* Values follow their flag; only --project also reads as --project=<root>, as every tool does. */
@@ -3104,7 +3432,7 @@ if (isMain) void (async () => {
         `explore-map: ${unknown.map((one) => JSON.stringify(one)).join(", ")}: not an argument this tool reads. It reads ` +
           `--canvas <slug> with one of: --check, --print, --next-round <question> --keep <ids | none> --options <n> [--restore <ids>] ` +
           `[--asked-for-more] [--from-chat "<why>"], --remove <question>, --remove-frame <frame>[,<frame>], --done, --retire [--remove-canvas], --plan <question>/<n>, --seen, ` +
-          `--from-directions, --go, --brief <direction>, --beside <direction>, --start [--references <folder>], --ask-references, --no-references, --assets-brief "<the product in one line>", --base [--force], --base-ready; ` +
+          `--from-directions, --go, --next-pages, --brief <direction>, --beside <direction>, --start [--references <folder>], --ask-references, --no-references, --assets-brief "<the product in one line>", --base [--force], --base-ready; ` +
           `--verdicts-from <root> --verdicts-canvas <slug>; and --project <root>`,
       );
       process.exit(2);
@@ -3260,7 +3588,7 @@ if (isMain) void (async () => {
         optionText: lookOptionText({ label: "Items as a dense table", note: "Every item as one line of a dense table under a colored header", look: "ledger", states: ["default"] }),
         build: kept.build ?? null,
         impeccable: impeccableFolder(root),
-      })}`,
+      })}\n\n${scopeCardText()}`,
     );
     process.exit(0);
   }
@@ -3350,17 +3678,23 @@ if (isMain) void (async () => {
       console.error(`explore-map: ${source.error}`);
       process.exit(1);
     }
-    const made = plansFromDirections(source.directions, read.map, { slug });
+    /* Every page in scope is planned, the pages kept for later rounds too; each goes back where it was. */
+    const whole = wholeScope(read.map);
+    const made = plansFromDirections(source.directions, whole, { slug });
     const refuse = (lines) => {
       console.error(`explore-map: ${path.relative(root, directionsFile(canvasDir, slug))} cannot be written into the map yet, nothing was changed:\n${lines.map((one) => `  - ${one}`).join("\n")}`);
       process.exit(1);
     };
     if (made.problems.length) refuse(made.problems);
-    if (made.pages.length === 0) refuse([`no direction plans a page of the map (${(read.map.questions ?? []).map((one) => one.id).join(", ")}): name each page under "pages" by its question id`]);
-    const next = mapWithPlans(read.map, made.plans);
-    const planned = planProblems(next, { root, canvasDir, slug, option });
-    if (planned.problems.length) refuse(byDirection(planned.problems, next, made.directions));
-    writeFileSync(read.file, `${JSON.stringify(next, null, 2)}\n`);
+    if (made.pages.length === 0) refuse([`no direction plans a page of the map (${(whole.questions ?? []).map((one) => one.id).join(", ")}): name each page under "pages" by its question id`]);
+    const planned = mapWithPlans(whole, made.plans);
+    const checked = planProblems(planned, { root, canvasDir, slug, option });
+    if (checked.problems.length) refuse(byDirection(checked.problems, planned, made.directions));
+    const drawn = new Set((read.map.questions ?? []).map((one) => one?.id));
+    const laterPages = planned.questions.filter((one) => !drawn.has(one?.id));
+    const { later: _, ...kept } = planned;
+    const next = { ...kept, questions: planned.questions.filter((one) => drawn.has(one?.id)), ...(laterPages.length ? { later: laterPages } : {}) };
+    writeFileSync(read.file, `${JSON.stringify(durableMap(next), null, 2)}\n`);
     read.map = next;
     console.log(
       `wrote ${made.directions.length * made.pages.length} plan(s) into ${path.relative(root, read.file)}: ${made.directions.length} direction(s) over ${made.pages.length} page(s) ` +
@@ -3370,7 +3704,7 @@ if (isMain) void (async () => {
   /* The reviewer's go to the plan --print showed. The hook lets this command run only after a message of theirs that follows the
      --print; here it is held to the plan that was shown. */
   if (has("go")) {
-    const result = recordGo({ canvasDir, slug, map: read.map, tool: toolCommand("explore-map.mjs") });
+    const result = recordGo({ canvasDir, slug, map: wholeScope(read.map), tool: toolCommand("explore-map.mjs") });
     if (result.problem) {
       console.error(`explore-map: ${result.problem}`);
       process.exit(1);
@@ -3382,6 +3716,15 @@ if (isMain) void (async () => {
     }
     /* The option files follow from the directions alone, so they are written here rather than by hand. */
     const source = existsSync(directionsFile(canvasDir, slug)) ? readDirections(canvasDir, slug) : { error: "no directions file" };
+    /* Directions over several pages: the first round draws the main page in every direction, the other pages follow round by round. */
+    {
+      const first = firstRoundOf(read.map, { directions: Boolean(source.directions) });
+      if (first.staged) {
+        writeFileSync(read.file, `${JSON.stringify(durableMap(first.map), null, 2)}\n`);
+        read.map = first.map;
+        console.log(`the first round draws the main page, ${first.main}, in every direction; ${first.later.join(", ")} follow in the rounds after it, ${pagesPerRound(read.map)} at a time, each handed over when it is ready.`);
+      }
+    }
     if (source.directions) {
       const planned = optionFilePlan({ canvasDir, slug, map: read.map, directions: source.directions, option });
       if (planned.problem) console.log(`option files: ${planned.problem}.`);
@@ -3400,6 +3743,32 @@ if (isMain) void (async () => {
     console.log(
       `If no groundwork fork ran before the print, write the groundwork's code yourself while they write, then ${toolCommand("explore-map.mjs")} --canvas ${slug} --base-ready.`,
     );
+    process.exit(0);
+  }
+  /* The next pages of a big exploration, drawn in the next round with no new question: the plan and its go cover them already. */
+  if (has("next-pages")) {
+    const gate = goLine({ canvasDir, slug, map: read.map, option });
+    if (gate) {
+      console.error(`explore-map: ${gate}`);
+      process.exit(1);
+    }
+    const step = nextPagesOf(read.map);
+    if (step.added.length === 0) {
+      console.log(`every confirmed page of ${slug} is drawn already: nothing to add.`);
+      process.exit(0);
+    }
+    writeFileSync(read.file, `${JSON.stringify(durableMap(step.map), null, 2)}\n`);
+    read.map = step.map;
+    console.log(`added ${step.added.join(", ")} to the ${slug} exploration${read.map.later?.length ? `; ${read.map.later.map((one) => one.id).join(", ")} still follow` : "; every confirmed page is in it now"}.`);
+    const source = existsSync(directionsFile(canvasDir, slug)) ? readDirections(canvasDir, slug) : { directions: null };
+    if (source.directions) {
+      const added = new Set(step.added);
+      const planned = optionFilePlan({ canvasDir, slug, map: { ...read.map, questions: read.map.questions.filter((one) => added.has(one.id)) }, directions: source.directions, option });
+      if (!planned.problem) for (const file of writeOptionFiles(planned.files).written) console.log(`wrote ${path.relative(root, file)}`);
+    }
+    console.log(`Next, before anything else: start one builder per direction now, ALL IN ONE MESSAGE, each with exactly this one-line prompt (its brief names the pages to build now):`);
+    for (const id of builderPromptIds(source.directions, read.map)) console.log(`  ${builderPrompt({ id, slug, tool: toolCommand("explore-map.mjs") })}`);
+    console.log(`When every builder is back with LOOK PASS, look at the new pages side by side and run ${toolCommand("snap.mjs")} --explore ${slug}.`);
     process.exit(0);
   }
   /* The whole prompt for the helper that builds one direction, once the go is recorded. */
@@ -3464,6 +3833,10 @@ if (isMain) void (async () => {
     }
     acceptSeen({ canvasDir, slug, state });
     console.log(state.passed ? `ROUND READY FOR REVIEW (${state.options.length} option(s) looked at on their sheets; check: ${state.check})` : `ROUND FAIL (${state.check}): the round itself did not pass; fix its lines and run ${toolCommand("snap.mjs")} --explore ${slug}`);
+    {
+      const stage = state.passed ? stageLine(read.map, { tool: toolCommand("explore-map.mjs"), slug }) : null;
+      if (stage) console.log(stage);
+    }
     process.exit(state.passed ? 0 : 1);
   }
   /* One option's whole plan, for when the reviewer asks to see it: `<question>/<n>`, n its number or its option file's name. */
@@ -3481,6 +3854,9 @@ if (isMain) void (async () => {
       process.exit(1);
     }
     console.log(text);
+    const direction = existsSync(directionsFile(canvasDir, slug)) ? (readDirections(canvasDir, slug).directions ?? []).find((one) => one?.id === (question.plan?.[at]?.option ?? ids[at])) : null;
+    const lines = patternLines(direction, question.id);
+    if (lines.length) console.log(`\n${lines.join("\n")}`);
     process.exit(0);
   }
   if (has("remove")) {
@@ -3754,7 +4130,7 @@ if (isMain) void (async () => {
         );
       moved.push({ target, kept, restored, dropped, aside, planned: Object.keys(droppedPlans).length > 0 });
     }
-    writeFileSync(read.file, `${JSON.stringify(next, null, 2)}\n`);
+    writeFileSync(read.file, `${JSON.stringify(durableMap(next), null, 2)}\n`);
     for (const one of plans) recordVariations(canvasDir, slug, one.target.id, one.variationsOf ?? null);
     writeOptionRegistry(canvasDir, { option });
     /* This round acted on the panels' likes and dislikes, so they are marked done: the Hand Off counts only what still needs work. */
@@ -3802,14 +4178,16 @@ if (isMain) void (async () => {
   /* The lines the map names, against what they held when it last passed: code moved by an edit is moved in the map first, so the
      checks below read the lines as they are now. */
   const lines = staleLineProblems({ root, canvasDir, slug, map: read.map });
+  /* The plan is checked and shown over every page in scope, the pages kept for later rounds too. */
+  const whole = wholeScope(read.map);
   const problems = [
-    ...mapProblems(read.map, { root, slug, devices, adapter }),
+    ...mapProblems(whole, { root, slug, devices, adapter }),
     ...(await canvasProblems({ canvasDir, slug, map: read.map })),
     ...(await joinProblems({ canvasDir, slug, map: read.map })),
     ...(await variationsProblems({ canvasDir, slug, map: read.map })).problems,
   ];
   /* Each option's requirement plan, whole and thick enough to build from. */
-  const plans = planProblems(read.map, { root, canvasDir, slug, option });
+  const plans = planProblems(whole, { root, canvasDir, slug, option });
   problems.push(...plans.problems);
   problems.push(...lines.problems);
   if (problems.length) {
@@ -3821,10 +4199,10 @@ if (isMain) void (async () => {
   /* What a direction is here, said in design words for the reviewer before anything is built (direction-kind.mjs). */
   console.log(`directions: ${directionKind({ map: read.map, root }).line}`);
   if (has("print")) {
-    const names = optionNamesOf(read.map, (one) => optionFiles(canvasDir, slug, one.id, option).map((file) => idOf(file)));
-    console.log(`${mapText(read.map, { devices, native: adapter.platform !== "web", names })}\n\n${measuredLine(canvasDir, slug)}`);
+    const names = optionNamesOf(whole, (one) => optionFiles(canvasDir, slug, one.id, option).map((file) => idOf(file)));
+    console.log(`${mapText(whole, { devices, native: adapter.platform !== "web", names })}\n\n${measuredLine(canvasDir, slug)}`);
     /* Shown: kept with what it held, so the go is given to this plan and nothing is built before it. */
-    recordPrinted({ canvasDir, slug, map: read.map });
+    recordPrinted({ canvasDir, slug, map: whole });
     console.log(
       `\nShow these directions in chat, then end your turn and wait for the reviewer's answer: nothing is built before it. ` +
         `Once they have answered, record it with ${toolCommand("explore-map.mjs")} --canvas ${slug} --go.`,

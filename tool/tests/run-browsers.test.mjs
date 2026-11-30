@@ -326,16 +326,16 @@ test("explore: its start ends a browser an earlier run of this project left, and
 
 /* ------------------------------------------------------------------ load: memory, progress, the time cap */
 
-test("explore: a server over its memory limit that only just started is named and the run goes on", skip, async () => {
-  /* The stop itself needs a server older than FRESH_MS, which no test server is: memory-fit.test.mjs proves it with a
-     given age. Here the whole tool is run against a server seconds old, which a restart could not make smaller. */
+test("explore: a server over its memory limit is named once and the run goes on", skip, async () => {
+  /* A server's size never stops a run; only a machine short of memory does (app-health.test.mjs proves that with injected
+     readings). Here the whole tool is run against a server over a tiny limit. */
   const one = run("explore.mjs", ["--canvas", "probe", "--routes", "/plain", "--depth", "1", "--lanes", "1", "--no-phone", "--no-tablet"], project("memory"), {
     CANVAS_SERVER_LIMIT_GB: "0.001",
   });
   const ended = await one.done;
   assert.equal(ended.code, 0, ended.out);
-  assert.match(ended.out, /^memory: the server at :\d+ holds .*, over the .* limit, but it started \d+ (seconds|minutes) ago, so a restart would not make it smaller/m);
-  assert.doesNotMatch(ended.out, /is served by pid \d+/, "a server this young is never told to restart");
+  assert.match(ended.out, /^memory: the server at :\d+ holds .*, over .*, as a dev server grows while it compiles pages; the run goes on/m);
+  assert.doesNotMatch(ended.out, /is served by pid \d+/, "the reviewer's server is never told to restart");
   assert.match(ended.out, /^ok {3}\/plain/m, "the page was explored after the line");
 });
 

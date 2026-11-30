@@ -24,6 +24,7 @@ import { CanvasEdgeHitLayer, CanvasEdgeLayer, DIM, DIM_TRANSITION, flowEnds } fr
 import { CanvasOriginLayer } from "./canvas-origins";
 import { zoomStep } from "./picture-size";
 import { CanvasExplain } from "./canvas-explain";
+import { ReferencePictures } from "./canvas-references";
 import { CanvasFrame, NO_ORIGINAL, NO_ORIGINAL_SIZES, type NewRegionComment } from "./canvas-frame";
 import { type NoteBoxApi, NoteBoxContext } from "./canvas-comments";
 import { asking, choosing } from "./note-state.mjs";
@@ -3043,10 +3044,13 @@ export function CanvasView({
       }}
       data-canvas-dimmed={focusedPress && focusedPress.from !== node.screen.id && focusedPress.to !== node.screen.id ? "" : undefined}
     >
+      {view === "explore" && node.references?.length ? (
+        <ReferencePictures canvas={canvas} frameId={node.screen.id} groupId={node.group.id} tiles={node.references} />
+      ) : null}
       <CanvasFrame
         canvas={canvas}
         screen={view === "explore" ? node.screen : (permanentById.get(node.screen.id) ?? node.screen)}
-        name={view === "explore" ? undefined : nameOf(permanentById.get(node.screen.id) ?? node.screen)}
+        name={view === "explore" ? node.caption : nameOf(permanentById.get(node.screen.id) ?? node.screen)}
         groupId={node.group.id}
         shot={shots?.[node.screen.id] ?? null}
         manifestLoaded={shots !== null}

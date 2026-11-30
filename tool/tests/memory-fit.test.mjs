@@ -1,7 +1,8 @@
 /**
- * Memory rules that fit a large app (tool/app-health.mjs): a server over its limit is refused only when a restart would make it
- * smaller. A server that started minutes ago, or one no bigger than this app's server is when fresh, goes on with a line naming the
- * setting; the limit can be written once in settings.json (`memory.serverLimitGb`), and the environment still wins for one run.
+ * Memory rules that fit a large app (tool/app-health.mjs): a server over its limit never stops a run; it is said in one line and
+ * the run goes on. The restart advice is given only for a server the run started itself (`ownServer`), and only when a restart
+ * would make it smaller: not for one that started minutes ago, or one no bigger than this app's server is when fresh. The limit
+ * can be written once in settings.json (`memory.serverLimitGb`), and the environment still wins for one run.
  *
  * Every measurement is injected, as in app-health.test.mjs.
  */
@@ -84,14 +85,12 @@ test("the verdict: a restart helps only an old server that has grown well past w
   assert.equal(serverVerdict({ bytes: 9 * GB, limit, ageMs: FRESH_MS + 1, freshBytes: null }).verdict, "grown");
 });
 
-test("a server over the limit that started minutes ago is not told to restart: the run goes on, naming the setting", async () => {
-  const { problem, line } = await check({ reader: mac({ serverGb: 7.5, elapsed: "03:12" }) });
+test("a server over the limit that started minutes ago is not told to restart, even when it is the run's own: the run goes on", async () => {
+  const { problem, line, restart } = await check({ reader: mac({ serverGb: 7.5, elapsed: "03:12" }), ownServer: true });
   assert.equal(problem, null);
+  assert.equal(restart, null);
   ONE_LINE(line);
-  assert.match(
-    line,
-    /^memory: the server at :3040 holds 7\.5 GB, over the 6 GB limit, but it started 3 minutes ago, so a restart would not make it smaller \("memory": \{ "serverLimitGb": 12 \} in design-canvas\/settings\.json makes a server this size the limit\); memory pressure normal/,
-  );
+  assert.match(line, /^memory: the server at :3040 holds 7\.5 GB, over 6 GB, as a dev server grows while it compiles pages; the run goes on, and stops for memory only if this Mac runs short; memory pressure normal/);
   assert.doesNotMatch(line, /kill|start a fresh/);
 });
 
@@ -102,14 +101,18 @@ test("a server under the limit is not asked its age, so a run pays nothing more"
   assert.equal(reader.calls.some((one) => one.includes("etime=")), false);
 });
 
-test("an old server whose age is known and nothing else is refused as before, with the restart", async () => {
-  const { problem } = await check({ reader: mac({ serverGb: 12.1, elapsed: "1-02:00:00" }) });
-  ONE_LINE(problem);
-  assert.match(problem, /together|which holds/);
-  assert.match(problem, /over the 6 GB limit, so every page would load at a crawl: stop it \(`kill 44771`\) and start a fresh dev server/);
+test("an old server whose age is known and nothing else goes on; only the run's own is given the restart", async () => {
+  const reviewers = await check({ reader: mac({ serverGb: 12.1, elapsed: "1-02:00:00" }) });
+  assert.equal(reviewers.problem, null);
+  assert.equal(reviewers.restart, null);
+  const { problem, restart } = await check({ reader: mac({ serverGb: 12.1, elapsed: "1-02:00:00" }), ownServer: true });
+  assert.equal(problem, null);
+  ONE_LINE(restart);
+  assert.match(restart, /together|which holds/);
+  assert.match(restart, /over the 6 GB limit; a restart would give it back: stop it \(`kill 44771`\) and start a fresh dev server/);
 });
 
-test("this app's fresh size is remembered per port, and a later server near it goes on while one grown well past it is refused", async () => {
+test("this app's fresh size is remembered per port, and only the run's own server grown well past it is given the restart", async () => {
   const dir = folder();
   const baselineFile = path.join(dir, "rounds", "server-memory.json");
   /* Fresh: under the limit or over it, the size is kept, the largest seen. */
@@ -119,14 +122,16 @@ test("this app's fresh size is remembered per port, and a later server near it g
   const kept = JSON.parse(readFileSync(baselineFile, "utf8"));
   assert.equal(Math.round(kept["3040"].freshBytes / GB * 10) / 10, 7.5);
   /* Hours later, a little bigger: a restart would give back about the same. */
-  const usual = await check({ reader: mac({ serverGb: 9, elapsed: "05:00:00" }), baselineFile });
+  const usual = await check({ reader: mac({ serverGb: 9, elapsed: "05:00:00" }), baselineFile, ownServer: true });
   assert.equal(usual.problem, null);
+  assert.equal(usual.restart, null);
   ONE_LINE(usual.line);
-  assert.match(usual.line, /the server at :3040 holds 9\.0 GB, over the 6 GB limit, but a fresh server of this app held 7\.5 GB, so a restart would not make it much smaller \("memory": \{ "serverLimitGb": 14 \}/);
-  /* Grown well past it: the restart is the fix, and the line says what a fresh one holds. */
-  const grown = await check({ reader: mac({ serverGb: 14, elapsed: "05:00:00" }), baselineFile });
-  ONE_LINE(grown.problem);
-  assert.match(grown.problem, /14\.0 GB of memory, over the 6 GB limit and well past the 7\.5 GB a fresh server of this app holds, so every page would load at a crawl: stop it/);
+  assert.match(usual.line, /the server at :3040 holds 9\.0 GB, over 6 GB, as a dev server grows while it compiles pages; the run goes on/);
+  /* Grown well past it: the run still goes on; the run's own server is given the restart, saying what a fresh one holds. */
+  const grown = await check({ reader: mac({ serverGb: 14, elapsed: "05:00:00" }), baselineFile, ownServer: true });
+  assert.equal(grown.problem, null);
+  ONE_LINE(grown.restart);
+  assert.match(grown.restart, /14\.0 GB of memory, over the 6 GB limit and well past the 7\.5 GB a fresh server of this app holds; a restart would give it back: stop it/);
   /* Another port knows nothing of it. */
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(baselineFile, "utf8"))), ["3040"]);
 });
@@ -163,10 +168,11 @@ test("loadSettings hands the memory check the project's limit and where its fres
   writeFileSync(path.join(root, "design-canvas", "settings.json"), JSON.stringify({ appUrl: "http://localhost:3040" }));
   loadSettings(path.join(root, "design-canvas"), "memory-fit");
   const strict = await checkAppHealth({ appUrl: "http://localhost:3040", env: {}, fix: restart, reader: mac({ serverGb: 9, elapsed: "05:00:00" }), baselineFile: null });
-  assert.match(strict.problem ?? "", /over the 6 GB limit/);
+  assert.equal(strict.problem, null);
+  assert.match(strict.line, /holds 9\.0 GB, over 6 GB/);
 });
 
-test("checkDevServer lets a freshly started big dev server through, and still stops an old one grown past the limit", async () => {
+test("checkDevServer lets a big dev server through, fresh or old, and gives the restart only to the run's own", async () => {
   const root = folder();
   writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { dev: "next dev --port 3040" }, dependencies: { next: "14.2.18" } }));
   const health = { env: {}, serverLimitGb: null, baselineFile: null };
@@ -174,5 +180,8 @@ test("checkDevServer lets a freshly started big dev server through, and still st
   const fresh = await checkDevServer({ appUrl: "http://localhost:3040", root, health: { ...health, reader: mac({ serverGb: 7.5, elapsed: "02:30" }) }, ...probe });
   assert.equal(fresh.problem, null);
   const old = await checkDevServer({ appUrl: "http://localhost:3040", root, health: { ...health, reader: mac({ serverGb: 12, elapsed: "06:00:00" }) }, ...probe });
-  assert.match(old.problem ?? "", /start a fresh dev server with `npm run dev`/);
+  assert.equal(old.problem, null);
+  const own = await checkDevServer({ appUrl: "http://localhost:3040", root, health: { ...health, ownServer: true, reader: mac({ serverGb: 12, elapsed: "06:00:00" }) }, ...probe });
+  assert.equal(own.problem, null);
+  assert.match(own.restart ?? "", /start a fresh dev server with `npm run dev`/);
 });

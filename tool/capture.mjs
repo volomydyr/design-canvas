@@ -1195,6 +1195,8 @@ function tryAgainAlone(screen) {
  * `explore` and `state`, its steps done and its network rules applied, and the adapter compares the two. Returns the problems.
  */
 let BASE_RUNTIME = null;
+/** How a line starts when today's screen could not be opened beside an option's frame for its check. */
+const TODAY_UNOPENED = "the option check could not open today's screen beside this frame";
 async function optionFrameProblems(screen, page, drawn, switches = 0) {
   const asked = optionOf(`http://canvas.invalid${screen.url}`);
   const { map } = readMap(CANVAS_DIR, canvasSlug);
@@ -1228,7 +1230,7 @@ async function optionFrameProblems(screen, page, drawn, switches = 0) {
     await today.waitForTimeout(400);
     return await ADAPTER.checkOptionFrame({ root: ROOT, canvasDir: CANVAS_DIR, slug: canvasSlug, question, file: drawn.file, state: asked.state, page, today, switches, stack: STACK });
   } catch (error) {
-    return [`the option check could not open today's screen beside this frame: ${String(error?.message ?? error).split("\n")[0]}`];
+    return [`${TODAY_UNOPENED}: ${String(error?.message ?? error).split("\n")[0]}`];
   } finally {
     await control?.dispose();
     await made.close().catch(() => undefined);
@@ -1636,7 +1638,13 @@ async function captureOne(screen, secondPass = false, lane = null, retakes = nul
          frame the runtime still left empty is checked once more after a short wait before it fails. */
       const refused = await checkWhenDrawn(page, screen, () => optionFrameProblems(screen, page, drawnOption, switches));
       lap("option check");
-      if (refused.length > 0) throw new Error(`the option is not built in the real code, so it is not photographed: ${refused.join("; ")}`);
+      /* Today's screen that would not open beside the frame is no fault of the option's code: said as what it is, so the option
+         is not rewritten for it. */
+      const unopened = refused.filter((line) => line.startsWith(TODAY_UNOPENED));
+      const faults = refused.filter((line) => !line.startsWith(TODAY_UNOPENED));
+      if (faults.length > 0) throw new Error(`the option's own code is refused, so it is not photographed (fix the option file, not the canvas): ${faults.join("; ")}`);
+      if (unopened.length > 0)
+        throw new Error(`not photographed, and not because of the option's code: ${unopened.join("; ")}; today's screen is the app without any option, so its steps or the app's page itself failed there`);
     }
     /* The picture, as the shutter takes it (`shootFrame` in shoot.mjs, the one the explorer takes its pictures with too). */
     const keepFocus = secondPass && focusHeld.has(screen.id);
@@ -2286,7 +2294,7 @@ writeFileSync(
 /* What the oracle's live pass owes a visit: the frames this run re-photographed whose Open was never proved or changed since
    (route, steps, network rules: `markRetaken`). A list that cannot be written costs the next oracle run a note, never this capture. */
 try {
-  if (rephotographed.size > 0) markRetaken(CANVAS_DIR, canvasSlug, declared.filter((screen) => rephotographed.has(screen.id)), declaration);
+  if (rephotographed.size > 0) markRetaken(CANVAS_DIR, canvasSlug, declared.filter((screen) => rephotographed.has(screen.id)), declaration, { address: base, at: new Date().toISOString() });
 } catch (error) {
   notes.push(`could not record the re-photographed frames for the oracle's live pass (${String(error?.message ?? error).split("\n")[0]}): run check-canvas.mjs with --live-all to open them`);
 }

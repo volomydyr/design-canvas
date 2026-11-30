@@ -26,7 +26,7 @@ import * as snap from "../snap.mjs";
 import { snapRunFile } from "../check-canvas.mjs";
 import { scratchSkill, TOOL } from "./skill-tools.mjs";
 
-const { canvasOutcome, canvasesAtOnce, CANVASES_AT_ONCE, framesLine, inTurns, installOwed, interruptedRuns, keepScope, recordSnapRun, recordedCounts, savedScope, scopeFor, serverChoice, snapVerdict, runPlan, systemOnly } = snap;
+const { canvasOutcome, canvasesAtOnce, CANVASES_AT_ONCE, deviceExplorerTurn, framesLine, noScreenLine, inTurns, installOwed, interruptedRuns, keepScope, recordSnapRun, recordedCounts, savedScope, scopeFor, serverChoice, snapVerdict, runPlan, systemOnly } = snap;
 
 const made = [];
 const servers = [];
@@ -178,6 +178,56 @@ test("one cause: the canvas's reason is the cause, and the verdict says its chec
   assert.match(verdict.line, /\(check: not run, the capture stopped on one cause\)$/);
 });
 
+test("no screen of the app: never ready though the Design System passed, the explorer's page and line named", () => {
+  const output = [
+    "design system: no part changed since its pictures",
+    'FAIL /                            0 state(s), 0 press(es): step 1 (waitFor "Managing health is hard..." for up to 120s): no visible control named "Managing health is hard..." within 120s. Matches: 0 in the tree',
+    "",
+    "explored 0 page(s): 0 state(s), 0 press(es) in 163s",
+  ].join("\n");
+  const line = noScreenLine?.(output);
+  assert.equal(line, 'the explorer photographed no screen of the app: /: step 1 (waitFor "Managing health is hard..." for up to 120s): no visible control named "Managing health is hard..." within 120s. Matches: 0 in the tree');
+  const verdict = snapVerdict({ results: [], systemCheck: { status: 0, output: "52 part(s) checked\n\nPASS\n" }, noScreens: line });
+  assert.equal(verdict.ready, false);
+  assert.equal(verdict.line, `NOT READY: ${line} (check: design system: PASS)`);
+  /* A page that showed nothing, and a run that names no page at all. */
+  assert.equal(noScreenLine("off  /                            shows nothing\n\nexplored 0 page(s): 0 state(s), 0 press(es) in 94s"), "the explorer photographed no screen of the app: /: shows nothing");
+  assert.match(noScreenLine("explored 0 page(s)"), /^the explorer photographed no screen of the app and named no page it tried/);
+  /* Without it, the Design System alone is ready as before. */
+  assert.equal(snapVerdict({ results: [], systemCheck: { status: 0, output: "PASS" } }).ready, true);
+});
+
+test("on a device the explorer waits its turn: after this run's Design System pictures and a background run of an earlier one, one line each", async () => {
+  const said = [];
+  let finish;
+  const systemRun = new Promise((done) => (finish = done));
+  let order = [];
+  const turn = deviceExplorerTurn({ systemRun: systemRun.then((one) => (order.push("system"), one)), say: (line) => said.push(line), sleep: async () => {} });
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(said, ["the explorer waits for the Design System's pictures to be in: they open the same app on the same device"]);
+  finish({ status: 0, output: "" });
+  assert.equal(await turn, null);
+  order.push("explorer");
+  assert.deepEqual(order, ["system", "explorer"]);
+
+  /* Already in, and no background run: nothing said. */
+  said.length = 0;
+  assert.equal(await deviceExplorerTurn({ systemRun: Promise.resolve({ status: 0 }), say: (line) => said.push(line) }), null);
+  assert.deepEqual(said, []);
+
+  /* A background run that ends while waited for, and one that outlasts the wait. */
+  let reads = 0;
+  assert.equal(await deviceExplorerTurn({ systemRun: Promise.resolve({ status: 0 }), laterRunning: () => (reads += 1) < 4, say: (line) => said.push(line), sleep: async () => {} }), null);
+  assert.match(said.at(-1), /^the explorer waits for the background run of an earlier Design System to end \(design-canvas\/rounds\/system-later\.log\)/);
+  const stuck = await deviceExplorerTurn({ systemRun: Promise.resolve({ status: 0 }), laterRunning: () => true, sleep: async () => {}, waitMs: 10_000, gapMs: 2000 });
+  assert.match(stuck, /^the background run of an earlier Design System is still going .*run snap again once it ends/);
+  /* snap takes the turn on a device run only, right before its explorer step. */
+  const source = readFileSync(path.join(TOOL, "snap.mjs"), "utf8");
+  const turnAt = source.indexOf("if (!onlySystem && onDevice) {");
+  assert.ok(turnAt !== -1 && source.indexOf("await deviceExplorerTurn({ systemRun", turnAt) > turnAt);
+  assert.ok(source.indexOf("await deviceExplorerTurn({ systemRun", turnAt) < source.indexOf("const explore = onlySystem ?", turnAt));
+});
+
 test("the reuse line names the setting that asked for it", () => {
   const line = serverChoice({ plan: runPlan(null, {}), reuse: true, port: 3100, mode: "dev", reason: snap.CAPTURE_FROM_DEV }).line;
   assert.match(line, /^server: the server already answering at http:\/\/localhost:3100, because "captureFrom": "dev" in design-canvas\/settings\.json says so: nothing is built; it is a dev server/);
@@ -212,7 +262,13 @@ if (main) {
   const at = (name) => { const i = argv.indexOf(\`--\${name}\`); return i === -1 ? null : argv[i + 1]; };
   const tool = path.basename(process.argv[1]);
   appendFileSync(process.env.SNAP_STUB_LOG, JSON.stringify({ tool, argv }) + "\\n");
-  if (tool === "explore.mjs") {
+  if (tool === "explore.mjs" && process.env.SNAP_STUB_NOTHING) {
+    console.log('FAIL /scan                        0 state(s), 0 press(es): step 1 (waitFor "Scanner ready" for up to 120s): no visible control named "Scanner ready" within 120s. Matches: 0 in the tree');
+    console.log("\\nexplored 0 page(s): 0 state(s), 0 press(es) in 121s");
+    const dir = path.join(at("project"), "design-canvas", "generated");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, \`\${at("canvas")}.json\`), JSON.stringify({ generatedAt: new Date().toISOString(), appUrl: null, pages: [], kinds: [], flows: [] }));
+  } else if (tool === "explore.mjs") {
     const ids = at("start") ? ["scan-bar"] : ["scan", "scan-settings", "scan-grid"];
     const out = { generatedAt: new Date().toISOString(), appUrl: at("url"), pages: ["/scan"], kinds: [{ id: "Scan", whatBelongs: "the page" }],
       flows: [{ id: "page-scan", title: "Scan", screens: ids.map((id) => ({ id, label: id, route: "/scan", kind: "Scan", stateKind: "page", steps: [] })), edges: [] }] };
@@ -348,6 +404,20 @@ test("one cause: the check is skipped, the cause and the development line are sa
   const record = JSON.parse(readFileSync(snapRunFile(canvasDir, "scan"), "utf8"));
   assert.equal(record.ready, false);
   assert.match(record.line, /^stopped on one cause: 3 frame\(s\) of \/scan/);
+});
+
+test("an explorer that photographed no screen of the app: NOT READY, naming the page and the explorer's own failure line", { timeout: 120_000 }, async () => {
+  const { tools, root, log, calls } = await project("nothing");
+  const run = await runSnap(tools, root, ["--routes", "/scan", "--no-tablet", "--no-phone"], log, { SNAP_STUB_NOTHING: "1" });
+  assert.equal(run.status, 1, run.output);
+  assert.equal(calls().filter((one) => one.tool === "capture.mjs").length, 0, "nothing to capture");
+  const last = run.output.trim().split("\n").at(-1);
+  assert.equal(
+    last,
+    'NOT READY: the explorer photographed no screen of the app: /scan: step 1 (waitFor "Scanner ready" for up to 120s): no visible control named "Scanner ready" within 120s. Matches: 0 in the tree (check: not run)',
+  );
+  assert.doesNotMatch(run.output, /nothing needs judgment|READY FOR REVIEW/);
+  assert.match(run.output.slice(run.output.indexOf("need judgment")), /^need judgment, the agent's part:\n {2}- the explorer photographed no screen of the app: \/scan: /);
 });
 
 test("an interrupted run is said at the next run's start, which ends it", { timeout: 120_000 }, async () => {

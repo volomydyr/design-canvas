@@ -707,7 +707,10 @@ export async function shootFrame(page, own, screen, ctx) {
   let shotH = wholePage ? Math.min(pageHeight, MAX_PAGE_H) : shotViewport.h;
   /* An inner scroller is opened by growing the window, as a tall monitor would, never by editing its overflow (which reflows
      the page into something the design never is). */
-  let grown = wholePage && scrolls.inner > 0 && scrolls.doc <= shotViewport.h;
+  /* A frame taken by touch is never shot beyond the viewport: Chromium's beyond-viewport shutter drops touch emulation for the
+     rest of the page's life ((pointer: coarse) turns fine, (hover: none) turns hover, maxTouchPoints 0), and an app that answers
+     those media queries (a phones-only notice) redraws as a desktop page under the shutter. Its window is grown instead. */
+  let grown = wholePage && (Boolean(mobile) || (scrolls.inner > 0 && scrolls.doc <= shotViewport.h));
   /* A page that scrolls the window, shot beyond the viewport, keeps what is pinned to the window where the window's bottom was:
      a bottom bar would land mid-picture. Such a page is opened by growing the window too, so the bar sits at the page's true
      bottom. A page with nothing pinned low keeps the shot beyond the viewport, so its picture is what it always was. */

@@ -15,6 +15,7 @@ import type {
   CanvasEdge,
   CanvasExploration,
   CanvasFlow,
+  CanvasReference,
   CanvasScreen,
 } from "./types";
 import { DEFAULT_DEVICE, isJourney, TABLET_VIEWPORT } from "./types";
@@ -63,6 +64,57 @@ function atLeastTitleWide(width: number, title: string): number {
 export const TITLE_LINK_GAP = 13;
 export const TITLE_LINK_SIZE = 106;
 
+/**
+ * The name above a reference picture (two lines of `REFERENCE_NAME_SIZE` at `REFERENCE_NAME_LINE`, since a product and screen
+ * rarely fit a phone picture's width on one), the gap between two references side by side, and the air before the caption.
+ */
+export const REFERENCE_NAME_SIZE = 24;
+export const REFERENCE_NAME_LINE = 30;
+export const REFERENCE_LABEL = REFERENCE_NAME_LINE * 2 + 12;
+export const REFERENCE_GAP = 40;
+export const REFERENCE_AFTER = 56;
+
+/** A reference picture placed above its frame, relative to the frame's top-left corner (so its `y` is negative). */
+export type PlacedReference = { x: number; y: number; w: number; h: number; reference: CanvasReference };
+
+/**
+ * The reference pictures above one option frame, side by side, each under its one-line name: at their true size, in the same
+ * world units per picture pixel as every frame (`frameScale`), never scaled up. `h` is the whole block's height with the air
+ * before the frame's caption; `tiles` are relative to the block's top-left corner. Nothing for a frame with none.
+ */
+export function referenceBlock(
+  screen: Pick<CanvasScreen, "references">,
+  scale: number,
+): { w: number; h: number; tiles: PlacedReference[] } {
+  const tiles: PlacedReference[] = [];
+  let x = 0;
+  let tallest = 0;
+  for (const reference of screen.references ?? []) {
+    if (!(reference.w > 0 && reference.h > 0)) continue;
+    const w = Math.round(reference.w * scale);
+    const h = Math.round(reference.h * scale);
+    tiles.push({ x, y: REFERENCE_LABEL, w, h, reference });
+    x += w + REFERENCE_GAP;
+    tallest = Math.max(tallest, h);
+  }
+  if (tiles.length === 0) return { w: 0, h: 0, tiles };
+  return { w: x - REFERENCE_GAP, h: REFERENCE_LABEL + tallest + REFERENCE_AFTER, tiles };
+}
+
+/**
+ * A frame's name without the words its section's heading already says: an option's section names the option, so a frame
+ * named "<option>: <screen>" or "<screen>: <option>" is shown as "<screen>". Anything else is kept as declared.
+ */
+export function withoutHeading(label: string, heading: string): string {
+  const head = heading.trim();
+  if (!head) return label;
+  const lower = label.toLowerCase();
+  const said = head.toLowerCase();
+  if (lower.startsWith(`${said}: `) && label.length > head.length + 2) return label.slice(head.length + 2).trim();
+  if (lower.endsWith(`: ${said}`) && label.length > head.length + 2) return label.slice(0, label.length - head.length - 2).trim();
+  return label;
+}
+
 export type LaidOutNode = {
   screen: CanvasScreen;
   /** The flow or exploration this frame sits in, used as a React key and as the group recorded on a comment. */
@@ -88,6 +140,10 @@ export type LaidOutNode = {
   supporting?: boolean;
   /** Flows only: this node is an explanation panel, not a picture. See `CanvasScreen.explain`. */
   explain?: boolean;
+  /** Exploration only: the reference pictures drawn above the frame (`referenceBlock`), relative to its top-left corner. */
+  references?: PlacedReference[];
+  /** Exploration only: the name shown under the section's heading, when it differs from the frame's declared label. */
+  caption?: string;
 };
 
 export type LaidOutEdge = CanvasEdge & {
@@ -1059,26 +1115,33 @@ export function layoutExplorations(
         (row[0].context ? [row] : linesOf(row)).forEach((line, lineIndex) => {
           let x = 0;
           let rowH = 0;
+          /* Each frame's reference pictures stand above its caption, so a line drops by its tallest block. */
+          const blocks = line.map((screen) => referenceBlock(screen, declaration.frameScale));
+          const room = Math.max(0, ...blocks.map((block) => block.h));
           line.forEach((screen, step) => {
             const size = frameSize(screen, declaration, captured);
             const first = lineIndex === 0 && step === 0;
+            const block = blocks[step];
+            const caption = screen.byOption ? withoutHeading(screen.label, screen.byOption.label) : screen.label;
             nodes.push({
               screen,
               group: home,
               x,
-              y: rowY,
+              y: rowY + room,
               w: size.w,
               h: size.h,
               rank: step,
               option: first && !screen.context ? rowNumber : undefined,
               supporting: !first || screen.context || undefined,
               today: screen.redesigns ?? undefined,
+              ...(block.tiles.length ? { references: block.tiles.map((tile) => ({ ...tile, y: tile.y - captionSpace - room })) } : {}),
+              ...(caption !== screen.label ? { caption } : {}),
             });
-            x += Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h) + KIND_GAP;
+            x += Math.max(Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h), block.w) + KIND_GAP;
             rowH = Math.max(rowH, size.h);
           });
           sectionW = Math.max(sectionW, x - KIND_GAP);
-          rowY += rowH + FOOT_SPACE + captionSpace;
+          rowY += room + rowH + FOOT_SPACE + captionSpace;
         });
       }
       const bottom = rowY - captionSpace;
@@ -1163,11 +1226,13 @@ export function layoutExplorations(
       (!exploration.pages && options.length > 1 && exploration.screens.some((screen) => screen.device === "phone")
         ? PHONE_VERDICT_LINE + PHONE_NAME_SECOND_LINE
         : 0);
-    const top = originY + TITLE_SPACE + captionSpace;
-    const nodes: LaidOutNode[] = [];
     /* Today's design is never a frame of its own here: every option's switch already shows it. */
     const rows = mains.map((main) => [main, ...stepsOf(main.id)]);
     const multiScreen = rows.some((row) => row.length > 1);
+    /* One row of options: each option's reference pictures stand above its caption, so the row drops by the tallest block. */
+    const rowRoom = multiScreen ? 0 : Math.max(0, ...rows.map((row) => referenceBlock(row[0], declaration.frameScale).h));
+    const top = originY + TITLE_SPACE + captionSpace + rowRoom;
+    const nodes: LaidOutNode[] = [];
     let optionNumber = 0;
     /* Options are numbered only when there is a choice: a panel of pages, or of one option, numbers nothing. */
     const numbered = !exploration.pages && options.length > 1;
@@ -1179,6 +1244,7 @@ export function layoutExplorations(
       rows.forEach((rowScreens, index) => {
         const screen = rowScreens[0];
         const size = frameSize(screen, declaration, captured);
+        const block = referenceBlock(screen, declaration.frameScale);
         nodes.push({
           screen,
           group: { id: exploration.id, title: exploration.title },
@@ -1190,8 +1256,9 @@ export function layoutExplorations(
           option: numbered && !screen.context ? ++optionNumber : undefined,
           supporting: screen.context || undefined,
           today: todayOf(screen),
+          ...(block.tiles.length ? { references: block.tiles.map((tile) => ({ ...tile, y: tile.y - captionSpace - rowRoom })) } : {}),
         });
-        x += Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h) + KIND_GAP;
+        x += Math.max(Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h), block.w) + KIND_GAP;
         panelH = Math.max(panelH, size.h);
       });
       panelW = Math.max(0, x - KIND_GAP);
@@ -1220,16 +1287,20 @@ export function layoutExplorations(
         /* On the first row the option starts after the screens that lead it. */
         const start = rowIndex === 0 ? lead.length : 0;
         const placed: LaidOutNode[] = [];
+        /* The option's reference pictures stand above its first frame's caption, so the row drops by their block. */
+        const block = rowScreens[start] && !rowScreens[start].context ? referenceBlock(rowScreens[start], declaration.frameScale) : referenceBlock({}, 1);
         rowScreens.forEach((screen, step) => {
           const size = frameSize(screen, declaration, captured);
           /* The frame, its chrome, and its remarks' room (remarks-layout.ts). */
-          const columnW =
-            Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h);
+          const columnW = Math.max(
+            Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h),
+            step === start ? block.w : 0,
+          );
           placed.push({
             screen,
             group: { id: exploration.id, title: exploration.title },
             x,
-            y,
+            y: y + block.h,
             w: size.w,
             h: size.h,
             rank: rowIndex,
@@ -1237,12 +1308,13 @@ export function layoutExplorations(
             option: step === start && !screen.context ? number : undefined,
             supporting: step !== start || screen.context || undefined,
             today: todayOf(screen),
+            ...(step === start && block.tiles.length ? { references: block.tiles.map((tile) => ({ ...tile, y: tile.y - captionSpace - block.h })) } : {}),
           });
           x += columnW + KIND_GAP;
           rowH = Math.max(rowH, size.h);
         });
         nodes.push(...placed);
-        const rowBottom = y + rowH;
+        const rowBottom = y + block.h + rowH;
         panelW = Math.max(panelW, x - KIND_GAP);
         y = rowBottom + FOOT_SPACE + captionSpace;
       });

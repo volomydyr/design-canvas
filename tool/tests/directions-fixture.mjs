@@ -37,7 +37,7 @@ export function project({ map = MAP, directions = DIRECTIONS } = {}) {
   write(root, "lib/tasks.ts", "export function tasks() {\n  return [];\n}\n");
   write(root, "app/page.tsx", 'import { Card } from "@/components/ui/card";\nexport default function Page() {\n  return <Card>Tasks</Card>;\n}\n');
   write(root, "app/done/page.tsx", 'import { Card } from "@/components/ui/card";\nexport default function Done() {\n  return <Card>Done</Card>;\n}\n');
-  for (const name of ["listly-inbox.png", "listly-done.png", "boardy-columns.png", "boardy-archive.png"]) write(root, `design-canvas/evidence/tasks/${name}`, "png");
+  for (const name of [...new Set(DIRECTIONS.directions.flatMap((one) => one.references.map((ref) => ref.ref)))]) write(root, `design-canvas/evidence/tasks/${name}`, "png");
   mkdirSync(path.join(root, "design-canvas", "project"), { recursive: true });
   if (map) write(root, "design-canvas/project/explore/tasks/map.json", JSON.stringify(map, null, 2));
   if (directions) write(root, "design-canvas/project/explore/tasks/directions.json", JSON.stringify(directions, null, 2));
@@ -57,6 +57,7 @@ const page = (id, surface, file, references) => ({
   note: `Today ${surface} has no way to start a task`,
   asked: "two ways to start a task, on the open list and on the done list",
   options: 2,
+  pageKind: "list",
   references,
   today: { route: id === "start" ? "/" : "/done" },
   slot: `${file}:3`,
@@ -112,11 +113,16 @@ export const DIRECTIONS = {
       id: "1-header-sheet",
       label: "Header Sheet",
       note: "A New Task button in the header opens a side sheet",
+      app: "Listly",
       differs:
         "The only direction that keeps the list untouched and moves starting a task into the page header, where a primary button opens a side sheet over the dimmed list",
       references: [
-        { ref: "listly-inbox.png", of: "Listly, the inbox", takes: "a single primary add button at the header's right end, and a sheet that slides over the list", page: "start" },
-        { ref: "listly-done.png", of: "Listly, the done list", takes: "the header keeps its add button even on a list of finished items, quiet in gray", page: "finish" },
+        { ref: "listly-inbox.png", of: "Listly, the inbox", takes: "a single primary add button at the header's right end, and a sheet that slides over the list", page: "start", kind: "list" },
+        { ref: "listly-today.png", of: "Listly, the today list", takes: "a sidebar of lists on the left with the open list filling the rest of the page", page: "start", kind: "list" },
+        { ref: "listly-project.png", of: "Listly, a project list", takes: "rows grouped under quiet headings with the count of each group beside it", page: "start", kind: "list" },
+        { ref: "listly-done.png", of: "Listly, the done list", takes: "the header keeps its add button even on a list of finished items, quiet in gray", page: "finish", kind: "list" },
+        { ref: "listly-logbook.png", of: "Listly, the logbook", takes: "finished items grouped by the day they were finished, newest day first", page: "finish", kind: "list" },
+        { ref: "listly-trash.png", of: "Listly, the trash list", takes: "a sidebar entry that opens a plain list of removed items with one action in the header", page: "finish", kind: "list" },
       ],
       look: LOOK,
       reuse: [
@@ -134,6 +140,13 @@ export const DIRECTIONS = {
             { part: "Side sheet", does: "slides in from the right over a dimmed list, holds the task form with name, due date and owner, and Save and Cancel at its foot" },
           ],
           states: { default: "the header button sits above a full list of tasks, the sheet closed, the list scrolls under a fixed header" },
+          pattern: {
+            navigation: "a sidebar of lists on the left, the open list chosen and filling the page beside it",
+            leads: "the page title with its count leads, then the plain list of rows under it",
+            grouping: "one row per task under quiet group headings, read top to bottom",
+            actions: "one primary add button at the header's right end opens a sheet over the list",
+            from: ["listly-inbox.png", "listly-today.png", "listly-project.png"],
+          },
         },
         finish: {
           answers: "The same header button on the done list starts a task without leaving the finished ones",
@@ -143,6 +156,13 @@ export const DIRECTIONS = {
             { part: "Side sheet", does: "the same sheet as on the open list, sliding over the dimmed done list, with Save and Cancel at its foot" },
           ],
           states: { default: "a list of finished tasks under the header, the gray button on the right, the sheet closed" },
+          pattern: {
+            navigation: "the same sidebar of lists on the left, the done list chosen in it",
+            leads: "the page title with the count of finished tasks leads, then the days",
+            grouping: "finished tasks grouped by the day they were finished, newest day first",
+            actions: "the quiet gray add button stays at the header's right end, a sheet opens from it",
+            from: ["listly-done.png", "listly-logbook.png"],
+          },
         },
       },
     },
@@ -150,11 +170,16 @@ export const DIRECTIONS = {
       id: "2-inline-row",
       label: "Inline Row",
       note: "An inline empty first row takes the new task's name in place",
+      app: "Boardy",
       differs:
         "The only direction where a task starts inside the list itself: an empty first row takes the new name in place and saves on Enter, with no form and no button in the header",
       references: [
-        { ref: "boardy-columns.png", of: "Boardy, the column view", takes: "an always-present add row at the top of a column that turns into a text field on a press", page: "start" },
-        { ref: "boardy-archive.png", of: "Boardy, the archive", takes: "the archive keeps an add row at its top, so a finished item can be followed by a new one", page: "finish" },
+        { ref: "boardy-columns.png", of: "Boardy, the column view", takes: "an always-present add row at the top of a column that turns into a text field on a press", page: "start", kind: "list" },
+        { ref: "boardy-board.png", of: "Boardy, the board view", takes: "tabs across the top of the page switch between boards, the board filling the width", page: "start", kind: "list" },
+        { ref: "boardy-swimlanes.png", of: "Boardy, the swimlanes", takes: "cards laid side by side in columns, each column read on its own", page: "start", kind: "list" },
+        { ref: "boardy-archive.png", of: "Boardy, the archive", takes: "the archive keeps an add row at its top, so a finished item can be followed by a new one", page: "finish", kind: "list" },
+        { ref: "boardy-closed.png", of: "Boardy, the closed cards", takes: "closed cards in a grid of small tiles, each with its name and date", page: "finish", kind: "list" },
+        { ref: "boardy-history.png", of: "Boardy, the history tab", takes: "a top tab that holds the history beside the board tabs, nothing in a sidebar", page: "finish", kind: "list" },
       ],
       look: LOOK,
       reuse: [{ what: "The card the list sits in", file: "components/ui/card.tsx" }],
@@ -169,6 +194,13 @@ export const DIRECTIONS = {
             { part: "Task list", does: "the rows under the new task row, each with its checkbox, name, due date and owner avatar, unchanged" },
           ],
           states: { default: "the empty row sits first above the full list, its placeholder in gray, the cursor not yet in it" },
+          pattern: {
+            navigation: "tabs across the top of the page switch between boards, no sidebar at all",
+            leads: "the empty add row leads the column, the tasks follow under it",
+            grouping: "cards laid in columns side by side, each column read on its own",
+            actions: "adding lives in the always-present first row of each column, no header button",
+            from: ["boardy-columns.png", "boardy-board.png", "boardy-swimlanes.png"],
+          },
         },
         finish: {
           answers: "The done list starts with the same empty row, so a new task follows the finished ones in place",
@@ -178,6 +210,13 @@ export const DIRECTIONS = {
             { part: "Done list", does: "the finished tasks under the row, each with its check, name and the day it was finished" },
           ],
           states: { default: "the empty row first, the finished tasks under it newest first, nothing typed yet" },
+          pattern: {
+            navigation: "a history tab at the top beside the board tabs holds the finished cards",
+            leads: "the empty add row leads, the grid of closed cards follows under it",
+            grouping: "closed cards in a grid of small tiles, each with its name and date",
+            actions: "adding lives in the always-present first row, typing a name there starts a task",
+            from: ["boardy-archive.png", "boardy-closed.png", "boardy-history.png"],
+          },
         },
       },
     },

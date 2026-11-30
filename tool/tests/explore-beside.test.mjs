@@ -33,7 +33,7 @@ test("each page finds its reference pictures and its built screen, and says plai
   write(root, "design-canvas/evidence/tasks/built/1-header-sheet/start.png", "png");
   const pages = besidePlan({ root, canvasDir, slug: "tasks", id: "1-header-sheet", map: PLANNED });
   assert.deepEqual(pages.map((one) => one.page), ["start", "finish"]);
-  assert.deepEqual(pages[0].refs, [path.join(canvasDir, "evidence/tasks/listly-inbox.png")]);
+  assert.deepEqual(pages[0].refs, ["listly-inbox.png", "listly-today.png", "listly-project.png"].map((name) => path.join(canvasDir, "evidence/tasks", name)));
   assert.equal(pages[0].built, path.join(canvasDir, "evidence/tasks/built/1-header-sheet/start.png"));
   assert.equal(pages[0].out, besideFile(canvasDir, "tasks", "1-header-sheet", "start"));
   assert.deepEqual(pages[0].missing, []);

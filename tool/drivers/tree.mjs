@@ -211,13 +211,26 @@ function lookupsFor(name, kind, roles) {
       (node) => node.label === name && Array.isArray(node.actions) && node.actions.includes("setText"),
       (node) => roles.includes(node.role) && node.hint === name,
     ];
-  return [(node) => roles.includes(node.role) && node.label === name];
+  /* The exact name first; then the name as one line, since a label the app wraps reaches the tree with its line breaks. */
+  const line = oneLine(name);
+  return [(node) => roles.includes(node.role) && node.label === name, (node) => roles.includes(node.role) && typeof node.label === "string" && oneLine(node.label) === line];
+}
+
+/**
+ * Whether words show as one node's whole line on the open surface (inside `within` when given): its label or value, line breaks
+ * and runs of spaces read as one space. A device `waitFor` with no role is met by a headline this way, as well as by a control.
+ */
+export function showsLine(tree, words, within) {
+  const line = oneLine(words);
+  if (!line) return false;
+  const scope = scopeOf(tree, within);
+  return (tree?.nodes ?? []).some((node) => scope(node) && isShowing(tree, node) && wordsOfNode(node).some((one) => oneLine(one) === line));
 }
 
 /** What a failure calls the target: `control named "Save"`, or `element matching tag=save`. */
 export const targetWords = (name, label) =>
   isNearTarget(name) ? `nameless ${label} ${name.startsWith(AFTER) ? "after" : "before"} "${oneLine(name.slice(name.indexOf("=") + 1))}"` :
-  isTagTarget(name) ? `element matching ${name}` : isTextTarget(name) ? `${label} whose name holds "${name.slice(TEXT.length).trim()}"` : `${label} named "${name}"`;
+  isTagTarget(name) ? `element matching ${name}` : isTextTarget(name) ? `${label} whose name holds "${oneLine(name.slice(TEXT.length))}"` : `${label} named "${oneLine(name)}"`;
 
 /** The names of what IS showing among these roles, so a failed step says what it could have meant (the web's `namesShowing`). */
 export function namesShowing(tree, roles) {

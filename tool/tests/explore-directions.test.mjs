@@ -43,7 +43,11 @@ test("directions written once become every page's plan in today's format, and th
   assert.deepEqual(Object.keys(entry).sort(), ["answers", "differs", "edges", "from", "look", "option", "references", "reuse", "screen", "states"]);
   assert.equal(entry.differs, DIRECTIONS.directions[0].differs, "the shared difference on every page");
   assert.equal(entry.answers, DIRECTIONS.directions[0].pages.finish.answers, "the page's own line");
-  assert.deepEqual(entry.references, [{ ref: "listly-done.png", of: "Listly, the done list", takes: DIRECTIONS.directions[0].references[1].takes }], "only this page's reference, its page mark dropped");
+  assert.deepEqual(
+    entry.references,
+    DIRECTIONS.directions[0].references.filter((ref) => ref.page === "finish").map(({ page, ...rest }) => (void page, rest)),
+    "only this page's references, their page mark dropped",
+  );
   assert.equal(entry.from, "design-canvas/evidence/tasks/listly-done.png");
   assert.equal(run(root, "--check").status, 0);
   write(root, "design-canvas/evidence/tasks/base.md", "Each direction owns src/looks/<name>.tsx and src/looks/<name>.css.\n");
@@ -53,6 +57,8 @@ test("directions written once become every page's plan in today's format, and th
   const plan = run(root, "--plan", "finish/2");
   assert.equal(plan.status, 0, plan.stderr);
   assert.match(plan.stdout, /^The Done Page, option 2: The done list starts with the same empty row/);
+  assert.match(plan.stdout, /The structure it takes from Boardy:\n- navigation: a history tab at the top/, "the direction's own pattern on that page");
+  assert.match(plan.stdout, /- taken from: boardy-archive\.png, boardy-closed\.png, boardy-history\.png/);
 });
 
 test("a direction listed out of order is written in its number order", () => {
@@ -175,7 +181,7 @@ test("an edit of directions.json gets the question map's checklist", async () =>
   assert.deepEqual(actionsForEdit("design-canvas/project/explore/tasks/start/directions.json"), []);
 });
 
-test("a moved slot or source line is rewritten in map.json when its code is at one line; two lines are refused; gone code is a note", () => {
+test("a moved slot or source line is rewritten in map.json; code at two lines follows to the nearest, never refused; gone code is a note", () => {
   const PAGE = 'import { Card } from "@/components/ui/card";\nexport default function Page() {\n  return <Card>Tasks</Card>;\n}\n';
   const root = project();
   assert.equal(run(root, "--from-directions").status, 0, "the check passes once and keeps the lines");
@@ -183,8 +189,8 @@ test("a moved slot or source line is rewritten in map.json when its code is at o
   write(root, "app/page.tsx", PAGE.replace("{\n  return", "{\n\n\n  return"));
   const moved = run(root, "--check");
   assert.equal(moved.status, 0, moved.stderr);
-  assert.match(moved.stdout, /^moved start slot: app\/page\.tsx:3 to :5$/m);
-  assert.match(moved.stdout, /^moved start default source: app\/page\.tsx:3 to :5$/m);
+  assert.match(moved.stdout, /^moved start slot: app\/page\.tsx:3 to :5; "app\/page\.tsx#Page" names it by its function and never moves$/m);
+  assert.match(moved.stdout, /^moved start default source: app\/page\.tsx:3 to :5; /m);
   assert.doesNotMatch(moved.stdout + moved.stderr, /empty line/);
   const start = mapOf(root).questions.find((one) => one.id === "start");
   assert.equal(start.slot, "app/page.tsx:5");
@@ -192,19 +198,19 @@ test("a moved slot or source line is rewritten in map.json when its code is at o
   assert.equal(mapOf(root).questions.find((one) => one.id === "finish").slot, "app/done/page.tsx:3", "a line in place is left as it is");
   assert.equal(run(root, "--check").stdout.includes("moved "), false, "once moved, the next check has nothing to move");
 
-  /* The same code at two lines: which one the map means is not known, so the check refuses and names both. */
-  write(root, "app/page.tsx", PAGE.replace("{\n  return", "{\n\n  return <Card>Tasks</Card>;\n\n  return"));
+  /* The same code at two lines: line drift is never a refusal, so it follows to the nearest of them. */
+  write(root, "app/page.tsx", PAGE.replace("{\n  return", "{\n\n  return <Card>Tasks</Card>;\n\n\n\n  return"));
   const twice = run(root, "--check");
-  assert.equal(twice.status, 1);
-  assert.match(twice.stderr, /question start: "slot" app\/page\.tsx:5 held "return <Card>Tasks<\/Card>;" when the map last passed, and that code is now at 2 lines \(4, 6\)/);
-  assert.equal(mapOf(root).questions.find((one) => one.id === "start").slot, "app/page.tsx:5", "nothing is moved");
+  assert.equal(twice.status, 0, twice.stderr);
+  assert.match(twice.stdout, /^moved start slot: app\/page\.tsx:5 to :4 \(the nearest of the lines holding that code\)/m);
+  assert.equal(mapOf(root).questions.find((one) => one.id === "start").slot, "app/page.tsx:4");
 
   /* The code rewritten in place: a note, and the check passes. */
-  write(root, "app/page.tsx", PAGE.replace("{\n  return", "{\n\n\n  return").replace("Tasks</Card>", "All tasks</Card>"));
+  write(root, "app/page.tsx", PAGE.replace("{\n  return", "{\n  return").replace("Tasks</Card>", "All tasks</Card>").replace("{\n  return", "{\n\n  return"));
   const gone = run(root, "--check");
   assert.equal(gone.status, 0, gone.stderr);
-  assert.match(gone.stdout, /note: question start: "slot" app\/page\.tsx:5 no longer holds "return <Card>Tasks<\/Card>;"/);
-  assert.equal(mapOf(root).questions.find((one) => one.id === "start").slot, "app/page.tsx:5");
+  assert.match(gone.stdout, /note: question start: "slot" app\/page\.tsx:4 no longer holds "return <Card>Tasks<\/Card>;"/);
+  assert.equal(mapOf(root).questions.find((one) => one.id === "start").slot, "app/page.tsx:4");
 });
 
 test("a direction without reference pictures is refused on every page it has none, and no answer lets it through", async () => {

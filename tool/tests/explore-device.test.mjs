@@ -321,6 +321,23 @@ test("saves: an app whose writes the device cannot stop explores only once the p
   assert.equal(driver.calls.length, 0, "refused before the app is touched");
 });
 
+test("--ready: a headline met as one line is waited for on every frame; one that never shows falls back to the screen the app shows, said once", async () => {
+  /* The home page's heading wraps on the phone: the tree reports it with its line break. */
+  const wrapped = { ...STATES, home: tree("/", [], [["heading", "Home of\nthe shop"], ...home.slice(1)]) };
+  const met = await explore(createFakeDriver({ states: wrapped, routes: ROUTES, on: ON, clock: fakeClock() }), { routes: ["/"], ready: "Home of the shop" });
+  const first = screensOf(met)[0];
+  assert.ok(first, "the page is explored");
+  assert.deepEqual(first.steps[0], { waitFor: "Home of the shop", seconds: 120 }, "every frame starts with the wait, as the capture runs it");
+
+  const lines = [];
+  const never = await explore(createFakeDriver({ states: STATES, routes: ROUTES, on: ON, clock: fakeClock() }), { routes: ["/"], ready: "Loaded", log: (line) => lines.push(line) });
+  assert.ok(screensOf(never).length > 0, "the run explores the screen the app shows, never zero states");
+  assert.ok(screensOf(never).every((one) => !one.steps.some((step) => step.waitFor === "Loaded")), "no frame waits for a target that never showed");
+  const said = lines.filter((line) => line.startsWith("ready:"));
+  assert.equal(said.length, 1, lines.join("\n"));
+  assert.match(said[0], /^ready: 120s and --ready "Loaded" never showed, so the explorer starts from the screen the app shows \("Home", "Welcome back", "New Order"\): no visible control named "Loaded" within 120s/);
+});
+
 test("a driver that reads no tree cannot explore, and says so", async () => {
   const link = { name: "link", calls: [], prepare: async () => ({}), open: async () => ({ ok: true }), tree: async () => null, act: async () => ({ ok: false }), idle: async () => ({ ok: true }), close: async () => undefined };
   await assert.rejects(explore(link), /link driver reads no tree/);

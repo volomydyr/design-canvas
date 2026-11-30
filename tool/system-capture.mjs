@@ -84,6 +84,7 @@ import { adapterFor, pageAddressOf, specimenAddress } from "./platforms/index.mj
 import { blankStateCell } from "./code-system.mjs";
 import { decodePng, emptyPictureReason } from "./device-look.mjs";
 import { keptWithPlan, planFile, recordSystemCheck, specimenOf, stateLabel, systemBuiltAt } from "./system-generate.mjs";
+import { openScreen } from "./system-open.mjs";
 import { systemSetOf } from "../core/system-id.mjs";
 
 /** Why a cell has no picture when the part rendered without error and nothing of it is visible. */
@@ -987,12 +988,16 @@ try {
       const frames = await takeInPlace([...byFrame.values()]);
       let cells = 0;
       let shown = 0;
+      /* By reason, the variants whose states were not taken: one reason is said once, however many parts it held. */
+      const missed = new Map();
       for (const frame of frames) {
         for (const item of frame.items) {
           const { result, block, variant, taken, why } = item;
           if (!taken?.default) {
             (result.failed ??= []).push({ key: `variants/${variant.id}/default`, why: `its states were not taken on its screen (${why ?? "not found there"}): shown as cut from it, Default only` });
-            console.log(`  ${result.id} ${variant.id}: its states were not taken on its screen ${frame.canvas}/${frame.screenId ?? frame.file} (${why ?? "not found there"}): shown as cut from it, Default only`);
+            const reason = why ?? "not found there";
+            if (!missed.has(reason)) missed.set(reason, []);
+            missed.get(reason).push({ part: `${result.id} ${variant.id}`, screen: `${frame.canvas}/${frame.screenId ?? frame.file}` });
             continue;
           }
           for (const column of block.columns) {
@@ -1005,6 +1010,17 @@ try {
           }
           shown += 1;
         }
+      }
+      for (const [reason, misses] of missed) {
+        if (misses.length === 1) {
+          console.log(`  ${misses[0].part}: its states were not taken on its screen ${misses[0].screen} (${reason}): shown as cut from it, Default only`);
+          continue;
+        }
+        const screens = [...new Set(misses.map((one) => one.screen))];
+        console.log(
+          `  ${misses.length} variant(s) on ${screens.length} screen(s) had their states not taken (${reason}): shown as cut from their screens, Default only: ` +
+            `${misses.map((one) => one.part).join(", ")} (screens ${screens.join(", ")})`,
+        );
       }
       console.log(`  ${cells} picture(s) of ${shown} variant(s) taken in place on ${frames.filter((one) => one.opened).length} screen(s) in ${Math.round((Date.now() - started) / 100) / 10}s`);
     }
@@ -1046,6 +1062,8 @@ try {
         return made;
       };
       const runtimeOf = (canvas) => (canvas.runtime ??= bundleRuntime(canvas.parts));
+      /* The files from other servers that held a screen past its wait, shared by the lanes (`openScreen`). */
+      const stalled = new Set();
 
       const openOne = async (frame) => {
         const canvas = await canvasOf(frame.canvas);
@@ -1097,7 +1115,7 @@ try {
           const page = await own.newPage();
           const net = mergeNetwork(canvas.declaration.network, screen.network);
           if (net.rules.length > 0) await applyNetwork(page, net);
-          await page.goto(`${at}${screen.url}`, { waitUntil: "load", timeout: 60000 });
+          await openScreen(page, `${at}${screen.url}`, { own: [...new Set([base, at])], stalled });
           if (pinned) await page.waitForSelector("html[data-canvas-pinned]", { state: "attached", timeout: 15000 }).catch(() => null);
           await clickDismissals(page, canvas.dismissals.clicks);
           if (screen.steps?.length) await runSteps(page, screen.steps, { dismissals: canvas.dismissals });

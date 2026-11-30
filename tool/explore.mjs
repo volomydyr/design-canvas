@@ -170,6 +170,15 @@ const PER_PAGE = numberOf("per-page", WHOLE_APP ? APP_CAPS.states : 40);
 const MAX_PAGES = numberOf("pages", 60);
 /* A one-page app's tabs wait on the app far more than they work (its timers, its settling), so it gets at least twelve. */
 const LANES = WHOLE_APP ? Math.max(numberOf("lanes", APP_CAPS.tabs), APP_CAPS.tabs) : numberOf("lanes", 6);
+/* The tabs open at once now: LANES, lowered when this Mac runs short of memory (`easeLanes`), for the rest of the run. */
+let laneLimit = LANES;
+/** Open fewer pages at once on a machine short of memory: half as many tabs, at least one. Null when one is all that is left. */
+const easeLanes = () => {
+  if (laneLimit <= 1) return null;
+  const from = laneLimit;
+  laneLimit = Math.max(1, Math.floor(laneLimit / 2));
+  return `pages open at once lowered from ${from} to ${laneLimit}`;
+};
 /**
  * Every app is explored in a fixed order whatever the tabs' speed (`drainOrdered`): the pages are explored side by side and each
  * is written in their listed order, whichever finished first; in a page every press starts from a fresh load and the state's own
@@ -3121,7 +3130,7 @@ async function explorePageNow(route, device = "desktop") {
           }
         };
         const workers = [owner];
-        for (let more = Math.min(LANES - 1, missing.length - 1); more > 0; more -= 1) {
+        for (let more = Math.min(laneLimit - 1, missing.length - 1); more > 0; more -= 1) {
           const extra = await context.newPage().catch(() => null);
           if (extra) watchLoads(extra);
           if (extra) workers.push(makeWorker(extra));
@@ -3333,12 +3342,25 @@ if (!ADAPTER || ADAPTER.platform === "web") {
   if (prepared.rebuilt) console.log(`prepared the app: ${prepared.why}`);
 }
 await requireAppAnswers("explore", base);
-/* A server grown huge, or a machine swapping hard, makes every press crawl: one line now, before a browser opens, and the same
-   look every minute while the run works (`explore-watch.mjs`). */
+/* A machine short of memory makes every press crawl: one look now, before a browser opens, and the same look every minute while
+   the run works (`explore-watch.mjs`), which first opens fewer pages at once (`easeLanes`). The server's size is said, once, and
+   never stops the run: a dev server grows while it compiles pages. */
 const healthFix = (found) => `${stopClause(found)} and ${devCommand(ROOT).command ? `start a fresh dev server with \`${devCommand(ROOT).command}\`` : "start the app's server again"}`;
+let serverSaid = false;
+const lookAtMemory = async () => {
+  const memory = await checkAppHealth({ appUrl: base, fix: healthFix, ease: easeLanes });
+  if (memory.problem) return memory;
+  if (memory.serverNote && !serverSaid) {
+    serverSaid = true;
+    console.log(`explore: ${memory.serverNote}`);
+  }
+  if (memory.relief) console.log(`explore: ${memory.relief}`);
+  return memory;
+};
 {
   const memory = await checkAppHealth({ appUrl: base, fix: healthFix });
   if (memory.problem) die("explore", memory.problem);
+  if (memory.serverNote) serverSaid = true;
   if (memory.line) console.log(memory.line);
 }
 /* Browsers an earlier canvas run of this project left behind (`leftoverBrowsers`): ended when they carry this project's mark and
@@ -3548,7 +3570,7 @@ const browser = await launchBrowser(await pageBrowser(ROOT, settings), { who: "e
 const CAP = capOf(argv);
 const watch = watchRun({
   capMs: CAP?.ms ?? null,
-  check: () => checkAppHealth({ appUrl: base, fix: healthFix }),
+  check: lookAtMemory,
   quietLine: (health, sinceKept) =>
     `explore: still working, ${spoken(Date.now() - started)} in: ${[...keptInProgress().map((one) => `${one.shown} ${one.count} state(s) kept`), `${COUNTS.get("load") ?? 0} load(s)`, `${COUNTS.get("press") ?? 0} press(es)`, serverPart(health)].filter(Boolean).join(", ")}; no state kept for ${spoken(sinceKept)}`,
   onStop: (reason) => {
@@ -3632,6 +3654,7 @@ try {
   const work = async (n = 0) => {
     while (pending.length > 0) {
       if (n > 0 && !firstFinal) return;
+      if (n >= laneLimit) return;
       const { route, device } = pending.shift();
       const key = jobKey(route, device);
       const template = `${device} ${templateOf(route)}`;
@@ -3652,6 +3675,12 @@ try {
   };
   const lane = async (n = 0) => {
     for (;;) {
+      /* A tab over the lowered count rests: it starts no page and helps none until the run ends. */
+      if (n >= laneLimit) {
+        if (pending.length === 0 && pagesRunning === 0 && outstanding === 0) return;
+        await new Promise((done) => setTimeout(done, 250));
+        continue;
+      }
       if (pending.length > 0 && (n === 0 || firstFinal)) {
         await work(n);
         continue;

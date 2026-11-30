@@ -2677,6 +2677,20 @@ function shotsRoute(declarations, options = {}) {
           return new Response("Not found", { status: 404 });
         }
       }
+      const referenceFile = params.get("reference");
+      if (referenceFile) {
+        const named = allScreens(declaration).some(({ screen }) => (screen.references ?? []).some((one) => one.file === referenceFile));
+        const inside = path3.normalize(referenceFile);
+        if (!named || referenceFile.includes("\\") || path3.isAbsolute(inside) || inside.split(path3.sep).includes(".."))
+          return new Response("Not found", { status: 404 });
+        try {
+          const bytes = await fs3.readFile(at(path3.join(EVIDENCE, slug, inside)));
+          const type = /\.png$/i.test(inside) ? "image/png" : /\.webp$/i.test(inside) ? "image/webp" : "image/jpeg";
+          return new Response(new Uint8Array(bytes), { headers: { "content-type": type, "cache-control": "no-cache" } });
+        } catch {
+          return new Response("Not found", { status: 404 });
+        }
+      }
       const coverTheme = params.get("cover");
       if (coverTheme === "dark" || coverTheme === "light") {
         try {

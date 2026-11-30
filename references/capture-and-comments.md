@@ -42,10 +42,10 @@ gated on it stays off). A Vite build (React, Vue or Svelte outside Next) is buil
 `captureFrom: "dev"` is what shows a page that works only on the dev server. `"memory": { "buildHeapMb": 10240 }` starts the build with that
 heap. Without it the build uses node's default, and a build that runs out of memory is built once more with a larger heap
 (half the machine's memory, or twice the heap that failed), in one line naming the setting that makes it the start.
-`"memory": { "serverLimitGb": 12 }` raises the size an app server may reach before a run asks for a restart, for an app whose
-server is simply big. Even without it, a server over its limit is told to restart only when that would make it smaller: one that
-started under 15 minutes ago, or one no more than 1.5 times the size a fresh server of this app reached (kept per port in the
-git-ignored `design-canvas/rounds/server-memory.json`), goes on with a line naming the setting.
+`"memory": { "serverLimitGb": 12 }` sets the size above which an app server is named in one line, for an app whose server is
+simply big; a server's size never stops a run (only a machine short of memory does, after the run opens fewer pages and
+waits), and only a server the run started itself is restarted, when that would make it smaller (sizes kept per port in the
+git-ignored `design-canvas/rounds/server-memory.json`).
 
 `distDir: process.env.CANVAS_BUILD_DIR || ".next"` in the project's next config is what keeps the two builds apart.
 Without it the variable is ignored, the build overwrites `.next`, and it takes down the dev server the reviewer is using.

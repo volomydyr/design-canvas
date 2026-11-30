@@ -100,6 +100,8 @@ const MENU_SURFACES = new Set(["menu", "popover", "list", "listbox", "actionshee
 /** How long one read waits for the app to settle (the tree read twice alike), and how long a page may take to say anything. */
 const SETTLE_MS = 150;
 const FIRST_WORDS_TRIES = 20;
+/** How long every open waits for the --ready target. */
+const READY_SECONDS = 120;
 /**
  * A screen counts as settled once its tree has read alike for `HOLD_MS`: an app often answers a press in steps (a sheet leaves,
  * then after its exit motion the next surface comes up), with a still gap of a few hundred milliseconds between them.
@@ -524,7 +526,9 @@ export async function exploreDevice({
 } = {}) {
   writesGate({ capabilities: adapter?.capabilities ?? {}, settings, root, adapter });
   parseSteps(start, { backend: "device", where: "--start" });
-  const readySteps = [...(ready ? [{ waitFor: ready, seconds: 120 }] : []), ...start];
+  const readySteps = [...(ready ? [{ waitFor: ready, seconds: READY_SECONDS }] : []), ...start];
+  /* Whether the --ready target is still unproved: only the first open falls back from it (`reach`). */
+  let readyPending = Boolean(ready);
   parseSteps(readySteps, { backend: "device", where: "--ready and --start" });
   const skipWords = skip.map((one) => String(one).trim().toLowerCase()).filter(Boolean);
   const skipped = (name) => skipWords.some((one) => titled(name).toLowerCase().startsWith(one));
@@ -559,7 +563,21 @@ export async function exploreDevice({
     const opened = await driver.open({ address: route, fresh });
     if (!opened?.ok) throw new Error(opened?.why ?? `the app did not open ${route}`);
     const all = [...readySteps, ...steps];
-    if (all.length > 0) await runDeviceSteps(driver, all, { dismissals, clock });
+    try {
+      if (all.length > 0) await runDeviceSteps(driver, all, { dismissals, clock });
+    } catch (error) {
+      if (!(readyPending && error?.step === 1 && error?.kind === "missing")) throw error;
+      /* A --ready target that never shows on the first open: the run starts from the screen the app shows, said in one line,
+         rather than exploring nothing; no frame then carries a wait that never ends. */
+      readyPending = false;
+      readySteps.splice(0, 1);
+      const shows = surfaceWords(await read()).map(oneLine).filter(Boolean).slice(0, 3);
+      log(`ready: ${READY_SECONDS}s and --ready ${JSON.stringify(ready)} never showed, so the explorer starts from the screen the app shows (${shows.length > 0 ? shows.map((one) => JSON.stringify(one)).join(", ") : "no words on it"}): ${String(error.message).replace(/^step 1 \([^)]*\): /, "")}`);
+      const rest = [...readySteps, ...steps];
+      if (rest.length > 0) await runDeviceSteps(driver, rest, { dismissals, clock });
+    }
+    /* The ready target met once, it stays a step of every frame and is never fallen back from. */
+    readyPending = false;
     return settle({ want });
   };
   /* States a reload did not bring back (the app keeps its data across a reload): never reloaded for again. */

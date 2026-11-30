@@ -34,8 +34,8 @@
  *                                                      build), whatever is written here; "captureFrom": "dev" is what shows a
  *                                                      page that works only on the dev server
  *     "memory": { "serverLimitGb": 12, "buildHeapMb": 10240 }
- *                                                      for a large app: the size an app server may reach before a run asks for a
- *                                                      restart (6 GB, or a quarter of the memory on a bigger machine, when not
+ *                                                      for a large app: the size above which an app server is named in a
+ *                                                      line (6 GB, or a quarter of the memory on a bigger machine, when not
  *                                                      set; CANVAS_SERVER_LIMIT_GB still wins for one run), and the heap the
  *                                                      canvas's build starts with (node's default when not set; a build that
  *                                                      runs out of memory is built once more with a larger one, and says so)
@@ -490,7 +490,7 @@ function readCaptureKeys(raw, appUrl, fail) {
     if (!isPlainObject(memory)) return say(`"memory" is { "serverLimitGb"?: <gigabytes an app server may hold>, "buildHeapMb"?: <megabytes of heap for the canvas's build> }`);
     for (const key of Object.keys(memory)) if (!keys.includes(key)) return say(`"memory" has an unknown key "${key}". The keys are: ${keys.join(", ")}`);
     if (memory.serverLimitGb !== undefined && !(typeof memory.serverLimitGb === "number" && memory.serverLimitGb > 0 && memory.serverLimitGb <= 1024))
-      return say(`memory "serverLimitGb" is a number of gigabytes, like 12: the size an app server may reach before a run asks for a restart`);
+      return say(`memory "serverLimitGb" is a number of gigabytes, like 12: the size above which an app server is named in a line (a run goes on)`);
     if (memory.buildHeapMb !== undefined && !(Number.isInteger(memory.buildHeapMb) && memory.buildHeapMb >= 1024 && memory.buildHeapMb <= 1024 * 1024))
       return say(`memory "buildHeapMb" is whole megabytes, 1024 or more, like 10240: the heap the canvas's build starts with`);
     out.memory = { ...memory };

@@ -3,11 +3,15 @@
  * preflight's live pass or a capture opens anything (with the dev-server check in `dev-server.mjs`, and at the start of
  * `capture.mjs` and `capture-run.mjs`), so a run that would crawl is one line in a second and not hours of slow frames.
  *
- * Two things make every frame of a run crawl, and neither shows until the run is long under way:
- *   - The server at `appUrl` has grown huge. A `next dev` left running for many hours keeps every route it compiled and can hold
- *     over 10 GB; a fresh one holds a gigabyte or two.
- *   - The machine is swapping hard right now, so every page the browser opens waits on pages read back from swap.
- * Either one stops the run at once, in one line that names the fix.
+ * What makes every frame of a run crawl is a machine short of memory: one swapping hard right now, so every page the browser
+ * opens waits on pages read back from swap, or one at macOS's critical pressure level. That, and only that, stops a run, and
+ * only after it was given room: the caller lowers how many pages it opens at once (`ease`), the check waits `SETTLE_MS`, and
+ * reads the machine again. The stop line says plainly what was short and what was tried.
+ *
+ * The server at `appUrl` is measured and said, never a reason to stop. A dev server grows while it compiles pages (a `next dev`
+ * of a big app passes 6 GB in its first minutes), so a server over its limit is one line, its size and that the run goes on.
+ * The restart advice is kept only for a server the run itself started (`ownServer`), which it can restart safely: it comes back
+ * as `restart`, for the caller to act on, and still never stops the run on its own.
  *
  * How memory is measured. On macOS the resident size (RSS) hides most of it: idle pages are compressed and stop being resident,
  * so a server can show 6 GB resident and hold 10 GB. The figure used is the physical footprint (`footprint`, the same number as
@@ -28,16 +32,15 @@
  * Anything that cannot be measured (another system, a command missing, nothing listening on the port, an address on another
  * host) never stops a run.
  *
- * Limits: the server 6 GB, or a quarter of the memory on a bigger machine; swapping in 300 MB a second. `memory.serverLimitGb` in
- * design-canvas/settings.json sets the server's for a project whose app is simply big (handed over by `loadSettings`), and
- * `CANVAS_SERVER_LIMIT_GB` and `CANVAS_SWAP_RATE_MB` override both for one run.
+ * Limits: the server 6 GB, or a quarter of the memory on a bigger machine (the size past which it is said, not refused);
+ * swapping in 300 MB a second. `memory.serverLimitGb` in design-canvas/settings.json sets the server's for a project whose app
+ * is simply big (handed over by `loadSettings`), and `CANVAS_SERVER_LIMIT_GB` and `CANVAS_SWAP_RATE_MB` override both for one run.
  *
- * A server over its limit stops a run only when a restart would make it smaller (`serverVerdict`). One that started under
- * `FRESH_MS` ago is as small as this app's server gets, so it goes on, with a line naming the setting. The largest size a fresh
- * server reached is kept per port (`design-canvas/rounds/server-memory.json`, git-ignored, this machine's own), and a server no
- * more than `GROWTH` times that size goes on too: it is big because the app is big, and a fresh one would be about as big. Only a
- * server grown well past it, or an old one with nothing known about this app's fresh size, is told to restart. The age is asked
- * (`ps -o etime=`) only of a server over its limit, or when there is a fresh size to keep.
+ * Whether a restart would make the run's own server smaller (`serverVerdict`): one that started under `FRESH_MS` ago is as small
+ * as this app's server gets. The largest size a fresh server reached is kept per port (`design-canvas/rounds/server-memory.json`,
+ * git-ignored, this machine's own), and a server no more than `GROWTH` times that size is big because the app is big. Only a
+ * server grown well past it, or an old one with nothing known about this app's fresh size, is one a restart helps. The age is
+ * asked (`ps -o etime=`) only of a server over its limit, or when there is a fresh size to keep.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
@@ -388,8 +391,8 @@ export function serverVerdict({ bytes, limit, ageMs = null, freshBytes = null })
   return { verdict: "grown", restartHelps: true };
 }
 
-/** The limit to write for a server this size, in whole gigabytes, with room for it to grow. */
-const roomyLimitGb = (bytes) => Math.ceil((bytes * GROWTH) / GB);
+/** How long a machine short of memory is given, after the caller lowered what it opens at once, before the run stops. */
+export const SETTLE_MS = 15_000;
 
 /** A machine that cannot serve a run now: in critical pressure, or reading pages back from swap past the limit. */
 const thrashing = (machine, limits) => machine.level === "critical" || (machine.swapIn !== null && machine.swapIn >= limits.swapIn);
@@ -400,45 +403,44 @@ export const stopClause = ({ stop, server }) => `stop it (\`kill ${stop.pid}\`${
 /** The fix when the caller has nothing more specific: stop the server and start it again. */
 const restartFix = (found) => `${stopClause(found)} and start it again`;
 
-function serverLine(appUrl, server, limits, fix) {
+/** The advice for the run's own server grown well past a fresh one: a restart gives the memory back. Never a stop on its own. */
+function restartLine(appUrl, server, limits, fix) {
   const holds = server.pids.length > 1 ? ` and ${server.pids.length - 1} process(es) under it, together` : ", which holds";
   const how = server.how === "rss" ? " (resident size, which leaves out compressed memory)" : "";
   const past = server.freshBytes ? ` and well past the ${gb(server.freshBytes)} a fresh server of this app holds` : "";
   return (
     `${appUrl} is served by pid ${server.pid} (\`${server.label}\`)${holds} ${gb(server.bytes)} of memory${how}, over the ` +
-    `${limitGb(limits.server)} limit${past}, so every page would load at a crawl: ${fix({ stop: server.stop, server })}, then run again.`
+    `${limitGb(limits.server)} limit${past}; a restart would give it back: ${fix({ stop: server.stop, server })}.`
   );
 }
 
-/** How long ago, in words: "40 seconds", "3 minutes". */
-const ago = (ms) => (ms < 90_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minutes`);
-
-/** A server over its limit that a restart would not make smaller, said with the setting that makes its size the limit. */
-function overButKept(server, limits, verdict) {
-  const why =
-    verdict === "fresh"
-      ? `but it started ${ago(server.ageMs)} ago, so a restart would not make it smaller`
-      : `but a fresh server of this app held ${gb(server.freshBytes)}, so a restart would not make it much smaller`;
+/** A server over its limit: its size, said once, and that the run goes on. A dev server grows while it compiles pages. */
+function bigServerLine(server, limits) {
   return (
-    `the server at :${server.port} holds ${gb(server.bytes)}${server.how === "rss" ? " resident" : ""}, over the ${limitGb(limits.server)} limit, ${why} ` +
-    `("memory": { "serverLimitGb": ${roomyLimitGb(server.bytes)} } in design-canvas/settings.json makes a server this size the limit)`
+    `the server at :${server.port} holds ${gb(server.bytes)}${server.how === "rss" ? " resident" : ""}, over ${limitGb(limits.server)}, ` +
+    `as a dev server grows while it compiles pages; the run goes on, and stops for memory only if this Mac runs short`
   );
 }
 
-function machineLine(machine, holders) {
+/** What the machine is short of, in a few words: "under critical memory pressure, swapping in 450 MB/s, 20.5 GB of swap in use". */
+function shortOf(machine) {
   const swap = machine.swap !== null ? `${gb(machine.swap)} of swap in use` : null;
   const swapping = machine.swapIn !== null ? `swapping in ${rate(machine.swapIn)}` : null;
-  const state =
-    machine.swapIn !== null && machine.level !== "critical"
-      ? `this machine is ${swapping}${[swap, machine.level && `memory pressure ${machine.level}`].filter(Boolean).map((one) => `, ${one}`).join("")}`
-      : `this machine is under critical memory pressure${[swapping, swap].filter(Boolean).map((one) => `, ${one}`).join("")}`;
+  return machine.swapIn !== null && machine.level !== "critical"
+    ? [swapping, swap, machine.level && `memory pressure ${machine.level}`].filter(Boolean).join(", ")
+    : ["under critical memory pressure", swapping, swap].filter(Boolean).join(", ");
+}
+
+/** The stop: what was short, what was tried, and who holds the memory. */
+function machineLine(machine, holders, { eased, settleMs }) {
+  const tried = `${eased ? `${eased} and ` : ""}a ${Math.round(settleMs / 1000)} second wait did not ease it`;
   const biggest = holders.length > 0 ? `, biggest first: ${holders.join(", ")};` : ",";
-  return `${state}, so every page would load at a crawl: quit what is not needed${biggest} then run again.`;
+  return `this Mac is short of memory (${shortOf(machine)}), and ${tried}, so every page would load at a crawl: quit what is not needed${biggest} then run again.`;
 }
 
 function passLine(server, machine, limits, ms) {
   const parts = [];
-  if (server?.kept) parts.push(overButKept(server, limits, server.kept));
+  if (server?.kept) parts.push(bigServerLine(server, limits));
   else if (server?.bytes !== undefined)
     parts.push(`the server at :${server.port} holds ${gb(server.bytes)}${server.how === "rss" ? " resident" : ""} (limit ${limitGb(limits.server)})`);
   else if (server) parts.push(`the server is not measured (${server.why})`);
@@ -452,12 +454,18 @@ function passLine(server, machine, limits, ms) {
 }
 
 /**
- * The check: `{ problem, line, server, machine, limits }`. `problem` is the one line that stops the run, else null; `line` is
- * what was measured, printed by a run that goes on. `appUrl` null measures the machine only (a run that serves its own build, or
- * photographs a native app). `fix({ stop, server })` names how this tool's server is restarted. The machine is read over a
- * window of `windowMs`, while the server is measured; a reading over the line is taken again over a second window.
- * `serverLimitGb` and `baselineFile` are the project's (`useProjectMemory`) unless given; a server over its limit stops the run
- * only when a restart would make it smaller (`serverVerdict`). The server's record carries `ageMs` and `freshBytes` when read.
+ * The check: `{ problem, line, server, machine, limits, serverNote, restart, relief }`. `problem` is the one line that stops the
+ * run, else null: only a machine short of memory stops one. `line` is what was measured, printed by a run that goes on.
+ * `serverNote` is the line for a server over its limit (also inside `line`), for a caller that says it once mid-run. `restart` is
+ * the restart advice, given only for the run's own server (`ownServer`) grown past what a fresh one holds, else null. `relief`
+ * says what eased a machine that was short, else null.
+ *
+ * `appUrl` null measures the machine only (a run that serves its own build, or photographs a native app). `fix({ stop, server })`
+ * names how this tool's server is restarted. The machine is read over a window of `windowMs` while the server is measured; a
+ * reading over the line is taken again over a second window; when that one is over too, `ease(machine)` is called (the caller
+ * opens fewer pages at once and says so, or returns null when it has nothing left to lower), the check waits `settleMs`, and only
+ * a machine still short after that stops the run. `serverLimitGb` and `baselineFile` are the project's (`useProjectMemory`)
+ * unless given. The server's record carries `ageMs` and `freshBytes` when read.
  */
 export async function checkAppHealth({
   appUrl = null,
@@ -465,6 +473,9 @@ export async function checkAppHealth({
   reader = systemReader(),
   env = process.env,
   windowMs = 500,
+  settleMs = SETTLE_MS,
+  ownServer = false,
+  ease = null,
   serverLimitGb = project.serverLimitGb,
   baselineFile = project.baselineFile,
 } = {}) {
@@ -473,24 +484,39 @@ export async function checkAppHealth({
     const [server, first] = await Promise.all([appUrl ? measureServer(appUrl, reader) : null, measureMachine(reader, { windowMs })]);
     let machine = first;
     const limits = limitsFrom(env, machine.ram, serverLimitGb);
+    let restart = null;
     if (server?.bytes !== undefined && (server.bytes > limits.server || baselineFile)) {
       server.ageMs = await serverAge(server.pid, reader).catch(() => null);
       if (server.ageMs !== null && server.ageMs <= FRESH_MS) keepFreshSize(baselineFile, server.port, server.bytes);
       server.freshBytes = freshSizeOf(baselineFile, server.port);
       const { verdict, restartHelps } = serverVerdict({ bytes: server.bytes, limit: limits.server, ageMs: server.ageMs, freshBytes: server.freshBytes });
-      /* A huge server is named first: it is usually what fills the machine, and restarting it is the fix for both. */
-      if (restartHelps) return { problem: serverLine(appUrl, server, limits, fix), line: null, server, machine, limits };
       if (verdict !== "under") server.kept = verdict;
+      if (restartHelps && ownServer) restart = restartLine(appUrl, server, limits, fix);
     }
+    const serverNote = server?.kept ? bigServerLine(server, limits) : null;
+    const twice = async () => {
+      const one = await measureMachine(reader, { windowMs });
+      /* Swapping comes in bursts of a second or two while the machine works normally: only a second window over the line right
+         after the first counts. */
+      return thrashing(one, limits) ? measureMachine(reader, { windowMs }) : one;
+    };
+    let relief = null;
     if (thrashing(machine, limits)) {
-      /* Swapping comes in bursts of a second or two while the machine works normally: only a second window over the line
-         right after the first stops a run. */
       machine = await measureMachine(reader, { windowMs });
-      if (thrashing(machine, limits)) return { problem: machineLine(machine, await biggestHolders(reader)), line: null, server, machine, limits };
+      if (thrashing(machine, limits)) {
+        const before = machine;
+        const eased = ease ? await Promise.resolve(ease(machine)).catch(() => null) : null;
+        await reader.wait(settleMs);
+        machine = await twice();
+        if (thrashing(machine, limits))
+          return { problem: machineLine(machine, await biggestHolders(reader), { eased, settleMs }), line: null, server, machine, limits, serverNote, restart, relief };
+        relief = `this Mac was short of memory (${shortOf(before)}); ${eased ? `${eased}, ` : ""}after a ${Math.round(settleMs / 1000)} second wait it eased, and the run goes on`;
+      }
     }
-    return { problem: null, line: passLine(server, machine, limits, performance.now() - started), server, machine, limits };
+    const line = passLine(server, machine, limits, performance.now() - started);
+    return { problem: null, line: relief ? `${line}; ${relief}` : line, server, machine, limits, serverNote, restart, relief };
   } catch (error) {
     /* A check that cannot read the system never stops a run. */
-    return { problem: null, line: `memory: not measured (${String(error?.message ?? error).split("\n")[0]})` };
+    return { problem: null, line: `memory: not measured (${String(error?.message ?? error).split("\n")[0]})`, serverNote: null, restart: null, relief: null };
   }
 }

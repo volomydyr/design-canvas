@@ -3,7 +3,7 @@
  * design-canvas — an exploration round in one command, from the question map to the link.
  *
  *   node <skill>/tool/snap.mjs --explore <slug>             (this file; snap passes the flag on)
- *   node <skill>/tool/explore-round.mjs --canvas <slug> [--url <app>] [--build] [--all] [--replace] [--device <udid | AVD name>]
+ *   node <skill>/tool/explore-round.mjs --canvas <slug> [--url <app>] [--build] [--all] [--only <frame ids>] [--replace] [--device <udid | AVD name>]
  *     [--drain <comment ids> --shown-on <id>:<frame>[+<frame>],...]
  *
  * Everything mechanical, in order, with nobody choosing anything:
@@ -58,6 +58,8 @@ import { closingNoteLines, commentsFileFor, parseShownOn } from "./comment-integ
 import { splitForLook, whatToOpen } from "./opened-pictures.mjs";
 import { checkDevServer } from "./dev-server.mjs";
 import { undrainedIn } from "./reminders.mjs";
+import { attachReferences } from "../core/reference-pictures.mjs";
+import { readDirections } from "./directions.mjs";
 import { asking, carried } from "../core/note-state.mjs";
 import { directionKind } from "./direction-kind.mjs";
 import { acceptSeen, roundStateFile, seenFile, seenProblems, questionViewport } from "./explore-map.mjs";
@@ -72,6 +74,7 @@ import { passedSystemCheck, recordSystemCheck, systemBuiltAt, systemLater } from
 import { clearStarter, platformName, prepareApp, projectAdapter, runPlan } from "./snap.mjs";
 import { removedControls } from "./visual-delta.mjs";
 import { readRun } from "./capture-gates.mjs";
+import { isToolFault, leftOutLine, onlyToolFaults, readRefused, refusedFrames, retakeLine, toolFaultFrames, writeRefused } from "./round-retake.mjs";
 import { CAUSE_PREFIX, DEV_ONLY_PREFIX } from "./capture-breaker.mjs";
 import { deviceKindOf } from "./device/index.mjs";
 import { captureBegan, JOIN_EXIT, readAgent, reportRun } from "./agent-status.mjs";
@@ -260,7 +263,13 @@ const lintAt = Date.now();
 say("checking every option against the product's parts");
 const lint = await lintCanvas({ root: ROOT, canvasDir: CANVAS_DIR, slug, map, adapter: mapAdapter });
 timings.push(["checking the options", Date.now() - lintAt]);
-if (lint.problems.length) fail(lint.problems);
+/* A refusal that is not about the option's code (today's screen did not open for the check) leaves that option's frames out of the
+   round, said in one line; any other refusal stops the round as before. */
+const lintToolFaults = lint.problems.filter((line) => isToolFault(line));
+{
+  const own = lint.problems.filter((line) => !isToolFault(line));
+  if (own.length) fail(own);
+}
 /* A first round's directions were looked at beside the reference pictures they were built after (beside.mjs): each needs its
    beside pictures, newer than its files, on the pages whose plans name reference pictures. Later rounds follow the reviewer's verdicts. */
 if (!explorationBuilt(CANVAS_DIR, slug, map, mapAdapter.option)) {
@@ -314,7 +323,13 @@ if (lint.waiting.length) say(`not built in this round, no option files yet: ${li
   if (missing.length) fail(missing);
 }
 const compares = showsToday;
-const { explorations, reference } = roundFrames({ slug, map, built, options: lint.options, native, capabilities: mapAdapter.capabilities, devices, rel, sticky: stickyOf });
+const { explorations, reference, frameOf } = roundFrames({ slug, map, built, options: lint.options, native, capabilities: mapAdapter.capabilities, devices, rel, sticky: stickyOf });
+/* Each option's reference pictures from its plan, drawn above its frame on the Exploration tab. */
+{
+  const directions = readDirections(CANVAS_DIR, slug).directions ?? [];
+  const { skipped } = attachReferences({ map, explorations, frameOf, evidenceDir: path.join(CANVAS_DIR, "evidence", slug), directions });
+  for (const line of skipped) say(`reference not drawn: ${line}`);
+}
 /* On a canvas written by hand, every frame names the map's size: the canvas's own size is for its own screens. */
 const sized = (group) => (intoHandCanvas ? { ...group, screens: group.screens.map((screen) => (screen.viewport ? screen : { ...screen, viewport })) } : group);
 const generatedDir = path.join(CANVAS_DIR, "generated");
@@ -500,18 +515,60 @@ const captureOutputs = [];
    to them (`--within`), so on a canvas the exploration joined, the canvas's grouped screens and flows are never retaken here, and
    their failed frames stay owed to the canvas's own run (round.mjs, snap.mjs). */
 const declared = new Set([...explorations.flatMap((one) => one.screens.map((screen) => screen.id)), ...reference.screens.map((screen) => screen.id)]);
+/* The frames this round goes on without, with their refusal's own words: an option the check could not judge, then any frame the
+   capture refused for a reason that is not the option's code. */
+const leftOut = new Map();
+const leftOutOptions = [];
+/** A check line about a frame or an option this round went on without. */
+const aboutLeftOut = (line) =>
+  [...leftOut.keys()].some((id) => new RegExp(`(^|[^\\w-])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(line)) ||
+  leftOutOptions.some((one) => line.startsWith(`${one.question}: option ${one.option} `) || line.includes(`/${one.question}/${one.option}.`));
+{
+  const frames = roundScreens.map((screen) => ({ id: screen.id, label: screen.label, source: Array.isArray(screen.source) ? screen.source : screen.source ? [screen.source] : [] }));
+  for (const line of lintToolFaults) {
+    const ids = refusedFrames([line], frames);
+    for (const id of ids) if (!leftOut.has(id)) leftOut.set(id, line);
+    /* An option the check could not place has no frame yet: it is left out by its question and file name. */
+    const named = /\/explore\/[^/\s]+\/([^/\s]+)\/([^/\s:]+)\.\w+/.exec(line);
+    if (named) leftOutOptions.push({ question: named[1], option: named[2] });
+    if (named && ids.length === 0 && !leftOut.has(`${named[1]}-${named[2]}`)) leftOut.set(`${named[1]}-${named[2]}`, line);
+    /* Today's screen the check could not reach is the question's own Today frame too: it opens the same screen with the same steps. */
+    const question = /\/explore\/[^/\s]+\/([^/\s]+)\/[^/\s:]+\.\w+/.exec(line)?.[1];
+    for (const screen of reference.screens) if (question && screen.id === `${question}-today` && !leftOut.has(screen.id)) leftOut.set(screen.id, line);
+  }
+  for (const id of leftOut.keys()) declared.delete(id);
+  /* Nothing of the exploration left to photograph: the round has nothing to go on with. */
+  if (leftOut.size > 0 && !explorations.some((one) => one.screens.some((screen) => declared.has(screen.id)))) fail(lintToolFaults);
+}
 const within = ["--within", [...declared].join(",")];
+/* `--only <ids>`: frames of this round taken again by name, whatever changed (a picture that is wrong while its files are not). */
+const namedOnly = (argOf("only") ?? "").split(",").map((one) => one.trim()).filter(Boolean);
+{
+  const unknown = namedOnly.filter((id) => !declared.has(id));
+  if (unknown.length > 0) fail([`--only names frames this round does not have: ${unknown.join(", ")}; its frames: ${[...declared].join(", ")}`]);
+}
 /* The last checkpoint before the capture; from here on a comment sent meanwhile is taken right after the round. */
 await joinLate();
 captureBegan(CANVAS_DIR, slug);
 /* Frames that failed last time go first, alone (the capture takes them first too, capture-gates.mjs): the round retakes them by
    name before the whole canvas, and stops on them if they still fail, rather than leave a canvas that is half the old round. */
+/* So are the frames the last round refused (`round-retake.mjs`), whose files may not have changed (a look's stylesheet, a fault of
+   the capture), and the frames named with --only: each is taken again by name, and every other frame only when its files changed. */
 if (!native) {
-  const owed = readRun(CANVAS_DIR, slug).failed.filter((id) => declared.has(id));
+  const failedBefore = readRun(CANVAS_DIR, slug).failed.filter((id) => declared.has(id));
+  /* With --all every frame is taken anyway: only the failed ones still go first, alone. */
+  const refusedBefore = everything ? [] : readRefused(CANVAS_DIR, slug).filter((id) => declared.has(id));
+  const named = everything ? [] : namedOnly;
+  const owed = [...new Set([...named, ...failedBefore, ...refusedBefore])];
+  const line = retakeLine({ refused: refusedBefore, failed: failedBefore, named });
+  if (line) say(line);
   if (owed.length > 0) {
-    const retaken = await step(`capturing first the ${owed.length} frame(s) that failed last time`, tool("capture.mjs"), ["--canvas", slug, "--url", app.base, "--no-warm", "--lanes", "4", "--only", owed.join(","), ...within], { must: false });
+    const retaken = await step(`capturing first the ${owed.length} frame(s) taken again by name`, tool("capture.mjs"), ["--canvas", slug, "--url", app.base, "--no-warm", "--lanes", "4", "--only", owed.join(","), ...within], { must: false });
     captureOutputs.push(retaken.output);
-    if (retaken.status !== 0) fail([`the frames that failed last time still fail (${owed.join(", ")}); their lines are above`]);
+    if (retaken.status !== 0) {
+      if (!onlyToolFaults(retaken.output, [CAUSE_PREFIX, DEV_ONLY_PREFIX])) fail([`the frames taken again by name still fail (${owed.join(", ")}); their lines are above`]);
+      for (const [id, words] of toolFaultFrames(retaken.output)) leftOut.set(id, words);
+    }
   }
 }
 const capture = native
@@ -520,6 +577,11 @@ const capture = native
     : await step(`capturing ${simDue.length} frame(s) ${plan.kind === "device" ? "on the device" : "in the simulator"}`, tool(plan.capture), ["--canvas", slug, "--only", simDue.join(","), ...deviceArgs], { must: false })
   : await step(everything ? "capturing every frame of the exploration" : "capturing the exploration's frames that changed", tool("capture.mjs"), ["--canvas", slug, "--url", app.base, "--no-warm", "--lanes", has("build") ? "8" : "6", ...(everything ? ["--all"] : []), ...within], { must: false });
 captureOutputs.push(capture.output);
+/* A capture whose every failure is a tool fault delivered the rest: the round goes on without those frames. */
+const captureOk = capture.status === 0 || (!native && onlyToolFaults(capture.output, [CAUSE_PREFIX, DEV_ONLY_PREFIX]));
+if (!native) for (const [id, words] of toolFaultFrames(capture.output)) leftOut.set(id, words);
+for (const id of leftOut.keys()) declared.delete(id);
+if (leftOut.size > 0) say(leftOutLine(leftOut));
 /* A first visit to an option page can photograph before its pictures arrive (the dev server sizes each image once): the frames
    with images still empty are shot once more, alone. */
 if (!native) {
@@ -562,14 +624,14 @@ let drained = null;
 /* The notes that wait for a look at their new pictures (`splitForLook`): marked by the agent after opening them. */
 let look = null;
 if (drainIds.length > 0) {
-  if (capture.status !== 0) say(`not marking ${drainIds.join(", ")} worked: the capture reported problems, so the work is not on the canvas yet`);
+  if (!captureOk) say(`not marking ${drainIds.join(", ")} worked: the capture reported problems, so the work is not on the canvas yet`);
   else {
     look = await splitForLook({ root: ROOT, canvasDir: CANVAS_DIR, slug, ids: drainIds, shownOn: parseShownOn(shownOnArg) });
     if (look.waiting.length > 0) say(`${look.waiting.join(", ")} wait for a look at their new pictures: the last line says what to open and how to mark them`);
     if (look.now.length > 0)
       drained = await step("marking the worked comments", tool("drain.mjs"), ["--canvas", slug, "--ids", look.now.join(","), ...(look.shownNow ? ["--shown-on", look.shownNow] : [])], { must: false });
   }
-} else if (capture.status === 0) {
+} else if (captureOk) {
   /* The oracle fails on exactly this pair (recaptured, never marked worked), so it is said before it costs a check. */
   try {
     const undrained = undrainedIn(carried(JSON.parse(readFileSync(commentsFileFor(CANVAS_DIR, slug) ?? "", "utf8")).comments).filter((one) => !asking(one)));
@@ -585,7 +647,7 @@ if (drainIds.length > 0) {
 const waiting = Boolean(look?.waiting.length);
 const check = waiting
   ? { status: 0, output: "" }
-  : await step("checking the canvas", tool("check-canvas.mjs"), ["--canvas", slug, ...(app.base ? ["--url", app.base] : []), ...(plan.openLater ? ["--live-later"] : []), ...deviceArgs, ...within], { must: false });
+  : await step("checking the canvas", tool("check-canvas.mjs"), ["--canvas", slug, ...(app.base ? ["--url", app.base] : []), ...(plan.openLater ? ["--live-later"] : []), ...deviceArgs, "--within", [...declared].join(",")], { must: false });
 /* The check's verdict line: its last `PASS` or `FAIL` line, whatever it printed after it. */
 const checkVerdict = waiting ? "not run yet" : (check.output.split("\n").map((line) => line.trim()).findLast((line) => /^(PASS|FAIL)\b/.test(line)) ?? `exit ${check.status}`);
 /* Every failure the check names, under its "FAILURE(S):" heading. */
@@ -596,13 +658,15 @@ const checkFailures = (() => {
 })();
 /* Frames owed to the other fold are not failures: a check whose every failure is such a line passed all the rest. */
 const checkOwesFolds = check.status !== 0 && checkFailures.length > 0 && checkFailures.every((line) => FOLD_NEXT.test(line));
+/* A check whose every other failure is about the frames this round went on without passed the rest. */
+const checkOnlyLeftOut = check.status !== 0 && leftOut.size > 0 && checkFailures.length > 0 && checkFailures.some((line) => aboutLeftOut(line)) && checkFailures.every((line) => FOLD_NEXT.test(line) || aboutLeftOut(line));
 const owed = owedLine ?? (checkOwesFolds ? checkFailures.join("; ") : null);
 
 /* ---- 9b. the options' pages read, on a web app whose option check reads no page (React, Vue, Svelte, Next): today's screen and
    each option's first state opened on the running app, and judged as a plain app's options are judged before their capture: the
    structure, the visual world for the exploration's kind, and the faults (visual-world.mjs). */
 const pageLines = [];
-if (!native && app.base && capture.status === 0 && !lint.options.some((option) => option.world)) {
+if (!native && app.base && captureOk && !lint.options.some((option) => option.world)) {
   const { judgeOptions, todayPart } = await import("./visual-world.mjs");
   const frames = [];
   const asked = [];
@@ -674,14 +738,15 @@ if (!native && app.base && capture.status === 0 && !lint.options.some((option) =
   }
 }
 /* ---- 9c. the craft check (craft-check.mjs) on every option's first-state frame, opened as the capture opened it and measured as
-   drawn. Its refusals (only the broken things: cut words, the screen's edge, emoji, empty pictures, a direction that did not apply)
-   fail the round like the page lines above; its notes (contrast, type sizes, edges, spacing, radii, Impeccable, what a person
-   presses) are said and fail nothing. In a process of its own, as the page reading is. */
-if (!native && app.base && capture.status === 0) {
+   drawn, under --quality. Its refusals fail the round like the page lines above: the broken things (cut words, the screen's edge,
+   emoji, empty pictures, a direction that did not apply), and AA contrast (4.5:1 for all text, 3:1 for icons), gradient text,
+   gradients the direction's references never name, and more than two typefaces. Its other notes (type sizes, edges, spacing, radii,
+   Impeccable, what a person presses) are said and fail nothing. In a process of its own, as the page reading is. */
+if (!native && app.base && captureOk) {
   const { craftLinesOf } = await import("./craft-check.mjs");
   const frames = explorations
     .flatMap((one) => one.screens)
-    .filter((screen) => !screen.context && !screen.under && typeof screen.route === "string")
+    .filter((screen) => !screen.context && !screen.under && typeof screen.route === "string" && !leftOut.has(screen.id))
     .map((screen) => ({ id: screen.id, label: screen.label, route: screen.route, steps: screen.steps ?? [], viewport: screen.viewport ?? viewport, device: screen.device }));
   if (frames.length > 0) {
     const at = Date.now();
@@ -689,7 +754,7 @@ if (!native && app.base && capture.status === 0) {
     const io = path.join(CANVAS_DIR, "rounds", slug, "craft");
     mkdirSync(io, { recursive: true });
     writeFileSync(path.join(io, "in.json"), JSON.stringify({ base: app.base, frames, settings, root: ROOT, canvasDir: CANVAS_DIR, slug, runtime: true }));
-    const craft = spawnSync(process.execPath, [tool("craft-check.mjs"), "--frames", path.join(io, "in.json"), path.join(io, "out.json"), "--project", ROOT], { cwd: ROOT, encoding: "utf8", timeout: 600_000 });
+    const craft = spawnSync(process.execPath, [tool("craft-check.mjs"), "--frames", path.join(io, "in.json"), path.join(io, "out.json"), "--project", ROOT, "--quality"], { cwd: ROOT, encoding: "utf8", timeout: 600_000 });
     let results = null;
     try {
       results = JSON.parse(readFileSync(path.join(io, "out.json"), "utf8"));
@@ -708,7 +773,7 @@ app.stop();
 
 /* ---- 9d. every frame shows its whole page: the capture recorded how tall each page is (`pageH`), and a picture shorter than its
    page, on a question that did not ask for the first screen only, fails the round with one line per frame. */
-if (!native && capture.status === 0) {
+if (!native && captureOk) {
   let shots = [];
   try {
     shots = JSON.parse(readFileSync(path.join(CANVAS_DIR, "shots", slug, "manifest.json"), "utf8")).shots ?? [];
@@ -724,7 +789,7 @@ if (!native && capture.status === 0) {
  * nothing was photographed.
  */
 async function writeSheets() {
-  if (capture.status !== 0) return null;
+  if (!captureOk) return null;
   let shots = [];
   try {
     shots = JSON.parse(readFileSync(path.join(CANVAS_DIR, "shots", slug, "manifest.json"), "utf8")).shots ?? [];
@@ -799,14 +864,14 @@ for (const option of lint.options) {
 }
 const problems = [
   /* A capture that stopped on one cause says it, and when the page works only in development, in lines of their own. */
-  ...(capture.status === 0 ? [] : capture.output.split("\n").filter((line) => line.trim().startsWith(CAUSE_PREFIX) || line.trim().startsWith(DEV_ONLY_PREFIX))),
-  ...(capture.status === 0 ? [] : capture.output.split("\n").filter((line) => /^FAIL|^- /.test(line.trim())).slice(0, 20)),
+  ...(captureOk ? [] : capture.output.split("\n").filter((line) => line.trim().startsWith(CAUSE_PREFIX) || line.trim().startsWith(DEV_ONLY_PREFIX))),
+  ...(captureOk ? [] : capture.output.split("\n").filter((line) => /^FAIL|^- /.test(line.trim())).slice(0, 20)),
   ...(preflight.status === 0 ? [] : preflightFixLines(preflight.output).slice(0, 20)),
   ...(drained && drained.status !== 0 ? drained.output.split("\n").filter((line) => /^\s+c\d+: |^not in the file|^drained \d+ of/.test(line)).map((line) => `from the drain: ${line.trim()}`) : []),
-  ...(drainIds.length > 0 && capture.status !== 0 ? [`not marked worked, the capture failed: ${drainIds.join(", ")}`] : []),
+  ...(drainIds.length > 0 && !captureOk ? [`not marked worked, the capture failed: ${drainIds.join(", ")}`] : []),
   ...(systemCheck && !systemCheck.ok ? systemCheck.failures.map((line) => `from the Design System check: ${line}`) : []),
   /* Every failure the check names, but the frames owed to the other fold, which the last line names. */
-  ...checkFailures.filter((line) => !FOLD_NEXT.test(line)).map((line) => `from the check: ${line}`),
+  ...checkFailures.filter((line) => !FOLD_NEXT.test(line) && !aboutLeftOut(line)).map((line) => `from the check: ${line}`),
   ...pageLines,
 ];
 if (problems.length) {
@@ -836,7 +901,14 @@ recordRoundTime(CANVAS_DIR, slug, {
 /* The check proved the exploration's own frames (`--within`); on a canvas the exploration joined, its other screens are not
    rechecked here, and the last line says so with the command that checks them. */
 const othersUnchecked = intoHandCanvas && !waiting ? `; the canvas's other screens were not rechecked in this run: ${toolCommand("check-canvas.mjs")} --canvas ${slug} checks them` : "";
-const failed = capture.status !== 0 || preflight.status !== 0 || (check.status !== 0 && !checkOwesFolds) || Boolean(drained && drained.status !== 0) || Boolean(systemCheck && !systemCheck.ok) || pageLines.length > 0;
+const failed = !captureOk || preflight.status !== 0 || (check.status !== 0 && !checkOwesFolds && !checkOnlyLeftOut) || Boolean(drained && drained.status !== 0) || Boolean(systemCheck && !systemCheck.ok) || pageLines.length > 0;
+/* The frames this round refused, taken again by name in the next round whether or not their files change (`round-retake.mjs`). */
+if (!native) {
+  const roundOwn = [...reference.screens, ...explorations.flatMap((one) => one.screens)].map((screen) => ({ id: screen.id, label: screen.label, source: Array.isArray(screen.source) ? screen.source : screen.source ? [screen.source] : [] }));
+  const refusedNow = [...new Set([...(failed ? refusedFrames(problems, roundOwn) : []), ...leftOut.keys()])];
+  writeRefused(CANVAS_DIR, slug, refusedNow);
+  if (refusedNow.length > 0) console.log(`\nthe next round takes again by name the ${refusedNow.length} frame(s) refused here (${refusedNow.join(", ")}), and other frames only when their files change`);
+}
 /* ---- 10. the sheets: per screen, today beside every option at one scale; the round is ready once what a person sees first and how
    each structure differs from today is written from them (`seenProblems` in explore-map.mjs, `--seen`). */
 const sheetState = await writeSheets();
@@ -853,6 +925,8 @@ if (sheetState) {
   const clock = clockLine({ canvasDir: CANVAS_DIR, slug });
   if (clock) console.log(`\n${clock}`);
 }
+/* Said whatever the round's end, so the frames it went on without reach the reviewer. */
+if (leftOut.size > 0) console.log(`\n${leftOutLine(leftOut)}`);
 if (unseen.length) {
   console.log(`\nwhat you saw is not written yet:`);
   for (const one of unseen) console.log(`  - ${one}`);
@@ -880,6 +954,6 @@ else {
   if (handed?.error) say(`comments were sent during this round, but their prompt cannot be built (${handed.error}): the waiter takes them`);
   if (handed?.text) console.log(`\n${handed.text}\n`);
   /* A failed round still names the frames the other fold owes, so the run on the other phone is not forgotten once the cause is fixed. */
-  console.log(`${failed ? "ROUND FAIL" : "ROUND READY FOR REVIEW"} (check: ${checkVerdict}${othersUnchecked})${failed && owed ? `. Once fixed: ${owed}` : ""}`);
+  console.log(`${failed ? "ROUND FAIL" : "ROUND READY FOR REVIEW"} (check: ${checkOnlyLeftOut ? "every frame passed but the ones left out" : checkVerdict}${othersUnchecked})${failed && owed ? `. Once fixed: ${owed}` : ""}`);
 }
 process.exit(failed ? 1 : waiting || owed ? 3 : 0);

@@ -583,7 +583,8 @@ export function CanvasFrame({
   openPin: string | null;
   onOpenPin: (id: string | null) => void;
 }) {
-  const optionNumber = explore?.option;
+  /* A section per option already names the option in its heading, so its frames carry no number of their own. */
+  const optionNumber = screen.byOption ? undefined : explore?.option;
   const evidence = explore ? screen.evidence : undefined;
   const { sticky, marks, stickyOn } = explore ? screen : ({} as Partial<CanvasScreen>);
   const imageRef = useRef<HTMLImageElement | null>(null);

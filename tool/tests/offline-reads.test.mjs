@@ -16,6 +16,7 @@
  *     press fetches a rate from a bank host and falls back to a CDN host, which opens a socket to a third host and posts to the bank
  */
 import assert from "node:assert/strict";
+import dns from "node:dns";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -36,6 +37,16 @@ const { applyNetwork, mergeNetwork, parseNetwork } = network;
    leaves the machine, not a missing name. */
 const allowReads = (lists) => network.allowReads?.(lists);
 const readVerdict = (...args) => network.readVerdict(...args);
+
+/* The tool fetches a page's files from other hosts itself (`servePart` in outside-reads.mjs): it resolves the test hosts in this
+   process as the browser does by its host rules, so a network whose resolver answers unknown names with an address of its own
+   does not stand in for them. */
+const lookup = dns.promises.lookup;
+dns.promises.lookup = (host, options) => {
+  if (!/\.example\.test$/i.test(host)) return lookup.call(dns.promises, host, options);
+  const one = { address: "127.0.0.1", family: 4 };
+  return Promise.resolve(options?.all ? (options.family === 6 ? [] : [one]) : one);
+};
 
 const request = (url, type = "fetch", method = "GET") => ({ url: () => url, resourceType: () => type, method: () => method });
 

@@ -93,3 +93,18 @@ test("a proof by exploring is kept by the next check of the same kind, and redon
   assert.deepEqual(chooseLive({ ...args, how }).visit, []);
   assert.deepEqual(chooseLive({ ...args, how: "v3 camera clip 0123456789ab" }).visit.map((one) => one.id), ["all-time"]);
 });
+
+test("an adopted picture whose stamp changed only by the arrows of a screen shown again is still the explorer's", () => {
+  const screen = frame();
+  const files = { product: { "public/app.js": "aa" }, sources: { "public/app.js": "aa" }, slotless: {} };
+  const explorerEntry = { ...entry, stamp: { ...files, decl: "explorer-decl" } };
+  const adopted = { screenId: screen.id, ...explorerEntry, stamp: { ...files, decl: "with-repeats-arrows" } };
+  const context = (over) => contextFor(screen, { hand: { base: APP, entry: explorerEntry }, shot: adopted, ...over });
+  assert.equal(exploredMiss(screen, context({ ownArrowsDecl: "explorer-decl" })), null);
+  /* Anything else in the declaration changed: the frame with the explorer's arrows no longer stamps as the explorer's. */
+  assert.match(exploredMiss(screen, context({ ownArrowsDecl: "another-decl" })), /picture is not the explorer's/);
+  assert.match(exploredMiss(screen, context({})), /picture is not the explorer's/);
+  /* The app's files changed since the explorer's picture. */
+  const newer = { ...adopted, stamp: { ...adopted.stamp, product: { "public/app.js": "bb" } } };
+  assert.match(exploredMiss(screen, context({ shot: newer, ownArrowsDecl: "explorer-decl" })), /picture is not the explorer's/);
+});

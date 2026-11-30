@@ -33,7 +33,8 @@
  *   open           every Open button lands on its frame's screen: no Open link is written by hand, and each frame captured since
  *                  its last clean visit, or last proved on another app address, is opened on the app and its claims are proved
  *                  there (`live-pass.mjs`: `--only`, `--live-all`); a frame this run's explorer opened on that address with
- *                  the same steps, whose picture the capture adopted, counts as proved by it (`exploredProofs`). On a phone or tablet app whose driver reads the app's tree,
+ *                  the same steps, whose picture the capture adopted, counts as proved by it, and so does a frame this run's capture
+ *                  photographed itself there as declared now (`exploredProofs`). On a phone or tablet app whose driver reads the app's tree,
  *                  each one is opened on the device instead, and its state and picture are compared with its capture's
  *                  (`deviceOpenPass`); `--live-later` only where the driver reads none (today's React Native canvases)
  * The canvas's own look is not checked here: the skill's design-reference test holds it, not each canvas.
@@ -1004,10 +1005,13 @@ async function main() {
   fail("open", choice.unknown.map((id) => `--only names "${id}", which is no screen on this canvas`));
   for (const id of choice.unopenable) notes.push(`--only names "${id}", which has no Open destination to visit (an explanation or preserved history)`);
   /* A frame the explorer opened on this very address with the same steps, whose picture the capture adopted, is proved by that
-     visit (`exploredProofs`); only frames owed for a change, never under --only or --live-all, and only in a browser. */
+     visit; so is a frame the capture photographed itself there, as declared now, by the capture's visit (`exploredProofs`). Only
+     frames owed for a change, never under --only or --live-all, and only in a browser. */
   let exploredIds = [];
+  let capturedIds = [];
   if (choice.mode === "changed" && !systemCanvas && !deviceProof && base && choice.visit.length > 0) {
     const { readHandOver } = await import("./shoot.mjs");
+    const { declStamp } = await import("./recapture.mjs");
     const handOver = readHandOver(CANVAS_DIR);
     let explored = null;
     try {
@@ -1017,25 +1021,47 @@ async function main() {
     }
     const exploredFrames = new Map((explored?.flows ?? []).flatMap((flow) => (flow?.screens ?? []).filter((one) => typeof one?.id === "string").map((one) => [one.id, one])));
     const openOf = live.readOpenOf(CANVAS_DIR, canvasSlug);
+    const capturedOn = live.readCapturedOn(CANVAS_DIR, canvasSlug);
     const shotById = new Map(shots.map((shot) => [shot.screenId, shot]));
+    /* The frame's declaration with only the arrows the explorer recorded on its picture, as the capture compares it when it adopts
+       the picture of a screen shown again (`sameStamp` in live-pass.mjs). */
+    const ownArrowsDecl = (screen, hand) => (hand?.entry ? declStamp({ ...screen, origins: (hand.entry.origins ?? []).map(({ to, origin }) => ({ to, origin })) }, served, settings) : null);
+    /* The declarations a picture the capture took of this frame may carry (`capturedMiss`): the frame's now, and, when its picture
+       records every arrow the frame declares, the same with the picture's arrows. */
+    const arrowKey = (arrow) => `${arrow.to}|${arrow.origin}`;
+    const capturedDecls = (screen) => {
+      const now = declStamp(screen, served, settings);
+      const pictured = (shotById.get(screen.id)?.origins ?? []).map(({ to, origin }) => ({ to, origin }));
+      const keys = new Set(pictured.map(arrowKey));
+      const holdsOwn = pictured.length > 0 && (screen.origins ?? []).every((arrow) => keys.has(arrowKey(arrow)));
+      return holdsOwn ? [now, declStamp({ ...screen, origins: pictured }, served, settings)] : [now];
+    };
     const split = live.exploredProofs(choice.visit, {
-      of: (screen) => ({
-        shot: shotById.get(screen.id),
-        hand: handOver.get(screen.id) ?? (screen.repeats ? handOver.get(screen.repeats) : undefined),
-        exploredFrame: exploredFrames.get(screen.id),
-        exploredAppUrl: explored?.appUrl ?? null,
-        appUrl: settings.appUrl ?? null,
-        base,
-        openOf: openOf.get(screen.id),
-        network: canvasNetwork,
-        forbid,
-        films,
-      }),
+      of: (screen) => {
+        const hand = handOver.get(screen.id) ?? (screen.repeats ? handOver.get(screen.repeats) : undefined);
+        return {
+          shot: shotById.get(screen.id),
+          hand,
+          exploredFrame: exploredFrames.get(screen.id),
+          exploredAppUrl: explored?.appUrl ?? null,
+          appUrl: settings.appUrl ?? null,
+          base,
+          openOf: openOf.get(screen.id),
+          network: canvasNetwork,
+          forbid,
+          films,
+          ownArrowsDecl: ownArrowsDecl(screen, hand),
+          /* What the capture's own visit needs to prove it (`capturedMiss`), asked only when the exploration does not. */
+          capture: { capturedOn: capturedOn.get(screen.id), decls: capturedDecls(screen) },
+        };
+      },
     });
     exploredIds = split.proven;
+    capturedIds = split.captured;
     choice.visit = split.visit;
     choice.explored = split.proven.length;
-    choice.samples = split.proven.length > 0 ? split.samples : [];
+    choice.captured = split.captured.length;
+    choice.samples = split.proven.length + split.captured.length > 0 ? split.samples : [];
   }
 
   const dismissed = new Map();
@@ -1394,7 +1420,10 @@ async function main() {
         try {
           markProven(CANVAS_DIR, canvasSlug, clean, { declared: new Set(allScreens.map((one) => one.id)), address: proofAddress, how: howNow });
           /* Recorded only once every sample's own visit passed: a broken Open path leaves them all owed. */
-          if (exploredIds.length > 0 && choice.samples.every((id) => clean.includes(id))) markProven(CANVAS_DIR, canvasSlug, exploredIds, { address: proofAddress, how: live.exploredKind(howNow) });
+          if (choice.samples.every((id) => clean.includes(id))) {
+            if (exploredIds.length > 0) markProven(CANVAS_DIR, canvasSlug, exploredIds, { address: proofAddress, how: live.exploredKind(howNow) });
+            if (capturedIds.length > 0) markProven(CANVAS_DIR, canvasSlug, capturedIds, { address: proofAddress, how: live.capturedKind(howNow) });
+          }
         } catch (error) {
           notes.push(`could not record which frames passed their live visit (${String(error?.message ?? error).split("\n")[0]}): the next run may open them again`);
         }

@@ -41,6 +41,9 @@
  *      writes: the page sees a request that failed as offline, a page's own rule answers it first, and `allowReads`
  *      (settings.json) names the hosts a backend lives on. Each refused host is one line, once, and the run ends with the count.
  *      A read that passes to another host is sent once per run and later identical reads get that first answer (outside-reads.mjs).
+ *      A page's own file from another host (a font stylesheet, a font, a CDN script, an image) is fetched once per run the same
+ *      way, and one that does not answer within `PART_CUTOFF_MS` is failed for the rest of the run, said once, so no page of any
+ *      tool waits on it. The app's own files are never cut.
  *
  *   5. A `forbid` hit names its remedy. The failure line says which text was forbidden; `forbidRemedy` says what to
  *      do about it, under the failures it explains.
@@ -55,8 +58,8 @@ import path from "node:path";
 
 import { launchTracked } from "./browser-lifecycle.mjs";
 import { toolCommand } from "./project-root.mjs";
-import { isOutsideRead, isSessionRefresh, QUIET_CAP_MS, readVerdict, socketWatched, socketWriteVerdict, trackRequests, writesPolicy, writeVerdict } from "./network.mjs";
-import { runStore, serveOutside } from "./outside-reads.mjs";
+import { isOutsidePart, isOutsideRead, isSessionRefresh, QUIET_CAP_MS, readVerdict, socketWatched, socketWriteVerdict, trackRequests, writesPolicy, writeVerdict } from "./network.mjs";
+import { runStore, serveOutside, servePart } from "./outside-reads.mjs";
 
 /* Every tool that launches a browser goes through `launchBrowser` below, so every one of them gets the lifecycle (a close in a
    finally, a kill of the process group on exit, on a signal and on the tool's own SIGKILL) and none has to remember to ask. */
@@ -367,7 +370,8 @@ export function sessionRefreshMessage(label, { storageState, appUrl, otherApp = 
  * missing session is the login redirect's to report. `storageState` and `origins` default to the last context `openContext` opened.
  * `writes: false` (a canvas that declares `{ writes: "allow" }`) lets writes and the app's own sockets through and keeps refusing
  * data from other hosts. * A read that passes to another host (`isOutsideRead`) is answered from `outsideReads`, the run's store (outside-reads.mjs): sent
- * once per run, the same answer after. `outsideReads: null` sends every one.
+ * once per run, the same answer after. A page's own file from another host (`isOutsidePart`) is kept in the same store and cut when
+ * its first fetch does not answer in time (`servePart`), named once through `log`. `outsideReads: null` sends every one.
  */
 export async function guardWrites(
   context,
@@ -471,6 +475,16 @@ export async function guardWrites(
       }
       if (outside) {
         await serveOutside(route, outsideReads).catch(() => route.fallback().catch(() => {}));
+        return;
+      }
+      let part = false;
+      try {
+        part = Boolean(outsideReads) && isOutsidePart(request, { origins });
+      } catch {
+        part = false;
+      }
+      if (part) {
+        await servePart(route, outsideReads, { say: (line) => log(`${who}: ${line}`) }).catch(() => route.fallback().catch(() => {}));
         return;
       }
       await route.fallback().catch(() => {});

@@ -177,6 +177,19 @@ export function briefText({ root, canvasDir, slug, id, map, directions = null, s
     "If you are a fork of the session that planned this, you already know the product, the references and the plan: skim what you know and go by the limits and the loop. The brief is complete for a helper that knows none of it.",
     "",
   );
+  /* A big exploration is built in rounds of pages: the builder builds only the pages this round added. */
+  {
+    const later = (Array.isArray(map.later) ? map.later : []).map((one) => one?.id).filter(Boolean);
+    const drawn = (map.questions ?? []).map((one) => one?.id).filter(Boolean);
+    const fresh = (Array.isArray(map.newPages) ? map.newPages : []).filter((page) => drawn.includes(page));
+    const earlier = fresh.length ? drawn.filter((page) => !fresh.includes(page)) : [];
+    if (later.length || earlier.length) {
+      lines.push(`This round builds ${(fresh.length ? fresh : drawn).join(", ")} in your direction, and only those.`);
+      if (earlier.length) lines.push(`${earlier.join(", ")} ${earlier.length === 1 ? "was" : "were"} built in an earlier round: leave ${earlier.length === 1 ? "it" : "them"} as ${earlier.length === 1 ? "it is" : "they are"}.`);
+      if (later.length) lines.push(`${later.join(", ")} come in later rounds: do not build them now.`);
+      lines.push("");
+    }
+  }
   lines.push(head("The design skill Impeccable, before you write anything"));
   if (impeccable)
     lines.push(
@@ -262,6 +275,7 @@ export function briefText({ root, canvasDir, slug, id, map, directions = null, s
     "- Draw your own markup for every page, from the same data and handlers. Never CSS laid over today's markup, never today's content moved into a wrapper, never a picture over the screen.",
     "- Never emoji, never a Unicode glyph standing in for an icon, never a picture or icon drawn in code: pictures and icons come only from the direction's named packs (the look above). Shapes computed from data (a chart, a ring, a bar) are fine.",
     "- Never write a photograph script, and never start a browser or a server of your own: the one command below measures, photographs and checks your direction.",
+    "- The canvas's own tools and its in-page runtime are never yours to edit, rebuild, copy or reproduce. When a check or the photographing refuses a page and one fix in your own files does not clear it, stop there and send back that refusal in one plain sentence: the round goes on without that page.",
   );
   lines.push("", head("Your loop: build, look, fix, look again"));
   lines.push(
@@ -274,7 +288,7 @@ export function briefText({ root, canvasDir, slug, id, map, directions = null, s
     "3. Open EVERY picture it names with the Read tool and fix what you see: drift from the reference in structure, proportions, density and feel; anything misaligned or hard to read; nothing of the old look left; every amount and action of today's screen there.",
     "4. Run it again and look again. It says LOOK AGAIN until a second look has changed the screens; then it also checks the option files and says LOOK PASS, or LOOK FAIL with numbered lines to fix.",
     "5. The lines to fix are broken things only: cut text, a missing amount or action, an emoji, an empty picture, a picture or icon drawn in code. Its list \"to judge by eye\" refuses nothing: judge each item on the picture.",
-    "Never hand the direction back while a line to fix is left, or before LOOK PASS.",
+    "Never hand the direction back while a line to fix is left, or before LOOK PASS, except a page a tool fault holds (Your limits).",
   );
   lines.push("", head("What you send back"));
   lines.push(
@@ -294,7 +308,7 @@ export function stackLines({ slug, stack, optionText = null }) {
       `- The switch is one line in the app: window.__canvasApp = { look: function (n) { lookName = n; document.documentElement.dataset.look = n; render(); } }; // design-canvas:local. The app's render asks the chosen look to draw each screen, and draws today's screen when none is chosen. Every rule of a look's stylesheet starts with html[data-look="<name>"].`,
       `- A look draws its own markup for the whole screen from the same data and handlers; never CSS over today's markup, never today's content moved into a wrapper.`,
       `- Look code and CSS added to the app's own file sit between design-canvas:local begin and end lines; a product line a look replaces stays, with the look's line before it ending else // design-canvas:local.`,
-      `- The map: "at" names the tab's content by what only that tab has (css=#main.budget), "today" its route, "slot" the line of that element in the app's source. An exploration of pages the first canvas holds takes that canvas's slug (the installer's is main).`,
+      `- The map: "at" names the tab's content by what only that tab has (css=#main.budget), "today" its route, "slot" that element in the app's source by text only its line holds ("<file>@<text>"), never by a line number, so edits never move it. An exploration of pages the first canvas holds takes that canvas's slug (the installer's is main).`,
       `- Everything a look loads (fonts, icon packs, a chart library) is in the page from the start, never fetched when the look switches on.`,
       `- The option file, written by --go for every direction and page (one per state the page lists):`,
       ...(optionText ?? "").trimEnd().split("\n").map((one) => `    ${one}`),
@@ -306,7 +320,7 @@ export function stackLines({ slug, stack, optionText = null }) {
       `- The option is drawn inside the real screen at the page's slot. The designer wraps the slotted element once, before the plan is shown, with two local lines in the app's file, the element itself untouched between them:`,
       `    <CanvasSlot name="${slug}/<page>" props={{ <the values the element is drawn from> }}>{/* design-canvas:local */}`,
       `    </CanvasSlot>{/* design-canvas:local */}   (or </CanvasSlot> // design-canvas:local when the element is the outermost of its expression)`,
-      `  and imports it on a line of its own: import { CanvasSlot } from "<relative path to>/design-canvas/project/canvas-slot"; // design-canvas:local. The map's "slot" is the line the element sits on after these lines go in.`,
+      `  and imports it on a line of its own: import { CanvasSlot } from "<relative path to>/design-canvas/project/canvas-slot"; // design-canvas:local. The map's "slot" names the element's line after these lines go in by text only it holds ("<file>@<Element"), and each state's "source" its function ("<file>#<name>"): both survive edits.`,
       `- After map.json is written, run install-canvas.mjs --target . again: it adds design-canvas/project/canvas-slot.tsx, the option page and the option registry the app compiles; until then the slot's import does not resolve.`,
       `- The option file exports option { label, note } and states, one render per state the page lists; each state takes the props the slot passes and draws the redesigned element from the product's own parts, never the rest of the screen:`,
       ...[
@@ -619,10 +633,10 @@ export const PLAIN_QUESTION = (page) => ({
   device: "phone",
   viewport: { w: 402, h: 874 },
   today: { route: "/", steps: [], fullPage: true },
-  slot: "src/index.html:764",
+  slot: "src/index.html@<main id=\"main\"",
   at: "css=#main.budget",
   reuse: [],
-  states: [{ id: page.state, label: "The Running Month", source: "src/index.html:1198" }],
+  states: [{ id: page.state, label: "The Running Month", source: "src/index.html#drawBudget" }],
 });
 
 /** A component stack's question in the map, as the card shows it: drawn inside the real screen at its slot, with no `at`. */
@@ -637,9 +651,9 @@ export const COMPONENT_QUESTION = (page) => ({
   device: "desktop",
   viewport: { w: 1440, h: 900 },
   today: { route: "/budget", steps: [] },
-  slot: "src/app/budget/BudgetPage.tsx:28",
+  slot: "src/app/budget/BudgetPage.tsx@<BudgetSummary",
   reuse: [],
-  states: [{ id: page.state, label: "The Running Month", source: "src/app/budget/BudgetPage.tsx:14" }],
+  states: [{ id: page.state, label: "The Running Month", source: "src/app/budget/BudgetPage.tsx#useBudget" }],
 });
 
 /**
@@ -671,7 +685,7 @@ export function cardText({ slug, stack, map = null, floor, tool = (name) => `nod
       ? `a fork, the groundwork: start ONE fork of yourself now (${fork}) with a short prompt: write the shared base's code exactly as "How a direction is drawn in this stack" says (computing apart from drawing, a file pair per direction); ` +
         `prove today's screens photograph unchanged with the command of step 3; run ${em} --canvas ${slug} --base and fill its FILL part; run ${em} --canvas ${slug} --base-ready; return in a few lines what a direction may call. ` +
         `Where the Agent tool has no fork type, do the groundwork yourself after the go while the builders write.`
-      : `you, the groundwork: put the slot lines and the import around each page's element (below), name that line as the page's "slot" in map.json, run ${tool("../scripts/install-canvas.mjs")} --target . again, and photograph today's screens again to prove they are unchanged; ` +
+      : `you, the groundwork: put the slot lines and the import around each page's element (below), name that element as the page's "slot" in map.json by text only its line holds (<file>@<text>), run ${tool("../scripts/install-canvas.mjs")} --target . again, and photograph today's screens again to prove they are unchanged; ` +
         `then ${em} --canvas ${slug} --base and fill its FILL part with the props the slot passes and the product's parts a direction may use (no shared code is needed when the props carry everything); then ${em} --canvas ${slug} --base-ready. ` +
         `Only when a direction needs data the screen does not compute yet, write that shared code first (a fork of yourself may do it while you plan).`,
     `you, meanwhile: choose the assets from the research answer and run ${tool("assets-check.mjs")} --font "Figtree:400;700" --icons @phosphor-icons/core@2.1.1:shopping-cart,gear [--pictures <pkg>@<version>:<name>,...] (--iconify <prefix>:<names> and --thiings <slugs> for those sources) until ASSETS PASS; ` +

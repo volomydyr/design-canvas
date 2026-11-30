@@ -31,8 +31,9 @@ function threePages() {
   const directions = clone(DIRECTIONS);
   for (const one of directions.directions) {
     one.pages.archive = clone(one.pages.finish);
-    const own = one.references.find((ref) => ref.page === "finish");
-    one.references.push({ ref: own.ref, of: `${own.of}, scrolled to its oldest items`, takes: "the oldest items fade to gray while the add control keeps its place at the top", page: "archive" });
+    const own = one.references.filter((ref) => ref.page === "finish");
+    for (const ref of own) one.references.push({ ...ref, of: `${ref.of}, scrolled to its oldest items`, takes: `${ref.takes}, the oldest items in gray at the end`, page: "archive" });
+    one.pages.archive.pattern.from = own.map((ref) => ref.ref);
   }
   return { map, directions };
 }
@@ -59,6 +60,8 @@ test("the brief carries the product, the inventory, the groundwork, the whole di
   const home = temp("home");
   const { map, directions } = threePages();
   const root = ready({ map, directions, home });
+  /* The first round draws the main page only; the next round adds the other two, so the brief covers all three. */
+  assert.equal(run(root, "--next-pages").status, 0);
   const out = runHome(home, root, "--brief", "1-header-sheet");
   assert.equal(out.status, 0, out.stderr);
   const text = out.stdout;
@@ -66,7 +69,7 @@ test("the brief carries the product, the inventory, the groundwork, the whole di
   assert.ok(lines.length < 250, `a three-page direction's brief is ${lines.length} lines`);
   assert.match(lines[0], /^You build one direction of a design exploration of Tasks, in the product's real code: Header Sheet \(1-header-sheet\)\. Work in /);
   assert.ok(text.includes(`It is installed at ${path.join(home, ".claude/plugins/cache/impeccable-co/impeccable/1.2.0/skills/impeccable")}. Load it with the Skill tool (impeccable).`));
-  assert.match(text, /== 1\. The design skill Impeccable[^]*\n\n== 2\. The foundation: use these values, invent none\nStart your direction's stylesheet with exactly this block:\nhtml\[data-look="header-sheet"\] \{\n  --fs-display: 32px;\n  --fs-title: 24px;[^]*  --margin: 24px;\n  --s1: 4px;[^]*  --r1: 6px;\n  --r2: 12px;\n  --c-ground: #f8fafc;\n  --c-surface: #ffffff;\n  --c-text: #0f172a;\n  --c-text-2: #475569;\n  --c-accent: #2563eb;\n  --c-on-accent: #ffffff;\n\}\n- Every font size, every margin, padding and gap, every corner and every color in the stylesheet is one of these variables\. A hairline, an icon's size and a chart's own colors are the only exceptions\.\n- Every block of a screen starts and ends at var\(--margin\)[^\n]*\n- The one big figure of a screen may be larger than --fs-display only where the plan says so\.\n\n== 3\. The reference pictures are what you build from\nBefore you write a page, open every reference picture of that page with the Read tool\. Build the page the way that reference product would show this product's data: its structure, proportions, density, type feel and color world, adapted, never its brand name, logo or texts\.\nThe plan below says what each part becomes\. When the plan and the picture disagree on how something looks, the picture wins\.\nThe Tasks Page \(start\): design-canvas\/evidence\/tasks\/listly-inbox\.png, design-canvas\/evidence\/tasks\/references\/start\/notes\.md\nThe Done Page \(finish\): design-canvas\/evidence\/tasks\/listly-done\.png\n/);
+  assert.match(text, /== 1\. The design skill Impeccable[^]*\n\n== 2\. The foundation: use these values, invent none\nStart your direction's stylesheet with exactly this block:\nhtml\[data-look="header-sheet"\] \{\n  --fs-display: 32px;\n  --fs-title: 24px;[^]*  --margin: 24px;\n  --s1: 4px;[^]*  --r1: 6px;\n  --r2: 12px;\n  --c-ground: #f8fafc;\n  --c-surface: #ffffff;\n  --c-text: #0f172a;\n  --c-text-2: #475569;\n  --c-accent: #2563eb;\n  --c-on-accent: #ffffff;\n\}\n- Every font size, every margin, padding and gap, every corner and every color in the stylesheet is one of these variables\. A hairline, an icon's size and a chart's own colors are the only exceptions\.\n- Every block of a screen starts and ends at var\(--margin\)[^\n]*\n- The one big figure of a screen may be larger than --fs-display only where the plan says so\.\n\n== 3\. The reference pictures are what you build from\nBefore you write a page, open every reference picture of that page with the Read tool\. Build the page the way that reference product would show this product's data: its structure, proportions, density, type feel and color world, adapted, never its brand name, logo or texts\.\nThe plan below says what each part becomes\. When the plan and the picture disagree on how something looks, the picture wins\.\nThe Tasks Page \(start\): design-canvas\/evidence\/tasks\/listly-inbox\.png, design-canvas\/evidence\/tasks\/listly-today\.png, design-canvas\/evidence\/tasks\/listly-project\.png, design-canvas\/evidence\/tasks\/references\/start\/notes\.md\nThe Done Page \(finish\): design-canvas\/evidence\/tasks\/listly-done\.png, design-canvas\/evidence\/tasks\/listly-logbook\.png, design-canvas\/evidence\/tasks\/listly-trash\.png\n/);
   assert.ok(text.indexOf("== 3. The reference pictures") < text.indexOf("== 7. Your direction"), "the pictures come before the plan");
   assert.match(text, /== 4\. The product\n# Planner\n\nA task list for small teams/);
   assert.match(text, /== 5\. Today's screens, item by item \(design-canvas\/evidence\/tasks\/inventory\.md\)\n.*\n## The Tasks Page\n- the count of open tasks/);

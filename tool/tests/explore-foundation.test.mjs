@@ -142,7 +142,7 @@ test("a page plan from directions.json is held to 150 words, the same as one wri
     one.reuse = [{ what: "The card", file: "components/ui/card.tsx" }];
     one.edges = [];
     for (const page of Object.values(one.pages)) page.screen = page.screen.map((part) => ({ part: part.part, does: part.does.split(" ").slice(0, 8).join(" ") }));
-    one.references = one.references.map((ref) => ({ ...ref, takes: ref.takes.split(" ").slice(0, 9).join(" ") }));
+    one.references = one.references.filter((ref, k, all) => all.findIndex((other) => other.page === ref.page) === k).map((ref) => ({ ...ref, takes: ref.takes.split(" ").slice(0, 9).join(" ") }));
   }
   const next = mapWithPlans(MAP, plansFromDirections(short.directions, MAP, { slug: "tasks" }).plans);
   const words = (said) => said.problems.filter((one) => /too thin to build from/.test(one));

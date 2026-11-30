@@ -132,7 +132,7 @@ test("before the option files exist, the plans' option names tell a look across 
 
 /* ------------------------------------------------------------------ a named line that moved */
 
-test("a slot or source line whose code moved is named with its new line, and code rewritten in place is a note", () => {
+test("a slot or source line whose code moved follows it without a refusal, and code rewritten in place is a note", () => {
   const root = scratch();
   const canvasDir = path.join(root, "design-canvas");
   const page = ["<!doctype html>", "<body>", "<main id=\"main\" class=\"budget\">", "  <section class=\"hero\"></section>", "</main>", "<script>drawBudget();</script>"];
@@ -144,9 +144,14 @@ test("a slot or source line whose code moved is named with its new line, and cod
   assert.deepEqual(staleLineProblems({ root, canvasDir, slug: "home", map }).problems, [], "lines still in place pass");
   write(root, "index.html", ["<!doctype html>", "<style>.look-ledger .hero { display: grid; }</style>", "<style>.look-ledger .row { gap: 0; }</style>", ...page.slice(1)].join("\n"));
   const moved = staleLineProblems({ root, canvasDir, slug: "home", map });
-  assert.equal(moved.problems.length, 2, moved.problems.join("\n"));
-  assert.match(moved.problems[0], /question budget: "slot" index\.html:3 held "<main id="main" class="budget">" when the map last passed, and that code is now line 5: write "index\.html:5"/);
-  assert.match(moved.problems[1], /state default: "source" index\.html:6 .* now line 8: write "index\.html:8"/);
+  assert.deepEqual(moved.problems, [], "line drift is never a refusal");
+  assert.equal(moved.moved.length, 2, moved.moved.join("\n"));
+  assert.match(moved.moved[0], /^moved budget slot: index\.html:3 to :5/);
+  assert.match(moved.moved[1], /^moved budget default source: index\.html:6 to :8/);
+  assert.equal(map.questions[0].slot, "index.html:5", "the map in memory follows the code");
+  assert.equal(map.questions[0].states[0].source, "index.html:8");
+  map.questions[0].slot = "index.html:3";
+  map.questions[0].states[0].source = "index.html:6";
   write(root, "index.html", page.map((line, k) => (k === 2 ? "<main id=\"main\" class=\"budget plan\">" : line)).join("\n"));
   const rewritten = staleLineProblems({ root, canvasDir, slug: "home", map });
   assert.deepEqual(rewritten.problems, []);

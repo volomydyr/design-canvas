@@ -20,6 +20,9 @@
  *       project with a canvas, the page opens as a frame of that device does: the settings' saved session, storage, clock and
  *       devices (a phone taken by touch when `devices.phone.touch` is set), and a plain app's own origin (its appUrl) read from disk.
  *   --no-detector, in any form: Impeccable's detector is not run (explore-look.mjs runs it only on the run that would pass).
+ *   --quality, in any form: the quality floor of option-quality.mjs refuses too (4.5 to 1 contrast for all words and placeholders, 3 to 1 for icons,
+ *       gradient text, a gradient no reference names, more than two typefaces, and Impeccable's findings of the same faults); the
+ *       round passes it, a builder's own runs do not.
  *   Every form opens a page as the canvas's capture does, `navigator.webdriver` reading false.
  *
  * Measured, each line naming the element or elements (their words and a short selector), what was measured and the value needed
@@ -226,11 +229,11 @@ export function isControl(el) {
   return Boolean(el.clickable) && a.tabindex !== undefined && a.tabindex !== null && Number(a.tabindex) >= 0;
 }
 /* Icon fonts draw pictures, not words: never counted among the typefaces. */
-const ICON_FONT = /icon|symbol|glyph|material|remix|tabler|phosphor|bootstrap|awesome|feather|lucide|ionic/i;
+export const ICON_FONT = /icon|symbol|glyph|material|remix|tabler|phosphor|bootstrap|awesome|feather|lucide|ionic/i;
 /** Emoji, as an interface draws them: pictographs and flags, never the legal marks. */
 export const EMOJI = /(?![©®™])[\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
 
-const firstFamily = (stack) => String(stack ?? "").split(",")[0].replace(/["']/g, "").trim();
+export const firstFamily = (stack) => String(stack ?? "").split(",")[0].replace(/["']/g, "").trim();
 
 /* ------------------------------------------------------------------ the measures, on a page read into plain data */
 
@@ -242,7 +245,7 @@ const firstFamily = (stack) => String(stack ?? "").split(",")[0].replace(/["']/g
  * `{ refusals: [{ rule, line }], notes: [line], counts: { rule: lines } }`, the refusals grouped by cause: one line per rule,
  * element and measured value, with its count and a few quoted examples.
  */
-export function craftProblems(model, { touch = false, rules = RULES, detected = null } = {}) {
+export function craftProblems(model, { touch = false, rules = RULES, detected = null, refusedBelow = null } = {}) {
   const els = model.els ?? [];
   const byIndex = new Map(els.map((el) => [el.i, el]));
   const parent = (el) => (el.p >= 0 ? byIndex.get(el.p) : null);
@@ -301,6 +304,8 @@ export function craftProblems(model, { touch = false, rules = RULES, detected = 
     if (disabled(el)) continue;
     const verdict = contrastOf(el, { ancestors, opacity: opacityOf(el), rules });
     if (!verdict || verdict.ratio >= verdict.need - 0.005) continue;
+    /* Words the quality check refuses (option-quality.mjs, `refusedBelow` its AA needs) are said there once, not noted here too. */
+    if (refusedBelow && verdict.ratio < (verdict.large ? refusedBelow.large : refusedBelow.normal) - 0.005) continue;
     const key = `${hexOf(verdict.color)}|${verdict.need}`;
     if (!verdicts.has(key)) verdicts.set(key, []);
     verdicts.get(key).push(verdict);
@@ -769,6 +774,17 @@ export function COLLECT() {
   const els = [];
   const index = new Map();
   const all = [document.documentElement, ...document.body.querySelectorAll("*")];
+  /* Covered: inert, outside an open modal, or, inside the window, drawn under another element (a sheet's dim layer, a dialog). */
+  const modals = [...document.querySelectorAll('dialog[open], [aria-modal="true"]')].filter((one) => one.getClientRects().length > 0);
+  const coveredOf = (el, r) => {
+    if (el.closest("[inert]")) return true;
+    if (modals.length && !modals.some((one) => one.contains(el))) return true;
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
+    const top = document.elementFromPoint(x, y);
+    return Boolean(top) && top !== el && !el.contains(top) && !top.contains(el);
+  };
   all.splice(1, 0, document.body);
   for (const el of all) {
     const cs = getComputedStyle(el);
@@ -810,6 +826,9 @@ export function COLLECT() {
         color: cs.color,
         bg: cs.backgroundColor,
         bgi: cs.backgroundImage !== "none",
+        bgg: /gradient\(/.test(cs.backgroundImage) ? cs.backgroundImage.slice(0, 400) : undefined,
+        btc: cs.backgroundClip === "text" || cs.webkitBackgroundClip === "text" || undefined,
+        tfc: cs.webkitTextFillColor || undefined,
         op: Number(cs.opacity),
         vis: cs.visibility,
         ox: cs.overflowX,
@@ -836,9 +855,11 @@ export function COLLECT() {
         disabled: el.disabled === true || el.getAttribute("aria-disabled") === "true" || undefined,
       },
       scrollX: Boolean(el.closest("[data-scroll-x]")),
+      cov: (textNodes.length > 0 || ["svg", "img", "input", "textarea"].includes(el.tagName.toLowerCase())) && r.width > 0 && r.height > 0 ? coveredOf(el, textRect ? { left: textRect[0] - sx, top: textRect[1] - sy, width: textRect[2], height: textRect[3] } : r) || undefined : undefined,
       inOption: Boolean(el.closest("[data-explore-state]")),
       inSvg: el instanceof SVGElement && el.tagName.toLowerCase() !== "svg",
     };
+    if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && !el.value && el.placeholder) record.ph = { text: squeeze(el.placeholder), color: getComputedStyle(el, "::placeholder").color };
     if (el.tagName === "IMG") record.img = { broken: el.complete && el.naturalWidth === 0 && Boolean(el.getAttribute("src")), nosrc: !el.getAttribute("src") && !el.currentSrc };
     if (el.tagName === "CANVAS" && el.width > 0 && el.height > 0) {
       try {
@@ -895,7 +916,7 @@ export function pixelSuspects(model, rules = RULES) {
  * The page measured: `COLLECT` in the page; the elements it listens to clicks on, from the DevTools snapshot; and, for the words
  * the colors around them do not settle, what is painted behind them read from the page's pixels with those words hidden.
  */
-export async function measurePage(page, rules = RULES) {
+export async function measurePage(page, rules = RULES, { icons = false } = {}) {
   const { decodePng } = await import("./device-look.mjs");
   const model = await page.evaluate(COLLECT);
   try {
@@ -958,6 +979,32 @@ export async function measurePage(page, rules = RULES) {
       model.els[i].pixelGround = dominantColors(decodePng(shot)).slice(0, 4);
     } catch {
       /* A picture that cannot be read leaves the words to the colors around them. */
+    }
+  }
+  /* Icons that carry meaning, for the quality check: the colors their box is painted in, read from the page's pixels. */
+  if (icons) {
+    const { ICON_SUSPECTS, QUALITY } = await import("./option-quality.mjs");
+    const found = (await page.evaluate(ICON_SUSPECTS, QUALITY.icon.maxPx).catch(() => [])).slice(0, QUALITY.icon.most);
+    for (const i of found) {
+      const clip = await page
+        .evaluate((at) => {
+          const el = document.querySelector(`[data-craft-i="${at}"]`);
+          if (!el) return null;
+          el.scrollIntoView({ block: "center", inline: "nearest" });
+          const r = el.getBoundingClientRect();
+          const x = Math.max(0, Math.floor(r.left));
+          const y = Math.max(0, Math.floor(r.top));
+          return { x, y, width: Math.max(1, Math.min(Math.ceil(r.right) - x, window.innerWidth - x)), height: Math.max(1, Math.min(Math.ceil(r.bottom) - y, window.innerHeight - y)) };
+        }, i)
+        .catch(() => null);
+      if (!clip) continue;
+      const shot = await page.screenshot({ clip, animations: "disabled", scale: "css" }).catch(() => null);
+      if (!shot) continue;
+      try {
+        model.els[i].iconPixels = dominantColors(decodePng(shot)).slice(0, 12);
+      } catch {
+        /* A picture that cannot be read leaves the icon unjudged. */
+      }
     }
   }
   await page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
@@ -1080,7 +1127,8 @@ export const touchFrame = (frame, rules = RULES) => (frame.device === "phone" ||
  * size and device, so the runs that share one finished base open each of today's screens once (`todayCacheDir`). Returns
  * `{ [id]: { refusals, notes, counts } | { problem } }`.
  */
-export async function checkFrames({ base, frames, settings = {}, root = null, canvasDir = null, slug = null, runtime = null, impeccable, shots = null, files, todayCache = null }) {
+export async function checkFrames({ base, frames, settings = {}, root = null, canvasDir = null, slug = null, runtime = null, impeccable, shots = null, files, todayCache = null, quality = false }) {
+  const floor = quality ? await import("./option-quality.mjs") : null;
   const fromFiles = files ?? (root ? await plainApp(root) : false);
   const { serveFromFiles } = fromFiles ? await import("./platforms/web-plain.mjs") : {};
   /* `runtime: true` asks for the canvas runtime the project's frames are drawn with, bundled here. */
@@ -1187,7 +1235,7 @@ export async function checkFrames({ base, frames, settings = {}, root = null, ca
         continue;
       }
       try {
-        const model = await measurePage(opened.page);
+        const model = await measurePage(opened.page, RULES, { icons: Boolean(floor) });
         const said = [];
         let detected = null;
         if (detector) {
@@ -1215,7 +1263,17 @@ export async function checkFrames({ base, frames, settings = {}, root = null, ca
           }
           if (todayModel) model.sameAsToday = sameAsToday(model, todayModel, { whole: Boolean(frame.look) || optionCovers(model) >= RULES.unapplied.whole, sameness });
         }
-        out[frame.id] = craftProblems(model, { touch: touchFrame(frame), detected });
+        if (floor) {
+          /* The quality floor: its refusals join the craft check's, and Impeccable's findings that measure the same faults with them. */
+          const split = floor.splitDetected(detected);
+          const failed = floor.qualityProblems(model, { references: floor.referencesOf({ canvasDir, slug, frameId: frame.id }), detected: split.refused });
+          const { contrast } = floor.QUALITY;
+          out[frame.id] = craftProblems(model, { touch: touchFrame(frame), detected: detected ? split.rest : null, refusedBelow: contrast });
+          for (const one of failed) {
+            out[frame.id].refusals.push({ rule: `quality-${one.rule}`, line: one.line });
+            out[frame.id].counts[`quality-${one.rule}`] = (out[frame.id].counts[`quality-${one.rule}`] ?? 0) + 1;
+          }
+        } else out[frame.id] = craftProblems(model, { touch: touchFrame(frame), detected });
         out[frame.id].notes.push(...said);
       } catch (error) {
         out[frame.id] = { problem: String(error?.message ?? error).split("\n")[0] };
@@ -1489,6 +1547,7 @@ async function main() {
     return at === -1 ? null : argv[at + 1];
   };
   const detectorOff = argv.includes("--no-detector");
+  const quality = argv.includes("--quality");
   const stop = (line, code = 2) => {
     console.error(`craft-check: ${line}`);
     process.exit(code);
@@ -1508,7 +1567,7 @@ async function main() {
       const at = argv.indexOf("--frames");
       const input = JSON.parse(readFileSync(argv[at + 1], "utf8"));
       const outFile = argv[at + 2] && !argv[at + 2].startsWith("--") ? argv[at + 2] : null;
-      const results = await checkFrames(input);
+      const results = await checkFrames({ ...input, quality: quality || input.quality === true });
       if (outFile) {
         writeFileSync(outFile, JSON.stringify(results));
         process.exit(0);
@@ -1530,7 +1589,7 @@ async function main() {
       const shots = argOf("shots") ? path.resolve(argOf("shots")) : null;
       const { readBaseReady } = await import("./explore-go.mjs");
       const todayCache = todayCacheDir(canvasDir, slug, readBaseReady(canvasDir, slug));
-      finish(found.frames, await checkFrames({ base, frames: found.frames, settings, root, canvasDir, slug, runtime: found.runtime, shots, todayCache, impeccable: detectorOff ? false : undefined }));
+      finish(found.frames, await checkFrames({ base, frames: found.frames, settings, root, canvasDir, slug, runtime: found.runtime, shots, todayCache, impeccable: detectorOff ? false : undefined, quality }));
     } else if (argOf("url")) {
       const address = new URL(argOf("url"));
       const device = argOf("device");
@@ -1572,8 +1631,8 @@ async function main() {
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(label)) stop("--label names the pictures: letters, digits, dots, dashes and underscores");
       const frame = { id: "page", label, page: label, route: `${address.pathname}${address.search}${address.hash}`, steps, viewport: { w, h }, device: device ?? undefined, look: argOf("look") ?? undefined };
       const shots = argOf("shots") ? path.resolve(argOf("shots")) : null;
-      finish([frame], await checkFrames({ base: address.origin, frames: [frame], settings, root, canvasDir, files, shots, impeccable: detectorOff ? false : undefined }));
-    } else stop("reads --canvas <slug> --direction <id> [--shots <dir>] [--no-detector], --frames <in.json> [<out.json>], or --url <address> [--look <name>] [--viewport <w>x<h>] [--device phone|tablet|desktop] [--steps '<json>'] [--label <name>] [--shots <dir>] [--no-detector]");
+      finish([frame], await checkFrames({ base: address.origin, frames: [frame], settings, root, canvasDir, files, shots, impeccable: detectorOff ? false : undefined, quality }));
+    } else stop("reads --canvas <slug> --direction <id> [--shots <dir>] [--no-detector], --frames <in.json> [<out.json>], or --url <address> [--look <name>] [--viewport <w>x<h>] [--device phone|tablet|desktop] [--steps '<json>'] [--label <name>] [--shots <dir>] [--no-detector]; any form takes --quality");
   } catch (error) {
     stop(String(error?.message ?? error).split("\n")[0]);
   }

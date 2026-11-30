@@ -5,11 +5,13 @@
  *   { click: "Pay" }                    the one showing control with that exact name (`role`, `within`, `nth` as on the web), tapped
  *   { fill: "Email", with: "a@b.c" }    a field by its label, then its placeholder; its text replaced
  *   { press: "Enter", on: "Email" }     a key; `on` focuses the field first
- *   { waitText: "Saved" }               until the words are on the open surface (the open stack, else the screen); `seconds`
+ *   { waitText: "Saved" }               until the words are on the open surface (the open stack, else the screen), a label's line
+ *                                       breaks read as spaces; `seconds`
  *                                       lengthens the wait, as on waitFor
  *   { closeWelcome: "Got it" }          tapped when it shows, skipped without a word when not; `true` does dismiss.json's clicks
  *   { scroll: "Order 1040" }            the control brought into view; below the fold, the list around it is swiped until it shows
- *   { waitFor: "tag=list" }             until a control or a test id shows (30 seconds unless `seconds` says)
+ *   { waitFor: "tag=list" }             until a control or a test id shows (30 seconds unless `seconds` says); with no `role`, a
+ *                                       plain name is met by words showing as that one line too (a headline), line breaks as spaces
  *   { hover: ... }                      refused: a phone or tablet has no pointer to rest
  *
  * A target is a control's exact accessible name or `tag=<id>`, the platform's test id; `css=` is refused, and so is `scroll`'s
@@ -29,7 +31,7 @@
  *
  * DELETE WITH: the design-canvas/ folder.
  */
-import { describeNode, findTarget, isShowing, matchesNote, showingMatches, stateSignature, surfaceText, targetWords } from "./drivers/tree.mjs";
+import { describeNode, findTarget, isNearTarget, isShowing, isTextTarget, matchesNote, oneLine, showingMatches, showsLine, stateSignature, surfaceText, surfaceWords, targetWords } from "./drivers/tree.mjs";
 import { CLICK_ROLES, FIELD_ROLES, FIRST_STEP_MS, StepError, WAIT_FOR_SECONDS, describeStep, isTagTarget, parseSteps } from "./steps.mjs";
 
 /** The beat after each step, for the app to react before the next press (the web waits the same 200 ms). */
@@ -63,6 +65,9 @@ export function screenLook(tree) {
     .sort();
   return JSON.stringify([tree?.route ?? null, (tree?.surfaces ?? []).map((one) => `${one?.role ?? ""}:${one?.title ?? ""}`), nodes]);
 }
+
+/** Whether the open surface holds these words: as written, or within one label once its line breaks and spaces are one space. */
+export const holdsText = (tree, words) => surfaceText(tree).includes(words) || surfaceWords(tree).some((one) => oneLine(one).includes(oneLine(words)));
 
 /** "one of 2 controls named "Edit" (nth 0)": a step's choice among same-named controls, for the no-change line. */
 const nthWords = (count, spec, nth) => `one of ${count} ${spec.label ?? "control"}s ${isTagTarget(spec.name) ? `matching ${spec.name}` : `named "${spec.name}"`} (nth ${nth})`;
@@ -200,12 +205,12 @@ export async function runDeviceSteps(driver, steps, { dismissals, clock = realCl
       } else if ("waitText" in step) {
         const waitMs = step.seconds !== undefined ? step.seconds * 1000 : textMs;
         const limit = clock.now() + waitMs;
-        let text = surfaceText(await read());
-        while (!text.includes(step.waitText) && clock.now() < limit) {
+        let tree = await read();
+        while (!holdsText(tree, step.waitText) && clock.now() < limit) {
           await clock.sleep(POLL_MS);
-          text = surfaceText(await read());
+          tree = await read();
         }
-        if (!text.includes(step.waitText)) throw new StepError(`"${step.waitText}" never appeared on the open surface within ${waitMs / 1000}s`, { kind: "text" });
+        if (!holdsText(tree, step.waitText)) throw new StepError(`"${step.waitText}" never appeared on the open surface within ${waitMs / 1000}s`, { kind: "text" });
       } else if ("closeWelcome" in step) {
         const limit = clock.now() + WELCOME_MS;
         if (step.closeWelcome === true) {
@@ -255,13 +260,17 @@ export async function runDeviceSteps(driver, steps, { dismissals, clock = realCl
       } else if ("waitFor" in step) {
         const seconds = step.seconds ?? WAIT_FOR_SECONDS;
         const spec = { name: step.waitFor, kind: "control", roles: step.role ? [step.role] : CLICK_ROLES, within: step.within };
+        /* With no role asked, a plain name is also met by words that show as that one line (a headline, a title), compared the way
+           the tree reports them: a line break or a run of spaces in a label is one space. */
+        const plain = !step.role && !isTagTarget(step.waitFor) && !isTextTarget(step.waitFor) && !isNearTarget(step.waitFor);
+        const met = (tree) => showingMatches(tree, spec).length > 0 || (plain && showsLine(tree, step.waitFor, step.within));
         const limit = clock.now() + seconds * 1000;
         let tree = await read();
-        while (showingMatches(tree, spec).length === 0 && clock.now() < limit) {
+        while (!met(tree) && clock.now() < limit) {
           await clock.sleep(POLL_MS);
           tree = await read();
         }
-        if (showingMatches(tree, spec).length === 0)
+        if (!met(tree))
           throw new StepError(
             `no visible ${targetWords(step.waitFor, step.role ?? "control")}${step.within ? ` inside ${step.within}` : ""} within ${seconds}s. Matches: ${matchesNote(tree, spec)}`,
             { kind: "missing" },

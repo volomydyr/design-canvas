@@ -15,6 +15,12 @@
  *            the file. In one process, concurrent identical reads wait for the one fetch. With no canvas folder (a test, a tool
  *            run outside a project) the copy lives in memory for the process only. `CANVAS_OUTSIDE_DIR` names the folder outright.
  *            The newest runs' folders are kept (`KEEP_RUNS`), older ones are removed when a new run starts its folder.
+ *   parts    a page's own files from another host (a font stylesheet, a font, a CDN script or stylesheet, an image:
+ *            `isOutsidePart` in network.mjs) share the same store (`servePart`). The first fetch of the run is made by the tool
+ *            (`route.fetch`), so it can be cut: one that has not answered after `PART_CUTOFF_MS` is failed for the page, kept as
+ *            failed for the rest of the run (later loads fail it at once) and named in one line. A page whose <head> waits on a
+ *            stylesheet that never answers would otherwise never fire DOMContentLoaded or load, and every navigation waiting for
+ *            them would sit out its timeout. An answer that comes after the cutoff is dropped: the run stays as it was cut.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
@@ -40,7 +46,13 @@ const WAIT_MS = 20_000;
 /** A lock older than this belongs to a process that died mid-fetch. */
 const STALE_LOCK_MS = 30_000;
 /** The headers of an answer a page reads; the rest (length, encoding, cookies) describe the transfer, not the data. */
-const KEPT_HEADERS = /^(?:content-type|content-language|access-control-.*|vary|etag|last-modified)$/i;
+const KEPT_HEADERS = /^(?:content-type|content-language|access-control-.*|cross-origin-resource-policy|timing-allow-origin|vary|etag|last-modified)$/i;
+/**
+ * How long the first fetch of a page part from another host may take before it is failed for the run. A healthy one answers in
+ * well under a second (a font stylesheet about 0.25 s, a 600 KB CDN script under 0.8 s, measured on this machine), so six
+ * seconds cuts only a host that is down or hanging.
+ */
+export const PART_CUTOFF_MS = 6_000;
 
 export const runId = () => process.env[RUN_ENV];
 export const keyOf = (method, url) => `${String(method).toUpperCase()} ${url}`;
@@ -169,6 +181,11 @@ export async function answerOf(request) {
     if (/ABORTED|aborted/.test(last.failure?.()?.errorText ?? "")) return null;
     return { failed: "internetdisconnected" };
   }
+  return answerOfResponse(response);
+}
+
+/** An answer as it is kept, from a browser `Response` or a fetched `APIResponse`. */
+async function answerOfResponse(response) {
   const headers = {};
   for (const { name, value } of await response.headersArray()) if (KEPT_HEADERS.test(name)) headers[name.toLowerCase()] = value;
   let body = Buffer.alloc(0);
@@ -219,6 +236,77 @@ export async function serveOutside(route, store = runStore()) {
       sendOn();
       try {
         return await Promise.race([answerOf(request), sleep(WAIT_MS).then(() => null)]);
+      } catch {
+        return null;
+      }
+    })
+    .catch(() => null);
+  const first = await Promise.race([answer.then((kept) => ({ kept })), sent.then(() => null)]);
+  if (first === null) return undefined;
+  if (!first.kept) return route.fallback();
+  if (first.kept.failed) return route.abort(first.kept.failed);
+  return route.fulfill(fulfilmentOf(first.kept, request));
+}
+
+
+/** "fonts.googleapis.com/css2": a file named by its host and path, without its query. */
+export const partName = (url) => {
+  try {
+    const { host, pathname } = new URL(url);
+    return `${host}${pathname}`;
+  } catch {
+    return String(url);
+  }
+};
+
+/** The line said once, by the process that cut it, when a page part's first fetch of the run did not answer in time. */
+export const cutLine = (url, cutoffMs = PART_CUTOFF_MS) =>
+  `a file from another host did not answer within ${Math.round(cutoffMs / 1000)} s; pages load without it for the rest of this run: ${partName(url)}`;
+
+/** A fetch that failed because its page, context or browser closed: nothing is learned about the host. */
+const closedError = (error) => /closed|disposed/i.test(String(error?.message ?? error));
+
+/**
+ * Answer a routed page part from another host (`isOutsidePart` in network.mjs) from the run's store. The first fetch of the run is
+ * made here, with `route.fetch`, and raced against `cutoffMs`: an answer in time is kept and fulfilled to this and every later
+ * load; one still unanswered at the cutoff is kept as timed out, said once through `say`, and every later load of the run is
+ * failed at once. Its late answer changes nothing. When this process cannot fetch it at all (a name only the browser resolves, a
+ * proxy only the browser knows), the browser sends it on itself, as `serveOutside` does, and its answer is kept the same way; one
+ * that has not come by the cutoff is kept as timed out for the later loads.
+ */
+export async function servePart(route, store = runStore(), { cutoffMs = PART_CUTOFF_MS, say = () => {} } = {}) {
+  const request = route.request();
+  if (sentOn.has(request)) return route.fallback();
+  const url = request.url();
+  const started = Date.now();
+  /* Set when the first fetch hands the request to the browser: this handler returns so the request can go ahead. */
+  let sendOn;
+  const sent = new Promise((resolve) => (sendOn = resolve));
+  const timedOut = () => {
+    say(cutLine(url, cutoffMs));
+    return { failed: "timedout" };
+  };
+  const answer = store
+    .answer(keyOf("GET", url), async () => {
+      /* Asked fresh: an answer kept for the whole run is never a "not modified" against a cache that may be gone. */
+      const headers = Object.fromEntries(Object.entries(request.headers()).filter(([name]) => !/^if-/i.test(name)));
+      const fetched = route
+        .fetch({ headers, timeout: cutoffMs + 1_000 })
+        .then(answerOfResponse)
+        .catch((error) => (closedError(error) ? null : "unreachable"));
+      let timer;
+      const cut = new Promise((resolve) => (timer = setTimeout(() => resolve("cut"), cutoffMs)));
+      const first = await Promise.race([fetched, cut]);
+      clearTimeout(timer);
+      if (first === "cut") return timedOut();
+      if (first !== "unreachable") return first;
+      sentOn.add(request);
+      await route.fallback();
+      sendOn();
+      const left = Math.max(0, cutoffMs - (Date.now() - started));
+      try {
+        const browsers = await Promise.race([answerOf(request), sleep(left).then(() => "cut")]);
+        return browsers === "cut" ? timedOut() : browsers;
       } catch {
         return null;
       }

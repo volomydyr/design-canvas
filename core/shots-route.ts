@@ -781,6 +781,25 @@ export function shotsRoute(
         }
       }
 
+      /**
+       * A reference picture an option was built from (`CanvasScreen.references`), from `design-canvas/evidence/<slug>/`. Only a
+       * path a screen of this canvas names, relative and inside that folder, so the route cannot be walked out of it.
+       */
+      const referenceFile = params.get("reference");
+      if (referenceFile) {
+        const named = allScreens(declaration).some(({ screen }) => (screen.references ?? []).some((one) => one.file === referenceFile));
+        const inside = path.normalize(referenceFile);
+        if (!named || referenceFile.includes("\\") || path.isAbsolute(inside) || inside.split(path.sep).includes(".."))
+          return new Response("Not found", { status: 404 });
+        try {
+          const bytes = await fs.readFile(at(path.join(EVIDENCE, slug, inside)));
+          const type = /\.png$/i.test(inside) ? "image/png" : /\.webp$/i.test(inside) ? "image/webp" : "image/jpeg";
+          return new Response(new Uint8Array(bytes), { headers: { "content-type": type, "cache-control": "no-cache" } });
+        } catch {
+          return new Response("Not found", { status: 404 });
+        }
+      }
+
       /* A canvas's cover for the home page (`tool/canvas-cover.mjs`): only the two names it writes, never a path from the query. */
       const coverTheme = params.get("cover");
       if (coverTheme === "dark" || coverTheme === "light") {

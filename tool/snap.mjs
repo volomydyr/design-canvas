@@ -627,12 +627,59 @@ export function cleanupPartial(missing) {
 /** A check's verdict in its output: its last `PASS` or `FAIL` line, whatever it printed after it. */
 const verdictOf = (check) => check.output.split("\n").map((line) => line.trim()).findLast((line) => /^(PASS|FAIL)\b/.test(line)) ?? `exit ${check.status}`;
 
+/** How long a device explorer waits for a background Design System run of an earlier snap (the Design System's own wait). */
+export const LATER_WAIT_MS = 15 * 60_000;
+/**
+ * The device explorer's turn on the phone: after this run's Design System pictures (`systemRun`), and after a background
+ * Design System run of an earlier snap (`laterRunning`), since each launches the same app on the same device and the explorer
+ * would read their screens as the app's. Each wait is said in one line. Returns null once the phone is free, else the line
+ * saying the background run is still going after `waitMs`.
+ */
+export async function deviceExplorerTurn({ systemRun, laterRunning = () => false, say = () => {}, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), waitMs = LATER_WAIT_MS, gapMs = 2000 }) {
+  const pending = Symbol("pending");
+  if ((await Promise.race([systemRun, Promise.resolve(pending)])) === pending) {
+    say("the explorer waits for the Design System's pictures to be in: they open the same app on the same device");
+    await systemRun;
+  }
+  if (!laterRunning()) return null;
+  say("the explorer waits for the background run of an earlier Design System to end (design-canvas/rounds/system-later.log): it opens the same app on the same device");
+  for (let waited = 0; laterRunning() && waited < waitMs; waited += gapMs) await sleep(gapMs);
+  return laterRunning()
+    ? `the background run of an earlier Design System is still going after ${Math.round(waitMs / 60_000)} minutes, and the explorer would read its screens as the app's: run snap again once it ends (design-canvas/rounds/system-later.json)`
+    : null;
+}
+
+/**
+ * The reason for a run whose explorer photographed no screen of the app: each page it tried, with the explorer's own failure line
+ * (`FAIL <route> ...: <why>`, `off <route> <why>`, `stop <route>: <why>`), the first three named.
+ */
+export function noScreenLine(exploreOutput) {
+  const tried = [];
+  for (const raw of String(exploreOutput ?? "").split("\n")) {
+    const line = raw.trim();
+    const failed = /^FAIL\s+(\/\S*(?:\s+\([^)]*\))?)\s+\d+ state\(s\), \d+ press\(es\):\s*(.*)$/.exec(line);
+    const off = failed ? null : /^off\s+(\/\S*(?:\s+\([^)]*\))?)\s+(.*)$/.exec(line);
+    const stop = failed || off ? null : /^stop\s+(\/\S*):\s*(.*)$/.exec(line);
+    const one = failed ?? off ?? stop;
+    if (one) tried.push(`${one[1]}: ${one[2].trim()}`);
+  }
+  const named = tried.slice(0, 3).join("; ");
+  return tried.length === 0
+    ? "the explorer photographed no screen of the app and named no page it tried: its lines are above"
+    : `the explorer photographed no screen of the app: ${named}${tried.length > 3 ? `; and ${tried.length - 3} more above` : ""}`;
+}
+
 /**
  * The last line. Ready only when the reviewer's app answered, and every capture and every check passed, Open on every frame
  * included. `results` holds each canvas's `{ slug, capture, check }` (`check` null when it did not run), `systemCheck` the Design
- * System canvas's check or null, `appDown` the line `reviewerAppDown` gave.
+ * System canvas's check or null, `appDown` the line `reviewerAppDown` gave, `noScreens` the line `noScreenLine` gave when a run
+ * that explored the app came back with no page of it: never ready, though the Design System beside it passed.
  */
-export function snapVerdict({ results, systemCheck = null, appDown = null }) {
+export function snapVerdict({ results, systemCheck = null, appDown = null, noScreens = null }) {
+  if (noScreens) {
+    const checked = systemCheck ? `design system: ${verdictOf(systemCheck)}` : "not run";
+    return { ready: false, line: `NOT READY: ${appDown ? `${appDown}; ` : ""}${noScreens} (check: ${checked})` };
+  }
   /* A run that made and checked nothing is never called ready. */
   if (results.length === 0 && !systemCheck) return { ready: false, line: `NOT READY: ${appDown ?? "this run made no canvas and checked nothing"} (check: not run)` };
   const several = results.length > 1;
@@ -1565,6 +1612,16 @@ async function main() {
     );
   /* A device app is explored on its device, which settings name: no address, lanes or browser sizes (`explorerStep`). */
   const exploring = explorerStep(plan, { slug, appBase: app.base, routes, deviceFlags, everything, explorerFlags: narrowing, lanes: server.lanes });
+  /* One app on one device: the Design System's pictures launch the same app on the same simulator or emulator, so a device
+     explorer starts once they are in (`deviceExplorerTurn`). A web explorer runs beside them. */
+  if (!onlySystem && onDevice) {
+    const { laterRunning } = await import("./ios/later.mjs");
+    const stuck = await deviceExplorerTurn({ systemRun, laterRunning: () => plan.platform === "ios" && laterRunning(CANVAS_DIR), say });
+    if (stuck) {
+      console.error(`snap: ${stuck}`);
+      process.exit(1);
+    }
+  }
   const explore = onlySystem ? { status: 0, output: "" } : await step(exploring.label, tool(plan.explorer), exploring.args);
   /* A phone explorer names the controls it did not follow, since they open a surface outside the app. A step's own output
      shows only when it fails, so those lines are said here; an explorer that offers none says none. */
@@ -1819,7 +1876,10 @@ async function main() {
     const empty = emptyCanvasLines({ canvasDir: CANVAS_DIR, slug: one, screens: declared });
     if (empty.length > 0) emptied.push(empty.join("; "));
   }
+  /* A run that explored the app and came back with no page of it has photographed nothing of the app, whatever else passed. */
+  const noScreens = !onlySystem && canvases.length === 0 ? noScreenLine(explore.output) : null;
   const judgment = [
+    ...(noScreens ? [noScreens] : []),
     /* A capture stopped on one cause first: fixing it is the whole of that canvas's next step. */
     ...results.flatMap(({ slug: one, cause, devOnly }) => (cause ? [cause, ...(devOnly ? [devOnly] : [])] : []).map((line) => `${results.length > 1 ? `${one}: ` : ""}${line}`)),
     ...emptied,
@@ -1858,7 +1918,7 @@ async function main() {
   /* How the canvases' size came about, against their last runs: a canvas that grew by exploring shows it here. */
   const frames = framesLine({ counts: new Map(results.map(({ slug: one }) => [one, counts.get(one)]).filter(([, count]) => count)), last: lastCounts });
   if (frames) console.log(`\n${frames}`);
-  const verdict = snapVerdict({ results, systemCheck, appDown });
+  const verdict = snapVerdict({ results, systemCheck, appDown, noScreens });
   /* Only a run that ends ready reaches the reviewer's canvas: every canvas it made in one pass, after the run's verdict is in each
      canvas's record (`endSnapRecords`), so a canvas whose own check passed in a run that did not is never shown. */
   endSnapRecords(CANVAS_DIR, results.map(({ slug: one }) => one), verdict.ready);
