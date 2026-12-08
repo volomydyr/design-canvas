@@ -168,21 +168,21 @@ test("the hook finds a load anywhere in a long transcript, quickly, and says not
   };
   /* A load in the last eight megabytes is seen. */
   writeFileSync(transcript, `${"x".repeat(10 * 1024 * 1024)}${load}\n${"y".repeat(1000)}\n`);
-  const near = answer(bash("node design-canvas/round.mjs --canvas s", { transcript_path: transcript }));
+  const near = answer(bash("node design-canvas/round.mjs --canvas s > /dev/null 2>&1 &", { transcript_path: transcript }));
   assert.equal(near.permissionDecision, undefined);
   /* One further back than that is found by one search through the whole file (Claude Code never puts an already loaded skill in
      again), and a transcript with none is refused, both in seconds. */
   const far = path.join(dir, "far.jsonl");
   writeFileSync(far, `${load}\n${"y".repeat(9 * 1024 * 1024)}\n`);
   const started = Date.now();
-  assert.equal(answer(bash("node design-canvas/round.mjs --canvas s", { transcript_path: far })).permissionDecision, undefined);
+  assert.equal(answer(bash("node design-canvas/round.mjs --canvas s > /dev/null 2>&1 &", { transcript_path: far })).permissionDecision, undefined);
   const never = path.join(dir, "never.jsonl");
   writeFileSync(never, `${"y".repeat(9 * 1024 * 1024)}\n`);
-  const refused = answer(bash("node design-canvas/round.mjs --canvas s", { transcript_path: never }));
+  const refused = answer(bash("node design-canvas/round.mjs --canvas s > /dev/null 2>&1 &", { transcript_path: never }));
   assert.equal(refused.permissionDecision, "deny");
   assert.match(refused.permissionDecisionReason, /The design-canvas skill has not been loaded/);
   assert.ok(Date.now() - started < 5000);
-  const none = answer(bash("node design-canvas/round.mjs --canvas s"));
+  const none = answer(bash("node design-canvas/round.mjs --canvas s > /dev/null 2>&1 &"));
   assert.equal(none.permissionDecision, undefined);
 });
 
@@ -222,10 +222,10 @@ test("the installer merges its hook entries once, beside the hooks already there
   assert.equal(install(dir, repo).status, 0);
   assert.equal(install(dir, repo).status, 0);
   const entries = hookEntries(repo, "PreToolUse");
-  assert.deepEqual(entries.map((entry) => entry.matcher), ["Bash", "Write|Edit|MultiEdit"], "the same two entries however many installs");
+  assert.deepEqual(entries.map((entry) => entry.matcher), ["Bash", "Write|Edit|MultiEdit", "Read|Agent|Task"], "the same three entries however many installs");
   assert.equal(hookEntries(repo, "PostToolUse").length, 1, "and one after a tool");
   const all = JSON.parse(readFileSync(path.join(repo, ".claude", "settings.local.json"), "utf8")).hooks.PreToolUse;
-  assert.equal(all.length, 3, "the older reminder entry is gone");
+  assert.equal(all.length, 4, "the older reminder entry is gone");
   assert.equal(all[0].hooks[0].command, "echo mine", "the project's own hook is kept, first");
   for (const file of ["reminders.mjs", "hook.mjs", "checks-answer.mjs"]) assert.ok(!existsSync(path.join(repo, "design-canvas", file)), `${file} stays in the skill`);
   for (const entry of entries) assert.equal(hookFileOf(entry.hooks[0].command), HOOK, "the entries run the skill's own hook");
@@ -237,7 +237,7 @@ test("a local settings file git does not ignore gets the exclude rule and its en
   const out = install(dir, repo);
   assert.equal(out.status, 0, out.stdout + out.stderr);
   assert.match(out.stdout, /Canvas hooks: \.claude\/settings\.local\.json was not ignored by git, so the rule is now in /);
-  assert.equal(hookEntries(repo, "PreToolUse").length, 2);
+  assert.equal(hookEntries(repo, "PreToolUse").length, 3);
   assert.equal(spawnSync("git", ["-C", repo, "status", "--short"], { encoding: "utf8", env: envFor(dir) }).stdout.includes(".claude"), false);
 
   const dir2 = scratch();

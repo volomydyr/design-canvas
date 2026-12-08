@@ -192,7 +192,8 @@ test("a new design in the product's look is refused; one with its own world is c
   const secondSaid = `${second.stdout}\n${second.stderr}`;
   tell(secondSaid);
   assert.doesNotMatch(secondSaid, /keeps today's visual world|nobody can read them|breaks a word/, secondSaid);
-  assert.match(secondSaid, /outside --only: history: "Spent in February"/, secondSaid);
+  assert.match(secondSaid, /1 frame\(s\) outside --only hold words whose sources changed since their pictures/, secondSaid);
+  assert.doesNotMatch(secondSaid, /outside --only: history/, "a frame the round did not touch is not named in its notes");
   assert.match(secondSaid, /the sheets, one per screen, today beside every option: design-canvas\/rounds\/home\/sheets\/budget\.png/, secondSaid);
   assert.ok(existsSync(path.join(canvasDir, "rounds", "home", "sheets", "budget.png")), "the sheet is written");
   assert.match(secondSaid, /Budget in option 1 \(Budget in a night look\): no line in design-canvas\/project\/explore\/home\/seen\.json|nothing is written in design-canvas\/project\/explore\/home\/seen\.json yet/, secondSaid);
@@ -209,4 +210,7 @@ test("a new design in the product's look is refused; one with its own world is c
   tell(readySaid);
   assert.equal(ready.status, 0, readySaid);
   assert.match(ready.stdout.trim().split("\n").at(-1), /^ROUND READY FOR REVIEW \(1 option\(s\) looked at on their sheets; check: /, readySaid);
+  /* Finished by the seen step, the round is published: the reviewer's canvas now holds the exploration. */
+  const published = JSON.parse(readFileSync(path.join(canvasDir, "rounds", "_passed", "home", "index.json"), "utf8"));
+  assert.ok((published.declaration?.explorations ?? []).length > 0, "the published canvas holds the exploration once the round is seen");
 });

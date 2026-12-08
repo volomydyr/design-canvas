@@ -168,7 +168,7 @@ export function devOnlyLine({ route, label, appUrl, base }) {
   return (
     `${DEV_ONLY_PREFIX}${route} gets past ${label} on your running app at ${appUrl} but not on the production build this run photographs (${base}), ` +
     `so the page depends on something only development has (a dev-only flag or code path). ` +
-    `Set "captureFrom": "dev" in design-canvas/settings.json to photograph your running app instead`
+    `Run snap with --capture-from dev (it writes "captureFrom": "dev" in design-canvas/settings.json) to photograph your running app instead`
   );
 }
 

@@ -6,12 +6,14 @@
  * For every page of the direction, one picture: `design-canvas/evidence/<slug>/built/<direction>/beside-<page>.jpg`, the page's
  * reference picture(s) from its plan on the left and the built screen's first screenful on the right
  * (`built/<direction>/<page>.png`, as the builder photographed it), all at one height, labelled "Reference" and "Built". A builder
- * looks at it to see where the screen drifted from what it was built after. The round refuses a first-round direction whose beside
- * pictures are older than its files (`besideProblems`).
+ * looks at it to see where the screen drifted from what it was built after. Beside each picture, `beside-<page>.json` keeps the hash
+ * of what it shows (`besideStamp`): the direction's files, the reference pictures and the built picture, by their bytes. The round
+ * refuses a first-round direction whose beside pictures no longer show its files (`besideProblems`).
  *
  * DELETE WITH: the design-canvas/ folder.
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -21,6 +23,8 @@ const PICTURE_EXTS = [".png", ".jpg", ".jpeg", ".webp"];
 
 export const builtDir = (canvasDir, slug, id) => path.join(canvasDir, "evidence", slug, "built", id);
 export const besideFile = (canvasDir, slug, id, page) => path.join(builtDir(canvasDir, slug, id), `beside-${page}.jpg`);
+/** The hash a beside picture was taken of, kept beside it. */
+export const stampFile = (picture) => picture.replace(/\.jpg$/, ".json");
 
 /** The built screen's first screenful of a page: `built/<direction>/<page>.png` (or .jpg, .jpeg, .webp), or null. */
 export function builtPicture(canvasDir, slug, id, page) {
@@ -74,7 +78,87 @@ export function besidePlan({ root, canvasDir, slug, id, map, optionIds = () => [
       );
     pages.push({ page: question.id, surface: question.surface ?? question.id, refs, built, out: besideFile(canvasDir, slug, id, question.id), missing });
   }
+  if (pages.length === 0) return pages;
+  const files = directionFiles({ root, canvasDir, slug, id, optionFiles: directionOptionFiles(canvasDir, slug, id) });
+  for (const one of pages) one.stamp = besideStamp({ files, refs: one.refs, built: one.built });
   return pages;
+}
+
+const sha = (data) => createHash("sha256").update(data).digest("hex");
+const bytesHash = (file) => {
+  try {
+    return sha(readFileSync(file));
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * What a beside picture shows, by bytes and never by path or slug: `files` the hash of the direction's own files, `hash` that with
+ * the reference pictures and the built picture. A page without its built picture or references has no `hash`, and a direction
+ * with no files found has neither, so it is judged by time alone.
+ */
+export function besideStamp({ files, refs = [], built = null }) {
+  if (files.length === 0) return { files: null, hash: null };
+  const filesHash = sha(files.map(bytesHash).sort().join("\n"));
+  if (!built || refs.length === 0) return { files: filesHash, hash: null };
+  return { files: filesHash, hash: sha(JSON.stringify({ files: filesHash, refs: refs.map(bytesHash).sort(), built: bytesHash(built) })) };
+}
+
+/** Keeps the hash of what a page's beside picture shows beside it (`page` from `besidePlan`, its picture just taken). */
+export function recordBeside(page) {
+  if (!page.stamp?.hash) return;
+  writeFileSync(stampFile(page.out), `${JSON.stringify({ at: new Date().toISOString(), ...page.stamp })}\n`, "utf8");
+}
+
+/** A direction's option files, every page's: `project/explore/<slug>/<page>/<direction>.*`. */
+export function directionOptionFiles(canvasDir, slug, id) {
+  const exploreDir = path.join(canvasDir, "project", "explore", slug);
+  const files = [];
+  try {
+    for (const page of readdirSync(exploreDir)) {
+      const dir = path.join(exploreDir, page);
+      if (!statSync(dir).isDirectory()) continue;
+      for (const name of readdirSync(dir)) if (name.startsWith(`${id}.`) && statSync(path.join(dir, name)).isFile()) files.push(path.join(dir, name));
+    }
+  } catch {
+    /* No exploration folder: no files. */
+  }
+  return files.sort();
+}
+
+const readStamp = (file) => {
+  try {
+    const kept = JSON.parse(readFileSync(file, "utf8"));
+    return kept && typeof kept.files === "string" ? kept : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Whether the same files of a page were set beside their references under another slug of the project. */
+function besideElsewhere(canvasDir, slug, page, files) {
+  if (!files) return false;
+  const evidence = path.join(canvasDir, "evidence");
+  let slugs = [];
+  try {
+    slugs = readdirSync(evidence).filter((one) => one !== slug);
+  } catch {
+    return false;
+  }
+  for (const other of slugs) {
+    let ids = [];
+    try {
+      ids = readdirSync(path.join(evidence, other, "built"));
+    } catch {
+      continue;
+    }
+    for (const id of ids) {
+      const picture = besideFile(canvasDir, other, id, page);
+      if (existsSync(picture) && readStamp(stampFile(picture))?.files === files) return true;
+    }
+  }
+  return false;
 }
 
 const escapeHtml = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -116,6 +200,7 @@ export async function writeBeside(pages, { chromium }) {
           await page.goto(pathToFileURL(html).href);
           await page.waitForFunction(() => [...document.images].every((image) => image.complete), null, { timeout: 15_000 }).catch(() => undefined);
           await page.screenshot({ path: one.out, fullPage: true, type: "jpeg", quality: 85 });
+          recordBeside(one);
           written.push(one.out);
         } finally {
           await page.close().catch(() => undefined);
@@ -160,19 +245,29 @@ export function directionFiles({ root, canvasDir, slug, id, optionFiles = [] }) 
 }
 
 /**
- * The round's lines for first-round directions with no beside picture newer than their files: one per direction. `options` are the
- * round's option files `[{ question, id, file }]`; `tool` how a line names explore-map.mjs. Every page of a direction needs one.
+ * The round's lines for first-round directions with no beside picture of their files as they are now: one per direction. `options`
+ * are the round's option files `[{ question, id, file }]`; `map` the question map, whose plans name each page's reference pictures;
+ * `tool` how a line names explore-map.mjs. Every page of a direction needs one. A picture is judged by the hash kept beside it
+ * (`besideStamp`): its own when it matches, or the same files set beside their references under another slug of the project, as
+ * when options are copied to a new canvas. A picture taken before hashes were kept is judged by its time, newer than the files.
  */
-export function besideProblems({ root, canvasDir, slug, options, tool = "explore-map.mjs" }) {
+export function besideProblems({ root, canvasDir, slug, options, map = null, tool = "explore-map.mjs" }) {
   const lines = [];
   const ids = [...new Set(options.map((one) => one.id))];
+  const numbered = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  const optionIds = (question) => [...new Set(options.filter((one) => one.question === question.id).map((one) => one.id))].sort(numbered);
   for (const id of ids) {
     const mine = options.filter((one) => one.id === id);
     const files = directionFiles({ root, canvasDir, slug, id, optionFiles: mine.map((one) => one.file) });
     const newest = Math.max(0, ...files.map((file) => statSync(file).mtimeMs));
+    const plans = map ? new Map(besidePlan({ root, canvasDir, slug, id, map, optionIds }).map((one) => [one.page, one])) : new Map();
     const stale = mine.map((one) => one.question).filter((page) => {
       const file = besideFile(canvasDir, slug, id, page);
-      return !existsSync(file) || statSync(file).mtimeMs < newest;
+      const stamp = plans.get(page)?.stamp ?? besideStamp({ files: directionFiles({ root, canvasDir, slug, id, optionFiles: directionOptionFiles(canvasDir, slug, id) }) });
+      const kept = existsSync(file) ? readStamp(stampFile(file)) : null;
+      if (kept) return !(stamp.hash && kept.hash === stamp.hash) && !besideElsewhere(canvasDir, slug, page, stamp.files);
+      if (existsSync(file) && statSync(file).mtimeMs >= newest) return false;
+      return !besideElsewhere(canvasDir, slug, page, stamp.files);
     });
     if (stale.length)
       lines.push(

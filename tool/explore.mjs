@@ -58,6 +58,8 @@
  * due (prepare.mjs).
  *
  * The overlays declared in design-canvas/dismiss.json are dismissed after every load, as in the capture.
+ * A notice the app shows over every page (an update banner, a cookie bar) is found on the first pages before exploring, dismissed
+ * the same way from then on and written to dismiss.json; the run's last lines name it (dismiss-notices.mjs).
  *
  * It writes design-canvas/generated/<slug>.json: `{ generatedAt, appUrl, pages, scope, flows }`, the flows in the declaration's own
  * shape (one flow per page, its states and the presses between them), `scope` the pages and narrowing flags this run was given
@@ -71,19 +73,20 @@
  * DELETE WITH: the design-canvas/ folder.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { chromium } from "playwright";
 
 import { desktopViewport, pageBrowser } from "./page-engine.mjs";
+import { coveringNotices, declaredClaims, NOTICES_IN_PAGE, noticeWatch } from "./dismiss-notices.mjs";
 
-import { clickDismissals, closeBrowser, deadRedirectLine, die, failurePicture, guardWrites, hmrSocketPattern, launchBrowser, loadDismissals, openContext, requireStorageState, seedDismissals } from "./browser-guards.mjs";
+import { clickDismissals, closeBrowser, deadRedirectLine, die, failurePicture, guardWrites, hmrSocketPattern, launchBrowser, loadDismissals, onSignInRoute, openContext, requireStorageState, seedDismissals, signedOutLine } from "./browser-guards.mjs";
 import { requireAppAnswers } from "./app-reachable.mjs";
-import { applyNetwork, mergeNetwork, operationsOf, readVerdict } from "./network.mjs";
+import { applyNetwork, brokenImageLines, foreignHost, imageFault, mergeNetwork, operationsOf, QUIET_CAP_MS, QUIET_MS, readsChangeLookOnly, readVerdict } from "./network.mjs";
 import { appAddress, loadSettings, requireAppUrl } from "./project-settings.mjs";
 import { projectFrom } from "./project-root.mjs";
-import { filesReachedFrom } from "./closure.mjs";
+import { momentText, movedLines, steadyClaims, steadyName } from "./moment-words.mjs";
 import { cachedJobs, datedText, deviceFlag, devicePlan, DEVICE_VIEWPORTS, devicePlans, emptied, jobKey, missingProof, OTHER_DEVICES, routeFiles, routeOfKey, routeTable, sourceOf, templateOf, twinsOf } from "./explore-pages.mjs";
 import { adapterFor } from "./platforms/index.mjs";
 import { globalInputs } from "./live-pass.mjs";
@@ -92,15 +95,18 @@ import { textLength } from "./shot-guard.mjs";
 import { drawnPartsOptions, frameClock, frameStorage, touchContext, touchOf } from "./runtime-bundle.mjs";
 import { parseClock } from "./runtime/canvas-runtime.js";
 import { brokenLoads, watchLoads } from "./load-failures.mjs";
-import { frameStamp, handOverDir, HOLD_SLOW_TIMERS, measureOrigins, pictureParts, QUICK_MOTION, pageLength, shootFrame, shotEntry, SLOW_TIMER_MS, THAW, WATCH_CHANGES, writeHandOverIndex, writeHandOverPicture } from "./shoot.mjs";
+import { armHold, frameStamp, freezeTime, settle as settleShot, FREEZE_TIME, handOverDir, HOLD_SLOW_TIMERS, measureOrigins, nearlyEmpty, otherStates, pictureParts, QUICK_MOTION, pageLength, shootFrame, shotEntry, SLOW_TIMER_MS, THAW, WATCH_CHANGES, writeHandOverIndex, writeHandOverPicture } from "./shoot.mjs";
 import { whatOpened } from "./explore-doors.mjs";
 import { decideWholePage, keepsPointer, MAX_STEPS, measurePage, PLACEHOLDERS, pointerAway, readClaims, readSurfaceText, runSteps, scrollStepFor } from "./steps.mjs";
 import { markGone, matchedFrom, missingFrom, readLedger, recordShapes, renameResult, stableIds, writeLedger } from "./explore-ids.mjs";
 import { writeExplored } from "./explorer-removals.mjs";
+import { allDropped, DATA_CLAIM_PLACES, dataClaimLines, dataStateOf, dataStatesLine, droppedNow, pageFilesStamp, ruleKeyOf } from "./data-states.mjs";
+import { filesReachedFrom } from "./closure.mjs";
 import { routeStaticFiles } from "./static-files.mjs";
 import { checkAppHealth, stopClause } from "./app-health.mjs";
 import { devCommand } from "./dev-server.mjs";
-import { leftoverBrowsers, markProject } from "./browser-lifecycle.mjs";
+import { browserEnd, closedUnder, leftoverBrowsers, lostBrowserCause, markProject } from "./browser-lifecycle.mjs";
+import { serverBack, serverDrop, SERVER_BACK_MS } from "./production-app.mjs";
 import { capOf, keptInProgress, keptStates, pageDone, serverPart, spoken, watchRun } from "./explore-watch.mjs";
 
 /*
@@ -192,6 +198,17 @@ const ORDERED = true;
  * budget for its claims.
  */
 const LOAD_MS = numberOf("load-seconds", 60) * 1000;
+/** How long a state the two quick reaches missed is watched on its last reach (`reachState`) before it is given up. */
+const AGAIN_MS = 4000;
+/** How long a press may take on its last try (`runTicket`), where the first two had a second and a half. */
+const PRESS_AGAIN_MS = 6000;
+/** Why a press of the app's order was not made, as the closing note says it. */
+const LOST_WHY = {
+  notAgain: "its state did not show again",
+  notPressed: "the browser could not press it",
+  notReached: "what it opened did not show again by its own presses",
+  cap: "past the cap of controls a state",
+};
 const PRESS_LOAD_MS = 25_000;
 /** How many controls of one state are tried. */
 const PRESSES = numberOf("presses", WHOLE_APP ? APP_CAPS.presses : 30);
@@ -282,33 +299,26 @@ const AS_A_PERSON = () => {
   }
 };
 
+/**
+ * Every change to a document stamped (`__canvasChangedAt`), for the settle's two reads alike, on a page the explorer does not
+ * photograph; a photographed one has the capture's own stamp (`WATCH_CHANGES` in shoot.mjs). Self-contained.
+ */
+const CHANGE_STAMP = () => {
+  if (window.__canvasChangedAt !== undefined) return;
+  window.__canvasChangedAt = performance.now();
+  new MutationObserver(() => {
+    window.__canvasChangedAt = performance.now();
+  }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+};
+/**
+ * How long words that read alike may wait for the page under them to stop changing (a number counting up, frame by frame):
+ * longer than such a count lasts, and short enough that a page that never stops costs it once per tab.
+ */
+const MOVING_MS = 1500;
+
 /** What a frame's `scroll` step does to its control (steps.mjs): brought to the top of what scrolls it, at once. */
 const SCROLL_STEP = (el) => el.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
 const heldTimers = (page) => page.evaluate(() => window.__canvasSlowHeld ?? 0).catch(() => 0);
-/**
- * The page's short timeouts still to fire, counted as a one-page app's are (`__canvasPending`, `HOLD_SLOW_TIMERS` in shoot.mjs) but
- * none held: what a press shows a moment later (a dialog filled after a short delay) is waited for, not raced (`settle`).
- */
-const TRACK_SHORT_TIMERS = (longMs) => {
-  if (window.__canvasPending !== undefined) return;
-  const pending = new Set();
-  window.__canvasPending = () => pending.size;
-  const realSet = window.setTimeout.bind(window);
-  const realClear = window.clearTimeout.bind(window);
-  window.clearTimeout = (id) => {
-    pending.delete(id);
-    return realClear(id);
-  };
-  window.setTimeout = (handler, ms, ...rest) => {
-    if (typeof handler !== "function" || Number(ms) >= longMs) return realSet(handler, ms, ...rest);
-    const id = realSet((...args) => {
-      pending.delete(id);
-      handler(...args);
-    }, ms, ...rest);
-    pending.add(id);
-    return id;
-  };
-};
 /**
  * A tab's own copy of the page's storage, taken as the page loads (after the seed and the first load's storage are planted): reads and
  * writes stay in this tab, so one tab's saves never reach another tab's app. Writes are counted as `COUNT_WRITES` counts them.
@@ -391,6 +401,10 @@ const PICTURE_SCALE = settings.pictureScale ?? 1;
 const QUICK_SHOT = { quietMs: 100, pauseMs: 50, gapMs: 120, claimMs: 300, probe: true };
 /** How long one picture may take in the explorer: past it, the capture takes that frame. */
 const PHOTO_LIMIT_MS = 20_000;
+/** A retake with the capture's own waits: the capture's claim budget, with room for the rest of its shutter. */
+const RETAKE_LIMIT_MS = 45_000;
+/** A proving aid: every one-pass picture's first try is refused, so each is taken again on the spot (`CANVAS_EXPLORE_RETAKE_ALL`). */
+const RETAKE_ALL = process.env.CANVAS_EXPLORE_RETAKE_ALL === "1";
 /** A debugging aid: the decisions on every press whose result shows these words are printed (`CANVAS_EXPLORE_TRACE`). */
 const TRACE = process.env.CANVAS_EXPLORE_TRACE || null;
 /** A measuring aid: every kept state's own lines (its open surface's, else the page's), written to this file at the end (`CANVAS_EXPLORE_LINES`). */
@@ -412,13 +426,22 @@ const shotLap = () => {
     at = now;
   };
 };
-const PHOTOGRAPH = WHOLE_APP && !argv.includes("--no-pictures");
+/**
+ * One pass (`--one-pass`, chosen by snap for a web run): an app of several pages is photographed while it is explored too, where a
+ * tab stands on a state reached by a fresh load and that state's own presses. Only the pictures are added: what is explored, how it
+ * is listed, which states are kept and where their arrows start stay exactly as without pictures (`PICTURE_LED` is the one-page
+ * app's way, where the pictures also decide those).
+ */
+const ONE_PASS = argv.includes("--one-pass");
+const PHOTOGRAPH = (WHOLE_APP || ONE_PASS) && !argv.includes("--no-pictures");
+const PICTURE_LED = PHOTOGRAPH && WHOLE_APP;
 /** What each picture records it draws, read as the capture reads it. */
 const PARTS = PHOTOGRAPH ? await pictureParts({ root: ROOT, canvasDir: CANVAS_DIR, settings, say: (line) => console.log(line) }) : null;
 
 /**
  * Where the run's time goes, by phase, summed over every tab (they run side by side, so the sum can pass the wall time):
- * `load` a page loaded and settled, `path` a state reached again by the explorer's own presses, `replay` by its steps, `press` a control pressed and settled,
+ * `load` a page loaded and settled, `path` a state reached again by the explorer's own presses, `replay` by its steps, `again` a
+ * state the two quick reaches missed, reached once more by its steps and watched until it holds still, `press` a control pressed and settled,
  * `read` a state read, `wait` a new state watched until it holds still, `back` the way back to the state a try started from.
  * Printed with the summary.
  */
@@ -436,6 +459,94 @@ const timed = async (name, run, slowWhat = null) => {
 };
 /** The way back to a state pressed in place, from a state on the way to it, instead of a fresh load (`goBack`). */
 let backInPlace = 0;
+
+/**
+ * The time the rest of the run will take, projected from what it has measured, said once as soon as the first measurements exist
+ * (`triedOne`) and again in the watch's "still working" line. A try is one press in the page's order with the load that reaches
+ * its state. `armed` is when exploring started, `firstAt` when the first try was decided, `tries` how many were, `starts` how long
+ * each page took from its start to its first try (its first load and listing), `finished` the tries of each page finished, and
+ * `toGo` counts the pages found and not yet started (set where the pages are queued).
+ */
+const COST = { armed: 0, firstAt: 0, tries: 0, said: false, starts: [], finished: [], toGo: () => 0 };
+/**
+ * The projection from a run's measurements, or null before they exist: until 30 seconds have passed, a page load and a press have
+ * been timed, and two tries were decided after the first, there is nothing measured to project from. `m`: `sinceMs` since
+ * exploring started; `windowMs` and `windowTries`, the wall time and the tries decided since the first try was, so the wall time
+ * one try takes with the tabs side by side leaves the first load and listing out; `phases` and `counts`, tab time and counts by
+ * phase summed over the tabs (`PHASES`, `COUNTS`); `open`, the pages being explored (`{ shown, tried, left }`); `finished`, the
+ * tries each finished page took; `starts`, each page's first load and listing; `toGo`, the pages found and not yet started.
+ * The rest is the tries left on the open pages, then each page to go at a page's start and a finished page's tries (else what the
+ * open pages come to so far). Past ten minutes it names the part that costs most. Returns `{ restMs, most, line, short }`.
+ */
+function projectRest(m) {
+  const ms = (name) => m.phases[name] ?? 0;
+  const count = (name) => m.counts[name] ?? 0;
+  if (m.sinceMs < 30_000 || m.windowTries < 2 || m.windowMs <= 0 || count("load") < 1 || count("press") < 1) return null;
+  const mean = (list) => (list.length > 0 ? list.reduce((sum, one) => sum + one, 0) / list.length : 0);
+  const perTry = m.windowMs / m.windowTries;
+  const perLoad = ms("load") / count("load");
+  const work = ["path", "replay", "press", "settle", "timers", "data", "read", "wait", "back", "quiet", "photo"].reduce((sum, name) => sum + ms(name), 0);
+  const perPress = work / count("press");
+  const left = m.open.reduce((sum, one) => sum + one.left, 0);
+  const perPage = mean(m.finished.length > 0 ? m.finished : m.open.map((one) => one.tried + one.left));
+  const startMs = mean(m.starts);
+  const pageMs = startMs + perPage * perTry;
+  const restMs = left * perTry + m.toGo * pageMs;
+  const secs = (one) => `${(one / 1000).toFixed(1)}s`;
+  const where = [
+    m.open.length > 0 ? `${Math.round(left)} press(es) left on ${m.open.map((one) => one.shown).join(", ")}` : "",
+    m.toGo > 0 ? `${m.toGo} page(s) found and still to go at about ${spoken(pageMs)} each (its first load and listing ${secs(startMs)}, then about ${Math.round(perPage)} press(es))` : "",
+  ]
+    .filter(Boolean)
+    .join(", then ");
+  let most = null;
+  if (restMs > 10 * 60_000) {
+    const part = [
+      ["load", ms("load")],
+      ["turn", ms("turn")],
+      ["press", work],
+    ].sort((a, b) => b[1] - a[1])[0][0];
+    most =
+      part === "load"
+        ? `most of it is slow page loads: each takes ${secs(perLoad)}, and every press starts from a fresh load, about ${Math.round(perPage)} a page`
+        : part === "turn"
+          ? `most of it is tabs waiting their turn: presses are decided in a fixed order, so a tab whose press came back waits for the presses before it, ${secs(ms("turn") / Math.max(1, count("turn")))} a wait on average`
+          : `most of it is the many presses a page: about ${Math.round(perPage)} a page, each ${secs(perPress)} on top of its load`;
+  }
+  const short = `about ${spoken(restMs)} left by what was measured${where ? ` (${where})` : ""}${most ? `; ${most}` : ""}`;
+  return {
+    restMs,
+    most,
+    short,
+    line: `explore: measured over the first ${spoken(m.sinceMs)}: a page load takes ${secs(perLoad)}, a press ${secs(perPress)} on top of its load, and with the tabs side by side a press is decided every ${secs(perTry)}; ${short}`,
+  };
+}
+/** The projection from the run as it stands, or null (`projectRest`). */
+const projectNow = () => {
+  if (!COST.armed || COST.tries < 3) return null;
+  const now = Date.now();
+  return projectRest({
+    sinceMs: now - COST.armed,
+    windowMs: now - COST.firstAt,
+    windowTries: COST.tries - 1,
+    phases: Object.fromEntries(PHASES),
+    counts: Object.fromEntries(COUNTS),
+    open: [...beingExplored].filter((job) => job.tries).map((job) => ({ shown: job.shown, ...job.tries() })),
+    finished: COST.finished,
+    starts: COST.starts,
+    toGo: COST.toGo(),
+  });
+};
+/** One try decided: the first projection is said as soon as there is one. */
+const triedOne = () => {
+  COST.tries += 1;
+  if (COST.tries === 1) COST.firstAt = Date.now();
+  if (COST.said || !COST.armed || Date.now() - COST.armed < 30_000) return;
+  const out = projectNow();
+  if (!out) return;
+  COST.said = true;
+  console.log(out.line);
+};
 
 /**
  * What the capture plants in every frame's browser, from the settings, read the same way (tool/runtime-bundle.mjs in the
@@ -573,6 +684,9 @@ const devFile = (url) => NEXT_DEV_FILES.test(url.pathname) || STACK_DEV_FILES.so
  */
 const DISMISSALS = loadDismissals(CANVAS_DIR, slug, "explore");
 const dismissedCount = new Map();
+/* An app-wide notice (an update banner, a cookie bar) found on the first pages before exploring is dismissed as a declared one is,
+   and written to dismiss.json for the capture; each page's first load is read for the run's closing lines (dismiss-notices.mjs). */
+const NOTICES = noticeWatch({ canvasDir: CANVAS_DIR, dismissals: DISMISSALS, claims: () => declaredClaims(CANVAS_DIR) });
 /** Click the declared overlays showing now; returns how many were. */
 const dismissNow = async (page) => {
   if (DISMISSALS.clicks.length === 0) return 0;
@@ -1324,19 +1438,60 @@ const sourcesOf = (route) => {
  * picture does not show) is left out, and the capture takes that frame itself.
  */
 function handOver(flows) {
+  /* The last run's index goes first: a run stopped while this one writes its pictures leaves no index naming a picture it replaced. */
+  rmSync(path.join(handOverDir(CANVAS_DIR, slug), "index.json"), { force: true });
   const shots = {};
   const context = { root: ROOT, declaration: null, settings, globalInputs: globalInputs(ROOT) };
   const sizes = { desktop: { w: VIEWPORT.width, h: VIEWPORT.height }, ...Object.fromEntries(OTHER_DEVICES.filter((one) => PLANS[one]).map((one) => [one, PLANS[one].viewport])) };
   const changed = new Set([...SOURCES_AT_START].filter(([route, was]) => sourcesOf(route) !== was).map(([route]) => route));
+  /* Why a state's picture is left to the capture, counted for the run's line: every reason here is one the capture's own visit
+     settles, so a one-pass run that hands little over says why. */
+  const left = new Map();
+  const leave = (why) => left.set(why, (left.get(why) ?? 0) + 1);
+  /* One pass: two states of different pages whose pictures came out the same bytes are the capture's to judge (`notLoadedWhy`: a
+     loading or error screen served to both). */
+  const sameBytes = new Map();
+  if (!PICTURE_LED)
+    for (const flow of flows)
+      for (const screen of flow.screens) {
+        const photo = PHOTOS.get(screen.id);
+        if (photo) sameBytes.set(photo.entry.hash, [...(sameBytes.get(photo.entry.hash) ?? []), { ...screen, url: screen.route }]);
+      }
+  const twinned = (screen) => (sameBytes.get(PHOTOS.get(screen.id)?.entry.hash) ?? []).some((other) => other.id !== screen.id && otherStates({ ...screen, url: screen.route }, other));
   for (const flow of flows)
     for (const screen of flow.screens) {
       const photo = PHOTOS.get(screen.id);
-      if (!photo || photo.route !== screen.route || photo.device !== (screen.device ?? "desktop") || changed.has(screen.route) || screen.network?.length) continue;
+      if (screen.network?.length && (!photo?.network || JSON.stringify(photo.network) !== JSON.stringify(screen.network) || JSON.stringify(photo.expectMissing ?? []) !== JSON.stringify(screen.expectMissing ?? []))) {
+        leave(photo ? "data state taken under other rules or claims" : "data state not photographed");
+        continue;
+      }
+      if (!photo) {
+        leave("no picture kept while exploring");
+        continue;
+      }
+      if (photo.route !== screen.route || photo.device !== (screen.device ?? "desktop")) {
+        leave("another page or device");
+        continue;
+      }
+      if (changed.has(screen.route)) {
+        leave("its page's code changed during the run");
+        continue;
+      }
+      if (twinned(screen)) {
+        leave("same picture as another page's state");
+        continue;
+      }
       const expect = screen.expect ?? [];
-      if (!expect.every((claim) => photo.claimOf.has(claim))) continue;
+      if (!expect.every((claim) => photo.claimOf.has(claim))) {
+        leave("its claims changed after the picture");
+        continue;
+      }
       const origins = (flow.edges ?? []).filter((edge) => edge.from === screen.id && edge.origin).map((edge) => ({ to: edge.to, origin: edge.origin }));
       const boxes = photo.record?.originBoxes ?? new Map();
-      if (!origins.every((one) => boxes.has(one.origin))) continue;
+      if (!origins.every((one) => boxes.has(one.origin))) {
+        leave("an arrow's control is not in its picture");
+        continue;
+      }
       const declared = { ...screen, url: screen.route, deviceViewport: sizes[screen.device ?? "desktop"], network: screen.network ?? [], origins };
       const { entry } = photo;
       writeHandOverPicture(CANVAS_DIR, slug, screen.id, photo.picture);
@@ -1360,7 +1515,7 @@ function handOver(flows) {
      takes itself is taken the same way, so it holds still as the explorer's pictures did. */
   const held = WHOLE_APP ? flows.flatMap((flow) => flow.screens.map((one) => one.id)) : [];
   writeHandOverIndex(CANVAS_DIR, slug, { base, scale: PICTURE_SCALE, at: new Date().toISOString(), shots, ...(held.length > 0 ? { held } : {}) });
-  console.log(`photographed ${Object.keys(shots).length} state(s) for the capture to adopt (${path.relative(ROOT, handOverDir(CANVAS_DIR, slug))})`);
+  console.log(`photographed ${Object.keys(shots).length} state(s) for the capture to adopt (${path.relative(ROOT, handOverDir(CANVAS_DIR, slug))})${left.size > 0 ? `; left to the capture: ${[...left].map(([why, count]) => `${count} ${why}`).join(", ")}` : ""}`);
 }
 const pageIds = new Map();
 function pageIdOf(route) {
@@ -1377,6 +1532,8 @@ function pageIdOf(route) {
 const beingExplored = new Set();
 /** The reads already drawn held back (a loading frame), across every page. */
 const loadingSeen = new Set();
+/** The data states each page explored this run left out, by page, as reason keys (`DATA_LEFT_OUT`): a page explored again replaces its own. */
+const dataLeftOut = new Map();
 /** Pages already explored, by what they first show, with their address. */
 const pagesSeen = new Map();
 /** Open menus and dialogs already kept, by what they show, with the page that kept them. */
@@ -1418,6 +1575,7 @@ async function explorePage(route, device = "desktop") {
 /** A page as the progress lines name it: its route, and its device when not the desktop. */
 const shownPage = (route, device) => `${route}${device !== "desktop" ? ` (${device})` : ""}`;
 async function explorePageNow(route, device = "desktop") {
+  const pageStarted = Date.now();
   /* A tablet or phone visit keeps its own ids, and its own record of what was already seen: the same menu on a phone is a phone
      frame. Both are touch devices: nothing rests a pointer on a control there. */
   const touch = device !== "desktop";
@@ -1431,9 +1589,16 @@ async function explorePageNow(route, device = "desktop") {
   const touchDevice = touch ? (touchOf({ device }, settings) ?? (PHONE_ONLY && device === "phone" ? "phone" : null)) : null;
   /* A one-page app's pages are photographed as they are explored (`photograph`): laid out and drawn as the capture's are, at the
      picture's scale, with the capture's own marks (`__designCanvasCapture`, every change stamped for the settle). */
-  const context = await openContext(browser, { viewport, ...(PHOTOGRAPH ? { deviceScaleFactor: PICTURE_SCALE } : {}), ...(touchDevice ? touchContext(touchDevice) : {}) }, { who: "explore", storageState, origin: base });
+  const context = await openContext(browser, { viewport, ...(PHOTOGRAPH ? { deviceScaleFactor: PICTURE_SCALE } : {}), ...(touchDevice ? touchContext(touchDevice) : {}) }, { who: "explore", storageState, origin: base, reopens: true });
+  /* Every other host the page reaches, with what it asks there (`outsideKinds`), and its pictures from there that never draw. */
+  context.on("request", (request) => noteOutside(request));
+  forgetBroken(route);
+  context.on("response", (response) => noteBrokenImage(route, response.request(), response));
+  context.on("requestfailed", (request) => noteBrokenImage(route, request));
   /* The clock first: the timers held below are the clock's own. */
   if (CLOCK !== null) await context.clock.install({ time: CLOCK });
+  /* After the clock, so stopping the page's time once it has settled stops that clock's too (`FREEZE_TIME` in shoot.mjs). */
+  await context.addInitScript(FREEZE_TIME);
   /* The capture's own mark on every page, photographed here or not: an app that leaves something out of its pictures (a row
      that never finishes loading) is explored as the capture will photograph it. */
   await context.addInitScript(() => {
@@ -1442,11 +1607,14 @@ async function explorePageNow(route, device = "desktop") {
   if (PHOTOGRAPH) {
     await context.addInitScript(WATCH_CHANGES);
     if (OTHER_STACK && hmrSocketPattern(STACK)) await context.routeWebSocket(hmrSocketPattern(STACK), (socket) => socket.close());
-  }
+  } else await context.addInitScript(CHANGE_STAMP);
   await context.addInitScript(AS_A_PERSON);
   if (SEED) await context.addInitScript(PLANT, SEED);
+  /* Every page's long timers held: content that moves on by itself (a story's next card, a carousel's next slide, a countdown) is
+     read as one state, where the presses left it. A one-page app's from the start; any other page's only once it has settled, so a
+     splash that shows the content after a few seconds still does. */
   if (WHOLE_APP) await context.addInitScript(HOLD_SLOW_TIMERS, SLOW_TIMER_MS);
-  else if (ORDERED) await context.addInitScript(TRACK_SHORT_TIMERS, SLOW_TIMER_MS);
+  else await context.addInitScript(HOLD_SLOW_TIMERS, { minMs: SLOW_TIMER_MS, fromSettle: true });
   if (WHOLE_APP) await context.addInitScript(QUICK_MOTION);
   if (WHOLE_APP) await context.addInitScript(COUNT_WRITES);
   await guardWrites(context, { who: "explore", log: () => undefined });
@@ -1500,7 +1668,12 @@ async function explorePageNow(route, device = "desktop") {
     watchReads(page, new URL(base).origin, reads);
     /* Settled when the open surface reads the same twice in a row. Never "the network is quiet": a dev server's live reload and an
        app's polling keep it busy forever, and that wait cost seconds on every press. */
+    /* Set once this tab saw a page keep changing through a whole `MOVING_MS`: from then on two reads alike settle a page at once,
+       whatever it changes, so a page in endless motion costs that wait once. */
+    let endlessMotion = false;
     const settle = async (most = 10, dismissed = 0) => {
+      /* The page's time runs while it settles, and stands still once it reads the same twice (`FREEZE_TIME`). */
+      await freezeTime(page, false);
       /* A one-page app is settled once its own short timeouts have fired (a sheet hides a moment after it closes): read from the
          page, a second and a half at most. */
       if (WHOLE_APP || ORDERED)
@@ -1512,14 +1685,41 @@ async function explorePageNow(route, device = "desktop") {
         });
       /* Animations first: a menu read while it slides in reads as a different, half-filled state. */
       await page.waitForFunction(() => document.getAnimations().every((one) => one.playState !== "running" || one.effect?.getTiming?.().iterations === Infinity), null, { timeout: 1200 }).catch(() => undefined);
+      /* Two reads alike count only when nothing in the page changed between them (`__canvasChangedAt`, `CHANGE_STAMP`): a number
+         a script counts up frame by frame can read alike twice on its way to its last value, and stopping the page's time then
+         would keep that passing value for good, since every later frame is given the same stopped time. The capture settles on
+         no change at all (`settle` in shoot.mjs), so both end on the value the page comes to rest at. */
+      const changedAt = () => page.evaluate(() => window.__canvasChangedAt ?? null).catch(() => null);
       let before = await readSurfaceText(page).catch(() => "");
-      for (let tries = 0; tries < most; tries += 1) {
+      let changedBefore = await changedAt();
+      /* While the page keeps changing, the reads go on past `most`, for `MOVING_MS` at most. */
+      const movingUntil = Date.now() + (endlessMotion ? 0 : MOVING_MS);
+      let moving = false;
+      let alike = false;
+      let settled = false;
+      for (let tries = 0; tries < most || (moving && Date.now() < movingUntil); tries += 1) {
         /* A one-page app's motion is instant (`QUICK_MOTION`), so its reads can come closer together. */
         await page.waitForTimeout(WHOLE_APP ? 60 : 120);
         const now = await readSurfaceText(page).catch(() => "");
-        if (now === before && now.trim()) break;
+        const changedNow = await changedAt();
+        moving = changedNow !== changedBefore;
+        alike = now === before && Boolean(now.trim());
+        if (alike && (!moving || endlessMotion)) {
+          settled = true;
+          await freezeTime(page, true);
+          break;
+        }
         before = now;
+        changedBefore = changedNow;
       }
+      if (!settled && moving && !endlessMotion) {
+        /* A page that kept changing through the whole wait (a ticker, a looping banner): this tab no longer waits on its motion. */
+        endlessMotion = true;
+        /* Its words alike at the end, its time is stopped, as two reads alike always stopped it. */
+        if (alike) await freezeTime(page, true);
+      }
+      /* Loaded and settled: the slow timers set from here on are held (`HOLD_SLOW_TIMERS`). */
+      await armHold(page);
       /* A declared overlay that came up while the page settled (a promotion shown a moment after load) is closed, and the page
          settled again, so it is never read as a state. Bounded: an overlay that keeps coming back is the capture's to report. */
       if (dismissed < 3 && (await dismissNow(page)) > 0) await settle(most, dismissed + 1);
@@ -1615,7 +1815,9 @@ async function explorePageNow(route, device = "desktop") {
       /* Under a hash router, loading the address the tab already shows only moves within the page: a blank page first makes it a
          fresh load, as every try needs. */
       if (HASH_ROUTES && page.url() !== "about:blank") await page.goto("about:blank").catch(() => undefined);
-      const response = await page.goto(base + route, { waitUntil: "domcontentloaded", timeout: 60_000 });
+      const leaving = new Set(inFlight);
+      const response = await openApp(page, base + route, { waitUntil: "domcontentloaded", timeout: 60_000 });
+      forgetLeftBehind(leaving, response?.request());
       /* An address that answers with an image or data (a tracking pixel, a feed) is not a page a person sees. */
       if (response && !/html/.test(response.headers()["content-type"] ?? "html")) throw Object.assign(new Error("answers with a file, not a page"), { notPage: true });
       /* An address the server answers with an error (a missing file's "not found" page) is the server's page, not the app's. */
@@ -1623,7 +1825,9 @@ async function explorePageNow(route, device = "desktop") {
       /* Nothing is read or pressed on a page still loading: its skeleton would be keyed as the page, and two records of one page
          would read as one. `--ready` names what loaded means, so with it the wait is short and the ready target decides. */
       const loading = await loadedEnough(page, READY_STEPS.length > 0 ? 5_000 : LOAD_MS);
-      if (loading && READY_STEPS.length === 0) throw Object.assign(new Error(`it never finished loading in ${LOAD_MS / 1000}s (${loading.why})`), { loading: true });
+      /* A page that never showed a word for the whole wait is `blank`: kept across runs, so one that can never load here is not
+         waited for again while its code stays as it was (`blankSkips`). */
+      if (loading && READY_STEPS.length === 0) throw Object.assign(new Error(`it never finished loading in ${LOAD_MS / 1000}s (${loading.why})`), { loading: true, blank: loading.why === "it shows no words" });
       await settle();
       /* Data still on its way when the page first read still (an answer that takes a moment) is waited for, three seconds at most, so
          the page is read as it ends up whatever the speed of the machine or the server: two reads alike can come before it lands. */
@@ -1631,6 +1835,7 @@ async function explorePageNow(route, device = "desktop") {
         await timed("data", async () => {
           for (const until = Date.now() + 3000; inFlight.size > 0 && Date.now() < until; ) await page.waitForTimeout(50);
         });
+        if (DECISIONS_FILE && inFlight.size > 0) DECISIONS.push(`${((Date.now() - RUN_AT) / 1000).toFixed(1)}\tin-flight\t${[...inFlight].map((one) => `${one.resourceType()} ${one.url().slice(0, 120)}`).join(" ; ")}`);
         await settle();
       }
       /* Overlays to click come up a moment after load: given that moment, as the check gives it, before anything is pressed. */
@@ -1638,6 +1843,7 @@ async function explorePageNow(route, device = "desktop") {
         await page.waitForTimeout(400);
         await settle();
       }
+      if (!touch) await NOTICES.note(page, route);
       if (READY_STEPS.length > 0) {
         await runSteps(page, READY_STEPS, { dismissals: DISMISSALS });
         if (!keepsPointer(READY_STEPS)) await pointerAway(page);
@@ -1658,12 +1864,38 @@ async function explorePageNow(route, device = "desktop") {
     };
       /* The page's requests still on their way (a status waiting on its answer), for `waitStill`; media streams and sockets never end. */
       const inFlight = new Set();
+      /* When the last of them started or ended, for a picture's quiet wait (`quietFor`). */
+      let netMoved = Date.now();
+      const ended = (request) => {
+        if (inFlight.delete(request)) netMoved = Date.now();
+      };
       page.on("request", (request) => {
         if (["media", "websocket", "eventsource", "manifest", "other"].includes(request.resourceType())) return;
         inFlight.add(request);
+        netMoved = Date.now();
       });
-      page.on("requestfinished", (request) => inFlight.delete(request));
-      page.on("requestfailed", (request) => inFlight.delete(request));
+      page.on("requestfinished", ended);
+      page.on("requestfailed", ended);
+      /**
+       * Once a fresh load has its new document, the requests that brought it there are no longer on its way: every request of
+       * the document it left (`leaving`, the set as the load began) and every navigation of the tab's own window up to now, the
+       * one that brought the new document (`brought`) included, since that document is in. The browser does not always say so:
+       * a navigation whose connection the app's server reset can stay "in flight" for good, and every later data wait and quiet
+       * wait in this tab would sit out its whole limit for it.
+       */
+      const forgetLeftBehind = (leaving, brought) => {
+        for (const request of [...inFlight]) {
+          let navigation = false;
+          try {
+            navigation = request.isNavigationRequest() && request.frame() === page.mainFrame();
+          } catch {
+            navigation = false;
+          }
+          if (!leaving.has(request) && !navigation) continue;
+          inFlight.delete(request);
+          if (DECISIONS_FILE) DECISIONS.push(`${((Date.now() - RUN_AT) / 1000).toFixed(1)}\t${request === brought ? "forgot-own" : "forgot"}\t${request.resourceType()} ${request.url().slice(0, 120)}`);
+        }
+      };
       /* A save the guard refused: what the page shows next is its reaction to a refusal no person meets, so it is not a state. */
       let refusedCount = 0;
       /* Only a write to where the app's data lives is a save: the app itself, or a host the canvas reads its data from (another
@@ -1681,7 +1913,7 @@ async function explorePageNow(route, device = "desktop") {
     /* `trail`: every press since the tab's last load, while the tab knows them (null after it closed something with Escape or
        replayed steps): a state is what its frame's steps give only when the tab came to it by exactly its own presses, since the
        app remembers what else was pressed (a save, a filter, the sheet a sheet was opened from); see `pressOne`. */
-    const worker = { page, settle, read, open, replay, pressPath, trail: [], refused: () => refusedCount, inFlight: () => inFlight.size };
+    const worker = { page, settle, read, open, replay, pressPath, trail: [], refused: () => refusedCount, inFlight: () => inFlight.size, quietFor: () => (inFlight.size > 0 ? 0 : Date.now() - netMoved) };
     return worker;
   };
   const owner = makeWorker(page);
@@ -1693,14 +1925,24 @@ async function explorePageNow(route, device = "desktop") {
    * as the shutter left it. The page is thawed and laid out at the device's size again afterwards. Kept for the capture only when
    * every claim showed and the two shots came out identical.
    */
-  const photograph = async (w, screen, record = null, list = null) => {
-    if (!PHOTOGRAPH) return;
+  /* `control`: the network rules a data state's tab was opened with (`probe`), which its picture is taken under, as the capture
+     takes it; `store` false hands the picture back instead of keeping it under the state's id (a data state's id comes later). */
+  const photograph = async (w, screen, record = null, list = null, { control = null, store = true } = {}) => {
+    if (!PHOTOGRAPH) return null;
     if (!SOURCES_AT_START.has(route)) SOURCES_AT_START.set(route, sourcesOf(route));
     const size = { w: viewport.width, h: viewport.height };
     /* Where the window stands: a full-length picture grows the window, which scrolls it to the top; put back afterwards. */
     const scrolled = await w.page.evaluate(() => [window.scrollX, window.scrollY]).catch(() => null);
     let candidates = [];
     let shot = null;
+    /* A try still holding the tab after its time ran out: waited for before the page is used again. */
+    let late = null;
+    const putBack = async () => {
+      for (const frame of w.page.frames()) await frame.evaluate(THAW).catch(() => undefined);
+      const now = w.page.viewportSize();
+      if (!now || now.width !== size.w || now.height !== size.h) await w.page.setViewportSize({ width: size.w, height: size.h }).catch(() => undefined);
+      if (scrolled) await w.page.evaluate(([x, y]) => window.scrollTo({ left: x, top: y, behavior: "instant" }), scrolled).catch(() => undefined);
+    };
     try {
       if (record && list) {
         record.tasks = await list(w.page, record);
@@ -1712,48 +1954,107 @@ async function explorePageNow(route, device = "desktop") {
           record.originOf.set(controlKey(control), originFor(control, liveName(control.wholeName ?? control.name) ? await stepFor(w.page, control) : null, byText));
         }
         candidates = [...new Set(record.originOf.values())].map((origin) => ({ to: "", origin }));
+      } else if (record && !PICTURE_LED && Array.isArray(record.tasks)) {
+        /* One pass: the arrows keep the origins their presses give them (`pressOrigin`), so each listed control's origin is read the
+           same way here and measured on the picture; the arrows themselves are not changed. */
+        const origins = new Set();
+        for (const control of record.tasks) {
+          if (control.href) continue;
+          const byText = control.name && (await w.page.evaluate(TEXT_PLACES, control.name).catch(() => 0)) === 1;
+          origins.add(originFor(control, liveName(control.wholeName ?? control.name) ? await stepFor(w.page, control) : null, byText));
+        }
+        candidates = [...origins].map((origin) => ({ to: "", origin }));
       }
-      const shotScreen = { id: screen.id, route, url: route, steps: screen.steps ?? [], expect: screen.expect ?? [], ...(screen.fullPage ? { fullPage: true } : {}), ...(screen.fleeting ? { fleeting: true } : {}), ...(touch ? { device } : {}) };
+      const shotScreen = { id: screen.id, route, url: route, steps: screen.steps ?? [], expect: screen.expect ?? [], ...(screen.expectMissing?.length ? { expectMissing: screen.expectMissing } : {}), ...(screen.fullPage ? { fullPage: true } : {}), ...(screen.fleeting ? { fleeting: true } : {}), ...(touch ? { device } : {}) };
+      /* One pass: the page's own requests are let finish first, as the capture's quiet wait lets them (`QUIET_MS`, within its cap); a
+         page still asking at the cap is the capture's to take. Under network rules, by the rules' own tracker, as the capture waits. */
+      if (control) {
+        const quiet = await timed("quiet", () => control.tracker.quiet({ quietMs: QUIET_MS, capMs: QUIET_CAP_MS }));
+        if (!quiet.quiet) return null;
+      } else if (!PICTURE_LED && w.quietFor() < QUIET_MS) {
+        const quietBy = Date.now() + QUIET_CAP_MS;
+        await timed("quiet", async () => {
+          while (Date.now() < quietBy && w.quietFor() < QUIET_MS) await w.page.waitForTimeout(50);
+        });
+        if (w.quietFor() < QUIET_MS) return null;
+      }
       /* Bounded: a picture that cannot be taken in its time is the capture's to take, and never holds the run. */
-      const shootOnce = () => {
+      const shootOnce = (quick, limitMs) => {
         let timer = null;
+        const taking = shootFrame(w.page, context, shotScreen, { shotViewport: size, scale: PICTURE_SCALE, mobile: Boolean(touchDevice), stack: STACK, partNames: PARTS, drawnOptions: drawnPartsOptions(ADAPTER, ROOT, route), dismiss: dismissNow, notes: [], quick, release: true, lap: shotLap(), control });
         return timed("photo", () =>
           Promise.race([
-            shootFrame(w.page, context, shotScreen, { shotViewport: size, scale: PICTURE_SCALE, mobile: Boolean(touchDevice), stack: STACK, partNames: PARTS, drawnOptions: drawnPartsOptions(ADAPTER, ROOT, route), dismiss: dismissNow, notes: [], quick: QUICK_SHOT, release: true, lap: shotLap() }),
-            new Promise((_, reject) => (timer = setTimeout(() => reject(new Error("the picture took too long")), PHOTO_LIMIT_MS))),
+            taking,
+            new Promise((_, reject) =>
+              (timer = setTimeout(() => {
+                late = taking.catch(() => undefined);
+                reject(new Error("the picture took too long"));
+              }, limitMs)),
+            ),
           ]).finally(() => clearTimeout(timer)),
           screen.id,
         );
       };
-      /* A page that lost one of its own stylesheets, scripts or fonts (a server dropping connections under load) draws without it:
-         its picture is never kept. The state is opened again and taken once more; failing again, the capture takes it. */
-      const before = droppedSeen.get(w.page) ?? 0;
-      shot = await shootOnce();
-      droppedSeen.set(w.page, ownDropped(w.page));
-      if (shot.focusTaken) return;
-      if (ownDropped(w.page) > before) {
-        if (!(await w.open(screen.steps ?? []).then(() => true, () => false))) return;
-        const again = ownDropped(w.page);
-        shot = await shootOnce();
+      /* A picture kept for the capture: arrived, every claim met, still, no loading mark drawn in it and not nearly empty where
+         another picture of its page is full (`nearlyEmpty`, the capture's own refusals of a page that had not loaded). */
+      const keeps = (one, entry) => {
+        if (!entry.stable || one.neverLoaded || entry.claims.some((claim) => !claim.met)) return false;
+        if (PICTURE_LED) return true;
+        /* A loading state's placeholders are its picture (`loadingState`), as the capture judges it. */
+        if (one.declaredLoading) return true;
+        if (one.loading) return false;
+        const siblings = [...PHOTOS].filter(([id, photo]) => id !== screen.id && photo.route === route && photo.device === device).map(([id, photo]) => ({ id, flat: photo.entry.flat, w: photo.entry.w, h: photo.entry.h }));
+        return !nearlyEmpty({ flat: one.flat, w: one.w, h: one.h, words: one.words, siblings });
+      };
+      /* The tries: the explorer's quick waits, then (one pass) the capture's own waits, on the page as it stands. */
+      const tries = PICTURE_LED ? [[QUICK_SHOT, PHOTO_LIMIT_MS]] : [[QUICK_SHOT, PHOTO_LIMIT_MS], [null, RETAKE_LIMIT_MS]];
+      for (const [at, [quick, limitMs]] of tries.entries()) {
+        if (at > 0) {
+          await putBack();
+          await (w.settle ? w.settle() : settleShot(w.page));
+        }
+        /* A page that lost one of its own stylesheets, scripts or fonts (a server dropping connections under load) draws without it:
+           its picture is never kept. The state is opened again and taken once more; failing again, the capture takes it. */
+        const before = droppedSeen.get(w.page) ?? 0;
+        try {
+          shot = await shootOnce(quick, limitMs);
+        } catch {
+          return null;
+        }
         droppedSeen.set(w.page, ownDropped(w.page));
-        if (shot.focusTaken || ownDropped(w.page) > again) return;
+        if (shot.focusTaken) return null;
+        if (ownDropped(w.page) > before) {
+          if (!w.open || !(await w.open(screen.steps ?? []).then(() => true, () => false))) return null;
+          const again = ownDropped(w.page);
+          shot = await shootOnce(quick, limitMs);
+          droppedSeen.set(w.page, ownDropped(w.page));
+          if (shot.focusTaken || ownDropped(w.page) > again) return null;
+        }
+        if (record && candidates.length > 0) {
+          const measured = await measureOrigins(w.page, candidates, { view: shot.view, width: size.w, height: shot.shotH, wholePage: shot.wholePage });
+          record.originBoxes = new Map(measured.origins.map((one) => [one.origin, one]));
+        }
+        /* The notices over the content, read as the capture reads them while the page is still as photographed. */
+        const notices = await w.page.evaluate(NOTICES_IN_PAGE).catch(() => []);
+        const entry = { ...shotEntry(shotScreen, shot, { scale: PICTURE_SCALE, network: control ? control.report() : null }), ...pageLength(shotScreen, shot, size.h), ...coveringNotices(notices) };
+        if (!keeps(shot, entry) || (RETAKE_ALL && !PICTURE_LED && at === 0)) {
+          if (at > 0) COUNTS.set("photo-refused", (COUNTS.get("photo-refused") ?? 0) + 1);
+          continue;
+        }
+        if (at > 0) COUNTS.set("photo-retaken", (COUNTS.get("photo-retaken") ?? 0) + 1);
+        /* Written under the state's final id once the page is done (`handOver`): the id it has now may still change (`stableIds`). */
+        const photo = { route, device, entry, picture: { image: shot.image, small: shot.small }, chars: textLength(shot.wholeText), claimOf: new Map(shotScreen.expect.map((claim, n) => [claim, entry.claims[n]])), others: entry.claims.slice(shotScreen.expect.length), record, network: screen.network ?? null, expectMissing: shotScreen.expectMissing ?? [] };
+        if (store) PHOTOS.set(screen.id, photo);
+        return photo;
       }
-      if (record && candidates.length > 0) {
-        const measured = await measureOrigins(w.page, candidates, { view: shot.view, width: size.w, height: shot.shotH, wholePage: shot.wholePage });
-        record.originBoxes = new Map(measured.origins.map((one) => [one.origin, one]));
-      }
-      const entry = { ...shotEntry(shotScreen, shot, { scale: PICTURE_SCALE }), ...pageLength(shotScreen, shot, size.h) };
-      if (!entry.stable || shot.neverLoaded || entry.claims.some((one) => !one.met)) return;
-      /* Written under the state's final id once the page is done (`handOver`): the id it has now may still change (`stableIds`). */
-      PHOTOS.set(screen.id, { route, device, entry, picture: { image: shot.image, small: shot.small }, chars: textLength(shot.wholeText), claimOf: new Map(shotScreen.expect.map((claim, at) => [claim, entry.claims[at]])), others: entry.claims.slice(shotScreen.expect.length), record });
+      return null;
     } catch {
       /* No picture: the capture takes this frame itself. */
+      return null;
     } finally {
+      if (late) await late;
       if (record && record.tasks === undefined) record.claimed = false;
-      for (const frame of w.page.frames()) await frame.evaluate(THAW).catch(() => undefined);
-      const now = w.page.viewportSize();
-      if (!now || now.width !== size.w || now.height !== size.h) await w.page.setViewportSize({ width: size.w, height: size.h }).catch(() => undefined);
-      if (scrolled) await w.page.evaluate(([x, y]) => window.scrollTo({ left: x, top: y, behavior: "instant" }), scrolled).catch(() => undefined);
+      await putBack();
     }
   };
   try {
@@ -1892,7 +2193,11 @@ async function explorePageNow(route, device = "desktop") {
        its canvas is grouped by tab (`page-canvases.mjs`). */
     const appName = WHOLE_APP ? titled(await page.evaluate(APP_NAME).catch(() => "")) || name || route : null;
     const restTab = WHOLE_APP ? await page.evaluate(TAB_NAME).catch(() => null) : null;
-    screens.push({ id: rootId, label: name || route, note: `The page at ${route}`, route, kind: name || route, stateKind: "page", expect: [...first.lines].filter((line) => claimable(line) && line.length <= 60 && !datedText(line)).slice(0, 2), steps: [], ...(WHOLE_APP && (await asksWholePage(page)) ? { fullPage: true } : {}), ...(WHOLE_APP ? { appName } : {}), ...(restTab ? { tab: restTab } : {}) });
+    /* What may prove a state, kept whole for each one: the lines two loads disagree on are taken out once the page is done (`moved`). */
+    const claimPool = new Map();
+    const rootClaims = steadyClaims([...first.lines].filter((line) => claimable(line) && line.length <= 60 && !datedText(line)));
+    claimPool.set(rootId, rootClaims);
+    screens.push({ id: rootId, label: name || route, note: `The page at ${route}`, route, kind: name || route, stateKind: "page", expect: rootClaims.slice(0, 2), steps: [], ...(WHOLE_APP && (await asksWholePage(page)) ? { fullPage: true } : {}), ...(WHOLE_APP ? { appName } : {}), ...(restTab ? { tab: restTab } : {}) });
     /* A phone-only app's desktop visit: the page as a desktop visitor first meets it, and nothing pressed from it. */
     if (PHONE_ONLY && device === "desktop") {
       await photograph(owner, screens[0]);
@@ -1950,22 +2255,66 @@ async function explorePageNow(route, device = "desktop") {
       });
     /** In the app's order: the tab brought to `record` by a fresh load and the state's own presses, and checked to show it; twice at most. */
     const reachState = async (w, record) => {
+      /* Another load of the state that reads otherwise in a few lines (a reading measured again): those lines name and prove nothing.
+         One that differs only in its readings (`momentText`), with their numbers out the same, is the state itself. */
+      /* `last`: a read the page has settled into, whose differing lines are kept as lines two loads disagree on (`moved`); a read
+         taken while the page may still be filling in keeps none unless it shows the state. */
+      const shows = (now, last = true) => {
+        if (keyOf(now.lines, now.surfaces) === record.key) return true;
+        if (!record.lines) return false;
+        const differ = movedLines(record.lines, now.lines);
+        const words = (lines) => [...lines].map(wordsOf).sort().join("\n");
+        const same = now.surfaces === record.surfaces && differ.length > 0 && differ.every(momentText) && words(now.lines) === words(record.lines);
+        if (same || last) for (const line of differ) moved.add(line);
+        return same;
+      };
+      /* Reached from a fresh load by the state's own presses, its path or its steps (a code typed key by key that the quick path
+         outruns, which the steps' waits do not): the tab stands where the capture's replay will, so what it finds next is the
+         state's own (`trail`). */
+      const reached = () => {
+        if (record.path) w.trail = [...record.path];
+        return true;
+      };
       for (let tries = 0; tries < 2; tries += 1) {
         try {
           await w.open(record);
-          const now = await w.read();
-          if (keyOf(now.lines, now.surfaces) === record.key) {
-            /* Reached from a fresh load by the state's own presses, its path or its steps (a code typed key by key that the quick
-               path outruns, which the steps' waits do not): the tab stands where the capture's replay will, so what it finds next
-               is the state's own (`trail`). */
-            if (record.path) w.trail = [...record.path];
-            return true;
-          }
+          if (shows(await w.read())) return reached();
         } catch {
           /* Tried once more from a fresh load. */
         }
       }
-      return false;
+      /* Before the state is given up, its steps are replayed once more from a fresh load and the page is watched until it holds
+         still with nothing on its way, as the press that found it was (`watchSettling`), a few seconds at most: content that lands
+         a moment after the presses (data still coming back, a timer on a busy machine) is the state itself. Paid only by a state
+         the two quick reaches missed (`again`). */
+      return timed("again", async () => {
+        try {
+          await w.open(record.steps);
+          for (const until = Date.now() + AGAIN_MS; ; ) {
+            const now = await waitStill(w, await w.read());
+            const last = Date.now() >= until;
+            if (shows(now, last)) return reached();
+            if (last) break;
+            await w.settle();
+          }
+        } catch {
+          /* Its steps did not replay: not reached. */
+        }
+        return false;
+      }, record.id);
+    };
+    /** The lines two loads of one state disagreed on (`reachState`), never a claim. */
+    const moved = new Set();
+    /* Every press of the app's order that was not made, by state, each with why (`LOST_WHY`), so the closing note names every one:
+       a press is either made or said, never dropped in silence. `notAgain` holds the states a fresh load and their own presses did
+       not show again (the app showed something else that time). */
+    const lostPresses = new Map();
+    const notAgain = new Set();
+    const lostFrom = (record, names, why) => {
+      const lost = lostPresses.get(record.id) ?? new Map();
+      lostPresses.set(record.id, lost);
+      for (const one of names) if (one && !lost.has(one)) lost.set(one, why);
+      if (why === LOST_WHY.notAgain) notAgain.add(record.id);
     };
     /** A state the capture cannot reach either (its presses do not replay on a fresh load): not kept. */
     const unreachable = (state) => {
@@ -2003,9 +2352,11 @@ async function explorePageNow(route, device = "desktop") {
           : all;
       /* A long open list of choices (languages, time zones, countries) shows the same page with another value: two of them
          are enough to see what a choice does. Tabs and radios on the page itself are all pressed. */
+      /* A link is no press: it costs no load, so every one is kept, whatever its role and however many share its list (a section's
+         menu of sub-pages, a list of records). Records of one template are explored once where the pages are queued. */
       const CHOICE = new Set(["option", "menuitemradio", "radio"]);
-      const choices = offered.filter((one) => CHOICE.has(one.role));
-      let sampled = state.surfaces > 0 && choices.length > 8 ? offered.filter((one) => !CHOICE.has(one.role) || choices.indexOf(one) < 2) : offered;
+      const choices = offered.filter((one) => CHOICE.has(one.role) && !one.href);
+      let sampled = state.surfaces > 0 && choices.length > 8 ? offered.filter((one) => one.href || !CHOICE.has(one.role) || choices.indexOf(one) < 2) : offered;
       /* The same for a list of plain buttons (more than eight under one parent, an open menu's items or a grid of photos on the
          page): two of them. */
       {
@@ -2013,10 +2364,10 @@ async function explorePageNow(route, device = "desktop") {
            so every kind of row in a list is opened. */
         const parentOf = (one) => (WHOLE_APP && one.group !== undefined ? `${one.role} ${one.group} ${one.look ?? ""}` : `${one.role} ${one.css.replace(/:nth-of-type\(\d+\)/g, "")}`);
         const count = new Map();
-        for (const one of sampled) count.set(parentOf(one), (count.get(parentOf(one)) ?? 0) + 1);
+        for (const one of sampled) if (!one.href) count.set(parentOf(one), (count.get(parentOf(one)) ?? 0) + 1);
         const taken = new Map();
         sampled = sampled.filter((one) => {
-          if ((count.get(parentOf(one)) ?? 0) <= 8) return true;
+          if (one.href || (count.get(parentOf(one)) ?? 0) <= 8) return true;
           one.ofMany = true;
           taken.set(parentOf(one), (taken.get(parentOf(one)) ?? 0) + 1);
           return taken.get(parentOf(one)) <= 2;
@@ -2024,8 +2375,13 @@ async function explorePageNow(route, device = "desktop") {
       }
       /* The page's own controls before the app's frame (a sidebar, a top bar), which every page shares: the presses a state
          may take go to what is particular to it first. */
-      /* Each control keeps its place in the list (`at`): a state's rank among its twins is the places of the presses that reach it. */
-      return [...sampled.filter((one) => !one.frame), ...sampled.filter((one) => one.frame)].slice(0, PRESSES * 2).map((one, at) => ({ ...one, at }));
+      /* Each control keeps its place in the list (`at`): a state's rank among its twins is the places of the presses that reach it.
+         Only presses count against the cap; the links stay in their places. */
+      let presses = PRESSES * 2;
+      const listed = [...sampled.filter((one) => !one.frame), ...sampled.filter((one) => one.frame)];
+      const kept = listed.filter((one) => one.href || presses-- > 0);
+      if (ORDERED && kept.length < listed.length) lostFrom(state, listed.filter((one) => !kept.includes(one)).map((one) => one.name), LOST_WHY.cap);
+      return kept.map((one, at) => ({ ...one, at }));
     };
     /**
      * Press one control of `state`, the page standing on it, and keep what it reached. With `stay` (every app but a one-page
@@ -2188,11 +2544,12 @@ async function explorePageNow(route, device = "desktop") {
             const target = page.locator(`css=${control.css}`).first();
             /* A control out of view is brought in as the frame's `scroll` step brings it (steps.mjs), so the page stands where the
                capture's will. */
-            if (control.below) await target.evaluate(SCROLL_STEP, null, { timeout: 1500 });
+            const timeout = ticket?.patient ? PRESS_AGAIN_MS : 1500;
+            if (control.below) await target.evaluate(SCROLL_STEP, null, { timeout });
             await timed("press", async () => {
-              if (control.kind === "hover") await target.hover({ timeout: 1500 });
-              else if (control.kind === "fill") await target.fill("a", { timeout: 1500 });
-              else await target.click({ timeout: 1500 });
+              if (control.kind === "hover") await target.hover({ timeout });
+              else if (control.kind === "fill") await target.fill("a", { timeout });
+              else await target.click({ timeout });
             });
             if (control.kind !== "hover") await pointerAway(page);
             if (w.trail) w.trail.push({ kind: control.kind, css: control.css, ...(control.below ? { below: true } : {}) });
@@ -2236,7 +2593,8 @@ async function explorePageNow(route, device = "desktop") {
           return null;
         };
         if ((await observe()) === "restore") {
-          if (ticket) {
+          /* A press the browser did not make is not decided here: it is made again before its turn (`runTicket`). */
+          if (ticket && !ticket.notPressed) {
             await ticket.enter();
             for (const record of afterTurn) record();
           }
@@ -2273,7 +2631,7 @@ async function explorePageNow(route, device = "desktop") {
            next depends on it); the control that reached the state moving its look on (a code's next dot). */
         const saysNew = (lines, read) =>
           [...lines].some((line) => (control.handler ? !shownLines.has(line) : !(WHOLE_APP && line.startsWith(`${PICKED}look `)) && !shownWords.has(wordsOf(line)))) ||
-          (WHOLE_APP && !control.handler && read.surfaces === state.surfaces && [...lines].some((line) => claimable(line) && !state.lines.has(line) && !changesKept.has(`${pressOf(control)}|${wordsOf(line)}`))) ||
+          (WHOLE_APP && !control.handler && read.surfaces === state.surfaces && [...lines].some((line) => claimable(line) && !state.lines.has(line) && !(momentText(line) && [...state.lines].some((one) => wordsOf(one) === wordsOf(line))) && !changesKept.has(`${pressOf(control)}|${wordsOf(line)}`))) ||
           (WHOLE_APP && !control.handler && !changesKept.has(`${pressOf(control)}|${deltaOf(state, read)}`)) ||
           (WHOLE_APP && control.ofMany && read.surfaces > 0 && !changesKept.has(`typed|${structureOf(read)}`)) ||
           (again && lookLine(lines) !== lookLine(state.lines) && !seen.has(keyOf(lines, after.surfaces)));
@@ -2404,10 +2762,13 @@ async function explorePageNow(route, device = "desktop") {
           if (surface && surface === state.surfaceName) surface = null;
           const roleWord = { tab: "Tab", menuitem: "Menu Item", checkbox: "Option", switch: "Switch", combobox: "Menu", link: "Link" }[control.role] ?? "Control";
           /* A control named only as an icon names nothing: the first words the state adds say what it is. */
-          const added = [...after.lines].find((line) => claimable(line) && !state.lines.has(line) && line.length <= 40 && !datedText(line));
+          const added = [...after.lines].find((line) => claimable(line) && !state.lines.has(line) && line.length <= 40 && !datedText(line) && !momentText(line));
           /* A surface's own tap (a story's next card) is named by what the card adds. */
           if (control.handler) surface = null;
-          label = titled(surface || (control.name && control.name !== "Icon" && !control.handler && !datedText(control.name) ? control.name : added) || `${name} ${roleWord}`).split(" ").slice(0, 6).join(" ");
+          /* A reading in a name ("CLS 0.108 Needs improvement", "621 ms") is the moment's, not the state's: the words around it name it
+             (`steadyName`), and a name that is nothing but readings gives way to the next one. */
+          const pressedName = control.name && control.name !== "Icon" && !control.handler && !datedText(control.name) ? steadyName(control.name) : "";
+          label = titled((surface ? steadyName(surface) : "") || pressedName || added || `${name} ${roleWord}`).split(" ").slice(0, 6).join(" ");
           if (!surface) doorOpened = whatOpened(state.lines, [...after.lines].filter((line) => !line.startsWith(PICKED)));
           /* Another tab may have kept this very state while this one was reading it. */
           to = seen.get(key);
@@ -2534,10 +2895,10 @@ async function explorePageNow(route, device = "desktop") {
             await page.waitForTimeout(600);
             stays = (await read()).lines;
           }
-          const added = [...after.lines].filter((line) => claimable(line) && !state.lines.has(line) && line.length <= 60 && stays.has(line) && !datedText(line));
-          const own = [...after.lines].filter((line) => claimable(line) && line.length <= 60 && stays.has(line) && !datedText(line));
-          /* In a one-page app a claim is a line the capture reads where its picture shows it (`readClaims`): a line below a sheet's
-             fold, in a sheet that scrolls inside itself, is in the page and in no picture. */
+          const added = steadyClaims([...after.lines].filter((line) => claimable(line) && !state.lines.has(line) && line.length <= 60 && stays.has(line) && !datedText(line)));
+          const own = steadyClaims([...after.lines].filter((line) => claimable(line) && line.length <= 60 && stays.has(line) && !datedText(line)));
+          /* A claim is a line the capture reads where its picture shows it (`readClaims`): a line below a sheet's fold, in a sheet
+             that scrolls inside itself, or under a bar fixed to the window's bottom, is in the page and in no picture. */
           /* A toast over a page already kept (`toastOnly`) is what this state adds: it is framed as the screen shows it, never the
              whole long page under it, so the picture shows the toast and not one more copy of the page. */
           const toastOnly = WHOLE_APP && after.notices.size > 0 && seenUnder.has(underKey(after));
@@ -2554,7 +2915,9 @@ async function explorePageNow(route, device = "desktop") {
             }
           }
           const atScreen = toastOnly || overOnly;
-          const shown = WHOLE_APP ? (await readClaims(page, { claims: own, wholePage: atScreen ? false : await decideWholePage(page, { fullPage: true }) }).catch(() => null))?.seen : null;
+          /* In every run, not only a one-page app's: outside one, a state asks for no `fullPage`, so its picture is one screenful. */
+          const wholeShot = WHOLE_APP && !atScreen && (await decideWholePage(page, { fullPage: true }));
+          const shown = (await readClaims(page, { claims: own, wholePage: wholeShot }).catch(() => null))?.seen ?? null;
           const readable = (lines) => (shown ? lines.filter((line) => shown.has(line)) : lines);
           const fresh = readable(added);
           const stateKind = stateKindOf(control, state, after);
@@ -2591,6 +2954,7 @@ async function explorePageNow(route, device = "desktop") {
             ...(firstRun ? { firstRun: true } : {}),
             ...(group ? { group } : {}),
           });
+          claimPool.set(to, [...new Set([...fresh, ...readable(own)])]);
           depthOf.set(to, state.depth + 1);
           newState = screens.at(-1);
           /* A state the app's frame opened (a control outside the page's main area), settled when the page is written (`finish`). */
@@ -2616,7 +2980,7 @@ async function explorePageNow(route, device = "desktop") {
             if (noticeLook) addOnce(noticesKept, noticeLook);
           }
           keptFrom.set(to, state);
-          if (state.depth + 1 < DEPTH && !toastOnly) enqueueState({ ...(PHOTOGRAPH ? { claimed: true } : {}), id: to, rank: [...(state.rank ?? []), control.at ?? PRESSES * 2], structure: structureOf(after), kinds: after.kinds, title: after.title ?? null, door: state.depth === 0 ? (control.frame ? control.name : "") : (state.door ?? ""), via: controlKey(control), typed: Boolean(control.ofMany) && after.surfaces > 0, steps, path: state.path ? [...state.path, { kind: control.kind, css: control.css, ...(control.below ? { below: true } : {}) }] : null, chain: [...(state.chain ?? []), { key: state.key, n: state.path?.length ?? 0 }], lines: after.lines, key, depth: state.depth + 1, surfaces: after.surfaces, panels: after.panels, parentSurfaces: state.surfaces, parent: state.controls, surfaceName: WHOLE_APP ? surfaceTitle : ((await page.evaluate(SURFACE_NAME).catch(() => null)) ?? state.surfaceName), surfaceTitle, confirming });
+          if (state.depth + 1 < DEPTH && !toastOnly) enqueueState({ ...(PICTURE_LED ? { claimed: true } : {}), id: to, rank: [...(state.rank ?? []), control.at ?? PRESSES * 2], structure: structureOf(after), kinds: after.kinds, title: after.title ?? null, door: state.depth === 0 ? (control.frame ? control.name : "") : (state.door ?? ""), via: controlKey(control), typed: Boolean(control.ofMany) && after.surfaces > 0, steps, path: state.path ? [...state.path, { kind: control.kind, css: control.css, ...(control.below ? { below: true } : {}) }] : null, chain: [...(state.chain ?? []), { key: state.key, n: state.path?.length ?? 0 }], lines: after.lines, key, depth: state.depth + 1, surfaces: after.surfaces, panels: after.panels, parentSurfaces: state.surfaces, parent: state.controls, surfaceName: WHOLE_APP ? surfaceTitle : ((await page.evaluate(SURFACE_NAME).catch(() => null)) ?? state.surfaceName), surfaceTitle, confirming });
         }
         const arrowFor = to !== state.id && (depthOf.get(to) ?? 0) > state.depth && !edges.some((one) => one.from === state.id && one.to === to);
         /* The arrow starts at the control: where the state's picture shows it (`photograph`), else by its words or its selector. An arrow
@@ -2709,6 +3073,7 @@ async function explorePageNow(route, device = "desktop") {
               }
               if (w.trail && w.trail.length === (state.path?.length ?? -1)) return pressOne(w, state, { ...control, retried: true }, stay, ticket);
             }
+            if (ORDERED && ticket) lostFrom(state, [control.name], LOST_WHY.notReached);
             return { at: null };
           }
         }
@@ -2718,10 +3083,16 @@ async function explorePageNow(route, device = "desktop") {
         ticket?.leave();
         /* In the app's order a new state's controls are listed where the tab stands, the state reached by its own presses: its
            presses come in the next level (`drainOrdered`). */
-        if (newState && ticket && !PHOTOGRAPH && recordByKey.get(key)?.id === to && recordByKey.get(key).tasks === undefined) {
+        if (newState && ticket && !PICTURE_LED && recordByKey.get(key)?.id === to && recordByKey.get(key).tasks === undefined) {
           const record = recordByKey.get(key);
           record.tasks = await listControls(page, record);
           record.next = 0;
+        }
+        /* One pass: the tab stands on the new state, reached by a fresh load and its own presses (`trail`), so its picture is taken
+           here, after its controls were listed as above; the arrows from it are measured on the picture. */
+        if (newState && PHOTOGRAPH && !PICTURE_LED) {
+          if (onOwnWay || byOwnPresses) await photograph(w, newState, recordByKey.get(key)?.id === to ? recordByKey.get(key) : null);
+          return back(key);
         }
         if (newState && PHOTOGRAPH) {
           await photograph(w, newState, recordByKey.get(key)?.id === to ? recordByKey.get(key) : null, listControls);
@@ -2880,9 +3251,9 @@ async function explorePageNow(route, device = "desktop") {
      * faster. A state's controls are listed where the press that kept it left the tab (`photograph`), else from a fresh load before
      * its level starts.
      */
-    const order = { phase: "list", level: [records[0]], depth: 0, jobs: [], issued: 0, open: 0, turn: 0, done: false, started: false };
-    /* The states a fresh load and their own presses did not show again: the app showed something else that time. */
-    const notAgain = new Set();
+    /* For the projection (`COST`): `tried` counts the page's tries decided, `finished` those of the level being pressed, and
+       `startSaid` whether the page's start (its first load and listing, up to its first try) was recorded. */
+    const order = { phase: "list", level: [records[0]], depth: 0, jobs: [], issued: 0, open: 0, turn: 0, done: false, started: false, tried: 0, finished: 0, startSaid: false };
     const pause = (ms) => new Promise((done) => setTimeout(done, ms));
     const ticketFor = (record, control, n) => {
       const ticket = { n, record, control, reset: false, entered: false, left: false, notPressed: false };
@@ -2909,6 +3280,7 @@ async function explorePageNow(route, device = "desktop") {
       if (order.phase === "list") {
         order.phase = "press";
         order.turn = 0;
+        order.finished = 0;
         order.jobs = [];
         if (screens.length < PER_PAGE)
           for (const record of order.level)
@@ -2926,7 +3298,7 @@ async function explorePageNow(route, device = "desktop") {
       order.level = next;
       /* A state whose picture did not come out (a busy machine, a shot that moved) is photographed once more first: the arrows its
          presses draw start where its picture shows each control, so they must not depend on whether the first picture came out. */
-      order.jobs = next.filter((one) => one.tasks === undefined || one.relist || (PHOTOGRAPH && !PHOTOS.has(one.id))).map((record) => ({ list: true, record }));
+      order.jobs = next.filter((one) => one.tasks === undefined || one.relist || (PICTURE_LED && !PHOTOS.has(one.id))).map((record) => ({ list: true, record }));
       order.issued = 0;
     };
     const takeOrdered = () => {
@@ -2938,6 +3310,10 @@ async function explorePageNow(route, device = "desktop") {
       for (;;) {
         if (order.done) return "done";
         if (order.issued < order.jobs.length) {
+          if (order.phase === "press" && !order.startSaid) {
+            order.startSaid = true;
+            COST.starts.push(Date.now() - pageStarted);
+          }
           order.issued += 1;
           order.open += 1;
           return order.jobs[order.issued - 1];
@@ -2946,21 +3322,35 @@ async function explorePageNow(route, device = "desktop") {
         advance();
       }
     };
+    /* A state not shown again before its presses were made: they are named from its list, or, never listed, from the same sheet
+       as the last reach showed it (its title and its layers alike). */
+    const missed = async (w, record) => {
+      let names = (record.tasks ?? []).map((one) => one.name);
+      if (record.tasks === undefined) {
+        const now = await w.read().catch(() => null);
+        if (now && now.surfaces === record.surfaces && (now.title ?? null) === (record.title ?? null))
+          names = (await w.page.evaluate(CONTROLS_IN_SURFACE, { overlays: OVERLAYS, wholeApp: WHOLE_APP }).catch(() => [])).map((one) => one.name);
+      }
+      lostFrom(record, names, LOST_WHY.notAgain);
+    };
     /* A state's controls, listed from a fresh load; one its own presses no longer reach is dropped, as `drainWhole` drops it. */
     const listOrdered = async (w, record) => {
       if (!(await reachState(w, record))) {
-        notAgain.add(record.id);
+        await missed(w, record);
         record.dropped = true;
         decided(record, { kind: "open", role: "", name: "" }, "open-miss", "2");
         if (record.tasks === undefined) unreachable(record);
         return;
       }
-      const screen = PHOTOGRAPH && !PHOTOS.has(record.id) ? screens.find((one) => one.id === record.id) : null;
+      const screen = PICTURE_LED && !PHOTOS.has(record.id) ? screens.find((one) => one.id === record.id) : null;
       if (screen) {
         /* Its controls are listed again with the picture, from the state as it is now reached. */
         await photograph(w, screen, record, listControls);
         if (record.tasks !== undefined) record.relist = false;
-        if (record.tasks === undefined && !(await reachState(w, record))) return;
+        if (record.tasks === undefined && !(await reachState(w, record))) {
+          await missed(w, record);
+          return;
+        }
       }
       if (record.tasks === undefined) {
         record.tasks = await listControls(w.page, record);
@@ -2970,6 +3360,11 @@ async function explorePageNow(route, device = "desktop") {
         record.relist = false;
         const listed = new Set(record.tasks.map(controlKey));
         for (const one of await listControls(w.page, record)) if (!listed.has(controlKey(one))) record.tasks.push(one);
+      }
+      /* One pass: a state listed from a fresh load (the page at rest) is photographed there, once listed. */
+      if (PHOTOGRAPH && !PICTURE_LED && !PHOTOS.has(record.id)) {
+        const screen = screens.find((one) => one.id === record.id);
+        if (screen) await photograph(w, screen, record);
       }
     };
     /* One press in the app's order: the state reached, the control pressed and read, then decided in its turn. A press the browser
@@ -2982,16 +3377,22 @@ async function explorePageNow(route, device = "desktop") {
           await pressOne(w, ticket.record, control, false, ticket);
           return;
         }
-        for (let tries = 0; tries < 2; tries += 1) {
+        /* A press the browser did not make twice is made a third time with longer waits (`PRESS_AGAIN_MS`); one it still does not
+           make is named in the closing note. */
+        for (let tries = 0; tries < 3; tries += 1) {
           ticket.notPressed = false;
+          ticket.patient = tries === 2;
           if (!(await reachState(w, ticket.record))) {
-            notAgain.add(ticket.record.id);
+            lostFrom(ticket.record, [ticket.control.name], LOST_WHY.notAgain);
             decided(ticket.record, ticket.control, "open-miss", String(tries + 1));
             return;
           }
-          await pressOne(w, ticket.record, ticket.control, false, ticket);
-          if (!ticket.notPressed || ticket.entered) return;
+          await (ticket.patient ? timed("again", () => pressOne(w, ticket.record, ticket.control, false, ticket), ticket.record.id) : pressOne(w, ticket.record, ticket.control, false, ticket));
+          if (!ticket.notPressed) return;
+          if (ticket.entered) break;
         }
+        lostFrom(ticket.record, [ticket.control.name], LOST_WHY.notPressed);
+        decided(ticket.record, ticket.control, "not-pressed");
       } finally {
         await ticket.enter();
         ticket.leave();
@@ -3014,11 +3415,31 @@ async function explorePageNow(route, device = "desktop") {
         } finally {
           busy -= 1;
           order.open -= 1;
+          if (!job.list) {
+            order.tried += 1;
+            order.finished += 1;
+            triedOne();
+          }
         }
       }
     };
     const job = {
       waiting: () => (ORDERED ? (order.done ? 0 : order.jobs.length - order.issued) : WHOLE_APP ? records.filter(hasWork).length : queue.length),
+      shown: shownPage(route, device),
+      /* The page's tries decided and left, for the projection (`COST`): the level being pressed counts its tries not yet decided,
+         a state still to be pressed counts its listed controls, and one not listed yet the controls a listed state has had on
+         average, so the count grows as states are found. */
+      tries: () => {
+        if (order.done) return { tried: order.tried, left: 0 };
+        const listed = records.filter((one) => Array.isArray(one.tasks));
+        const perState = listed.length > 0 ? listed.reduce((sum, one) => sum + one.tasks.length, 0) / listed.length : 0;
+        const pressing = order.phase === "press";
+        let left = pressing ? Math.max(0, order.jobs.length - order.finished) : 0;
+        if (screens.length < PER_PAGE)
+          for (const one of records)
+            if (!one.dropped && (one.depth > order.depth || (!pressing && one.depth === order.depth))) left += Array.isArray(one.tasks) ? one.tasks.length : perState;
+        return { tried: order.tried, left: Math.round(left) };
+      },
       /* A helping tab: its own page in this page's context, working the same queue until it is empty. */
       help: async () => {
         const extra = await context.newPage().catch(() => null);
@@ -3038,7 +3459,7 @@ async function explorePageNow(route, device = "desktop") {
       : null;
     try {
       /* The first state is the page as just loaded: no second load for it. */
-      if (PHOTOGRAPH) {
+      if (PICTURE_LED) {
         queue[0].claimed = true;
         await photograph(owner, screens[0], queue[0], listControls);
       }
@@ -3048,7 +3469,7 @@ async function explorePageNow(route, device = "desktop") {
       /* Two states whose pictures came out identical, and that show the same things picked, are one state to a person (their
          difference is in no picture and in nothing chosen): the one with the fewest presses is kept, and the arrows of the other go
          to it. */
-      if (PHOTOGRAPH) {
+      if (PICTURE_LED) {
         const byPicture = new Map();
         for (const one of [...screens].sort((a, b) => a.steps.length - b.steps.length)) {
           /* A sheet kept for another door's way in (`versions`) is that door's, though its picture is the other's. */
@@ -3104,7 +3525,7 @@ async function explorePageNow(route, device = "desktop") {
         const keepOne = async (w, entry, now) => {
           {
             const key = now ? keyOf(now.lines, now.surfaces) : null;
-            const own = now ? [...now.lines].filter((line) => claimable(line) && line.length <= 60 && !datedText(line)) : [];
+            const own = now ? steadyClaims([...now.lines].filter((line) => claimable(line) && line.length <= 60 && !datedText(line))) : [];
             if (!key || seen.has(key) || own.length === 0) {
               goneNow.push(entry.id);
               decided({ id: entry.id }, { kind: "revisit", role: "", name: "" }, "earlier-gone", key ? (seen.get(key) ?? "nothing to claim") : "steps do not replay");
@@ -3125,7 +3546,8 @@ async function explorePageNow(route, device = "desktop") {
             lookOfId.set(id, structureOf(now));
             arrowsOwed.push({ to: entry.id, entry });
             if (LINES_FILE) LINES.set(id, [...now.lines]);
-            screens.push({ ...shape, id, route, steps: entry.steps, expect });
+            claimPool.set(id, readable);
+            screens.push({ ...shape, ...(shape.label ? { label: steadyName(shape.label) || shape.label } : {}), id, route, steps: entry.steps, expect });
             decided({ id }, { kind: "revisit", role: "", name: "" }, "earlier-kept", entry.id);
           }
         };
@@ -3163,11 +3585,25 @@ async function explorePageNow(route, device = "desktop") {
           unreachable({ id });
         }
       }
-      /* A state that a fresh load and its own presses did not show again is said: what the app shows changes from one visit to the
-         next there (a random pick, the time, data an earlier visit saved), so that part of the canvas can differ from run to run. */
-      if (ORDERED && notAgain.size > 0) {
-        const named = [...notAgain].slice(0, 6).map((id) => `"${screens.find((one) => one.id === id)?.label ?? id}"`).join(", ");
-        console.log(`note ${route}${touch ? ` (${device})` : ""}: ${notAgain.size} state(s) did not show again when reached by their own presses from a fresh load (${named}); the app shows something else on another visit there, so what was found from them can differ from run to run`);
+      /* Every press not made is said, by state in the app's order, with why: what lies behind it is missing from the canvas this run.
+         A state that a fresh load and its own presses did not show again is said too: what the app shows changes from one visit to
+         the next there (a random pick, the time, data an earlier visit saved), so that part of the canvas can differ from run to run. */
+      if (ORDERED && lostPresses.size > 0) {
+        const where = (id) => {
+          const screen = screens.find((one) => one.id === id);
+          const via = screen?.steps.at(-1);
+          return `"${screen?.label ?? id}"${via ? ` (after ${Object.values(via)[0]})` : ""}`;
+        };
+        const inOrder = [...records.map((one) => one.id).filter((id) => lostPresses.has(id)), ...[...lostPresses.keys()].filter((id) => !records.some((one) => one.id === id))];
+        const named = inOrder
+          .map((id) => {
+            const lost = lostPresses.get(id);
+            return `${where(id)}: ${lost.size > 0 ? [...lost].map(([name, why]) => `"${name}" (${why})`).join(", ") : "its presses were never listed"}`;
+          })
+          .join("; ");
+        const count = [...lostPresses.values()].reduce((sum, one) => sum + one.size, 0);
+        const again = notAgain.size > 0 ? `; ${notAgain.size} state(s) did not show again when reached by their own presses from a fresh load, even watched a few seconds longer: the app shows something else on another visit there, so what was found from them can differ from run to run` : "";
+        console.log(`note ${route}${touch ? ` (${device})` : ""}: ${count} press(es) were not made, so what lies behind them is missing (${named})${again}`);
       }
       /* A page that filled its cap is said, with what filled it, so a cap that cut the app short is never silent. */
       if (screens.length >= PER_PAGE) {
@@ -3180,8 +3616,9 @@ async function explorePageNow(route, device = "desktop") {
       beingExplored.delete(job);
       if (progress) clearInterval(progress);
     }
+    COST.finished.push(order.tried);
     /* The data states: each list the page reads, held (loading), answered with nothing (empty), and failed. A variant that shows
-       nothing new is not kept: it would be the page twice. */
+       nothing new is not kept: it would be the page twice (one with no words of its own is judged by its picture, in the capture). */
     const variants = [
       ["Loading", "Data Is Loading", (read) => ({ hold: read.target }), "While its data is still loading"],
       ["Empty", "When Data Is Empty", (read) => ({ answer: read.target, data: emptied(read.sample) }), "When its data comes back with nothing in it"],
@@ -3197,7 +3634,7 @@ async function explorePageNow(route, device = "desktop") {
       let control = null;
       try {
         control = await applyNetwork(tab, mergeNetwork([], [rule]));
-        await tab.goto(base + route, { waitUntil: "domcontentloaded", timeout: 45_000 });
+        await openApp(tab, base + route, { waitUntil: "domcontentloaded", timeout: 45_000 });
         await tab.waitForTimeout(word === "Loading" ? 900 : 300);
         await dismissNow(tab);
         /* Read once the page has held still for a second, as the capture reads it: a word the page shows for a moment on
@@ -3214,18 +3651,36 @@ async function explorePageNow(route, device = "desktop") {
         const lines = linesOf(text);
         const hit = (control.hits.get(rule.hold ?? rule.answer ?? rule.fail) ?? 0) > 0;
         /* Data that sends the page elsewhere (a failed read that redirects) shows that other page, not a state of this one. */
-        if (addressOf(new URL(tab.url())) !== addressOf(new URL(base + route))) return null;
+        if (addressOf(new URL(tab.url())) !== addressOf(new URL(base + route))) return { left: "elsewhere" };
         /* A blank page is no state: a frame of nothing tells the person nothing. */
-        return hit && [...lines].some((line) => line.length <= 60) ? { read, word, condition, note, rule, lines, text } : null;
+        if (!(hit && [...lines].some((line) => line.length <= 60))) return { left: "blank" };
+        /* The words it may claim are its own: not the page's at rest, not an app-wide notice's, and none pinned to the window or
+           covered, which a capture at another height reads as hidden (`dataClaimLines`). */
+        const fresh = [...lines].filter((line) => line.length <= 60 && !first.lines.has(line));
+        const places = fresh.length > 0 ? await tab.evaluate(DATA_CLAIM_PLACES, fresh).catch(() => ({})) : {};
+        const notices = fresh.length > 0 ? ((await tab.evaluate(NOTICES_IN_PAGE).catch(() => [])) ?? []).map((one) => one?.text ?? "") : [];
+        const own = dataClaimLines(fresh, { atRest: first.lines, notices, places });
+        /* One pass: the tab stands on the data state, opened fresh under its rule as the capture opens it, so its picture is taken
+           here, with the claims it will be given below (`finish`); it is kept under the state's id once the state is kept. */
+        let photo = null;
+        if (PHOTOGRAPH && !PICTURE_LED) {
+          const missing = word === "Empty" ? missingProof([...first.lines].filter(claimable), text) : [];
+          const expect = word === "Empty" && missing.length === 0 ? [] : steadyClaims(own.filter((line) => !datedText(line))).slice(0, 2);
+          photo = await photograph({ page: tab }, { id: `data ${word} ${read.target}`, steps: [], expect, ...(missing.length > 0 ? { expectMissing: missing } : {}), network: [rule] }, null, null, { control, store: false });
+        }
+        return { read, word, condition, note, rule, lines, text, own, photo };
       } catch {
         /* A variant that cannot be shown is simply not drawn; the coverage check names what is missing. */
-        return null;
+        return { left: "unopened" };
       } finally {
         await control?.dispose?.().catch?.(() => undefined);
         await tab.close().catch(() => undefined);
       }
     };
-    const shown = await Promise.all(lists.flatMap((read) => variants.map((variant) => probe(read, variant))));
+    /* A data state the capture or the check dropped (it showed nothing of its own: data-states.mjs) is not tried again while the
+       page's files are as they were then. */
+    const stillDropped = (read, [, , ruleOf]) => droppedNow(DROPPED, { route, device, rule: ruleKeyOf(ruleOf(read)), stamp: stampOf(route) });
+    const shown = await Promise.all(lists.flatMap((read) => variants.map((variant) => (stillDropped(read, variant) ? { left: "earlier" } : probe(read, variant)))));
     /*
      * What depends on the other pages, settled when this page is written, in the pages' listed order: a page that shows what an
      * earlier page shows is that page (`alias`); a state of a menu or dialog an earlier page kept, or opened by a control of the
@@ -3234,7 +3689,10 @@ async function explorePageNow(route, device = "desktop") {
      */
     const finish = () => {
     if (ORDERED) {
-      if (pagesSeen.has(pageKey) && pagesSeen.get(pageKey) !== route) return { route, device, name: route, screens: [], edges: [], links: [...links], alias: pagesSeen.get(pageKey) };
+      if (pagesSeen.has(pageKey) && pagesSeen.get(pageKey) !== route) {
+        dataLeftOut.delete(`${device}|${route}`);
+        return { route, device, name: route, screens: [], edges: [], links: [...links], alias: pagesSeen.get(pageKey) };
+      }
       pagesSeen.set(pageKey, route);
       const theirs = new Set(
         screens
@@ -3261,32 +3719,53 @@ async function explorePageNow(route, device = "desktop") {
       for (const [key, one] of ownFrame) if (!framePressed.has(key)) framePressed.set(key, one);
     }
     /* One loading frame per page, and per held read across the run: two reads held back, or one read held on two pages of a
-       family, draw the same loading page. A variant that adds no words to the page shows nothing the page does not. */
+       family, draw the same loading page. Each variant left out is counted with its reason, for the run's closing lines. */
     let loading = false;
+    const leftOut = [];
     for (const one of shown) {
-      if (!one || screens.length >= PER_PAGE) continue;
-      if (one.word === "Loading" && (loading || loadingSeen.has(scoped(one.read.target)))) continue;
-      if (![...one.lines].some((line) => line.length <= 60 && !first.lines.has(line))) continue;
-      /* An empty state proves itself by what the rows drew and it does not show (`expectMissing`): one with nothing of that kind
-         left to name cannot be told from a page that failed to draw its rows, so it is not kept. */
+      if (!one) continue;
+      if (one.left) {
+        leftOut.push(one.left);
+        continue;
+      }
+      if (screens.length >= PER_PAGE) {
+        leftOut.push("cap");
+        continue;
+      }
+      if (one.word === "Loading" && (loading || loadingSeen.has(scoped(one.read.target)))) {
+        leftOut.push("repeat");
+        continue;
+      }
+      /* The words it claims are its own. A state with none (only the list goes, only an icon changes) claims nothing: it is still
+         made, and the capture proves it by its picture against the page at rest, dropping it when the two are one picture. */
+      const added = steadyClaims(one.own.filter((line) => !datedText(line)));
+      /* An empty state proves itself by what the rows drew and it does not show (`expectMissing`). Rows with no words to name (an
+         image grid) leave nothing to tell it from rows that failed to draw by words, so it claims nothing and the capture proves it
+         by its picture, as above (the preflight's empty-state rule lets such a frame of the explorer's pass). */
       const missing = one.word === "Empty" ? missingProof([...first.lines].filter(claimable), one.text) : [];
-      if (one.word === "Empty" && missing.length === 0) continue;
+      const claims = one.word === "Empty" && missing.length === 0 ? [] : added.slice(0, 2);
       if (one.word === "Loading") {
         loading = true;
         loadingSeen.add(scoped(one.read.target));
       }
+      /* The same words as a state the page has is that state, for a state with words of its own; one with none may differ from
+         it only in its picture, which the capture judges. */
       const key = keyOf(one.lines, 0);
-      if (seen.has(key)) continue;
+      if (seen.has(key) && added.length > 0) {
+        leftOut.push("same");
+        continue;
+      }
       let id = idOf(`${pageId}-${one.word.toLowerCase()}-${idPart(one.read.target)}`);
       for (let n = 2; screens.some((other) => other.id === id); n += 1) id = idOf(`${pageId}-${one.word.toLowerCase()}-${idPart(one.read.target)}-${n}`);
-      seen.set(key, id);
+      if (!seen.has(key)) seen.set(key, id);
       baseOfId.set(id, `${pageId}-${one.word.toLowerCase()}-${idPart(one.read.target)}`);
       keyOfId.set(id, key);
       const label = lists.length > 1 ? `${name} ${one.word}, ${one.read.target.split("/").filter(Boolean).at(-1) ?? one.read.target}` : `${name} ${one.word}`;
-      const added = [...one.lines].filter((line) => !first.lines.has(line) && line.length <= 60 && !datedText(line));
-      screens.push({ id, label: label.slice(0, 48), note: one.note, route, kind: name || route, stateKind: "page", steps: [], network: [one.rule], expect: (added.length > 0 ? added : [...one.lines].filter((line) => line.length <= 60 && !datedText(line))).slice(0, 2), ...(missing.length > 0 ? { expectMissing: missing } : {}) });
+      screens.push({ id, label: label.slice(0, 48), note: one.note, route, kind: name || route, stateKind: "page", dataState: one.word.toLowerCase(), steps: [], network: [one.rule], expect: claims, ...(missing.length > 0 ? { expectMissing: missing } : {}) });
+      if (one.photo) PHOTOS.set(id, one.photo);
       edges.push({ from: rootId, to: id, label: one.condition.startsWith("When") ? one.condition : `When ${one.condition}` });
     }
+    dataLeftOut.set(`${device}|${route}`, leftOut);
     /* The ids kept from run to run: each state takes the id the earlier runs gave it, never one numbered by the order this run met
        its states in (`stableIds`). */
     const renames = stableIds(
@@ -3300,6 +3779,9 @@ async function explorePageNow(route, device = "desktop") {
       for (const [from] of renames) store.delete(from);
       for (const [to, value] of moved) store.set(to, value);
     }
+    /* The claims, with every line a second load read otherwise taken out, from what each state could claim. */
+    if (moved.size > 0)
+      for (const one of screens) if (Array.isArray(one.expect) && one.expect.some((line) => moved.has(line))) one.expect = steadyClaims(claimPool.get(one.id) ?? one.expect, moved).slice(0, 2);
     const result = renameResult({ route, device, name, screens, edges, links: [...links] }, renames);
     /* A state kept again gets its arrow: from the state the earlier arrow came from when this run has it, else from the state its
        steps less the last one reach. */
@@ -3326,7 +3808,7 @@ async function explorePageNow(route, device = "desktop") {
     if (error?.notPage || /ERR_NAME_NOT_RESOLVED|Download is starting/.test(message) || (/^https?:/.test(page.url()) && !page.url().startsWith(base))) return { route, device, name: route, screens: [], edges: [], links: [...links], offsite: error?.notPage ? message : /Download is starting/.test(message) ? "is a file to download, not a page" : "leads to another site" };
     /* What the page showed when it failed, where the capture keeps a failed step's picture, for whoever fixes what blocked it. */
     const picture = page.isClosed() ? null : await failurePicture(page, path.join(CANVAS_DIR, "rounds", slug, "failed", `explore-${idOf(pageIdOf(route))}.webp`), { scale: PICTURE_SCALE, mobile: Boolean(touchDevice) });
-    return { route, device, name: route, screens, edges, links: [...links], error: picture ? `${message}. What the page showed is in ${path.relative(ROOT, picture)}` : message };
+    return { route, device, name: route, screens, edges, links: [...links], error: picture ? `${message}. What the page showed is in ${path.relative(ROOT, picture)}` : message, ...(error?.blank && screens.length === 0 ? { blank: true } : {}) };
   } finally {
     await context.close().catch(() => undefined);
   }
@@ -3393,10 +3875,60 @@ const planKey = (device) => PLANS[device] && { ...PLANS[device], templates: [...
 /**
  * A run after the first explores only what changed. Each page is kept with a stamp of the code it is made of (its page file and
  * everything that imports, design-canvas/ aside), in design-canvas/rounds/explore-<slug>.json; a page whose stamp holds is
- * taken from there, the rest is explored. A run with other options, or `--all`, explores everything. What the page's data
- * holds is not in the stamp: a change there needs `--all`.
+ * taken from there, the rest is explored, with every visit that failed to open (`failed`). A run with other options, or `--all`,
+ * explores everything; a run that only waits longer or opens more tabs keeps what it can. What the page's data holds is not in
+ * the stamp: a change there needs `--all`.
  */
 const CACHE = path.join(CANVAS_DIR, "rounds", `explore-${slug}.json`);
+/**
+ * What in design-canvas/settings.json changes what a page shows, part of the options a cache is kept under, so a run after one of
+ * them changed explores every page again: the requests the write guard lets through (`allowWrites`) and the hosts pages may send
+ * to (`allowReads`), the saved session's file, the storage planted on every load, the clock, the sign-in route, the browser, and
+ * the build's variables. The storage and the build's variables are kept as a hash: their values can be secrets, and the cache is
+ * a file in the project. A setting that is not set is left out, so a cache kept before this record existed still holds for a
+ * project that sets none.
+ */
+const SHOWN = (() => {
+  const hash = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+  const listed = (list) => (Array.isArray(list) && list.length > 0 ? [...list].map(String).sort() : undefined);
+  const all = {
+    allowWrites: listed(settings.allowWrites),
+    allowReads: listed(settings.allowReads),
+    storageState: storageState ? path.relative(ROOT, storageState) || storageState : undefined,
+    storage: SEED ? hash(SEED) : undefined,
+    clock: CLOCK ?? undefined,
+    loginRoute: settings.loginRoute ?? undefined,
+    browserEngine: settings.browserEngine ?? undefined,
+    browserChannel: settings.browserChannel ?? undefined,
+    buildEnv: settings.buildEnv && Object.keys(settings.buildEnv).length > 0 ? hash(settings.buildEnv) : undefined,
+  };
+  return Object.fromEntries(Object.entries(all).filter(([, value]) => value !== undefined));
+})();
+/* Before the cache's options are read: a notice adopted here changes what every page shows, so a visit kept without it is
+   explored again. A one-page app has no second page to tell a notice from its content. */
+if (!WHOLE_APP) {
+  const firstRoutes = [...new Set(pending.filter((one) => one.device === "desktop").map((one) => one.route))].filter((one) => !/[[\]:*]/.test(one));
+  if (firstRoutes.length === 1 && firstRoutes[0] !== "/") firstRoutes.push("/");
+  if (firstRoutes.length >= 2) {
+    const probeBrowser = await launchBrowser(await pageBrowser(ROOT, settings), { who: "explore", channel: settings.browserChannel, storageState, cameraFeed: settings.cameraFeed });
+    try {
+      await NOTICES.probe({
+        browser: probeBrowser,
+        base,
+        routes: firstRoutes,
+        openContext: async (one) => {
+          const context = await openContext(one, { viewport: VIEWPORT }, { who: "explore", storageState, origin: base });
+          if (SEED) await context.addInitScript(PLANT, SEED);
+          await guardWrites(context, { who: "explore", log: () => undefined });
+          return context;
+        },
+        log: (line) => console.log(line),
+      });
+    } finally {
+      await closeBrowser(probeBrowser);
+    }
+  }
+}
 const OPTIONS = JSON.stringify({
   /* The explorer's own rules that change what a visit records: a cache kept under older ones is explored again. */
   /* 5: pages read as a person's browser. 6: two doors that share a name are two when they open different surfaces. */
@@ -3406,46 +3938,193 @@ const OPTIONS = JSON.stringify({
   ...(WHOLE_APP ? { WHOLE_APP: true } : {}),
   ...(HASH_ROUTES ? { HASH_ROUTES: true } : {}),
   ...(OTHER_STACK && (OVERLAYS !== "nextjs-portal" || STACK_DEV_FILES.length > 0) ? { DEV_SKIPS: [OVERLAYS, STACK_DEV_FILES.map(String)] } : {}),
-  base, DEPTH, PER_PAGE, PRESSES, SKIP, READY, START, ANCHOR, named, DATA_PER_PAGE, LOAD_MS,
+  /* How long the run waits (`--load-seconds`, `--lanes`, `--pages`, `--max-seconds`) is not here: it decides whether a page opens in
+     time, never what a page that opened shows, so a run given more time keeps every page explored fine (`PATIENCE`). */
+  base, DEPTH, PER_PAGE, PRESSES, SKIP, READY, START, ANCHOR, named, DATA_PER_PAGE,
   DISMISSALS: [DISMISSALS.seeds, DISMISSALS.clicks],
   /* The tablet only when explored, so a cache kept before the tablet existed still holds for a run without one. */
   PHONE: planKey("phone"),
   ...(PLANS.tablet ? { TABLET: planKey("tablet") } : {}),
+  ...(Object.keys(SHOWN).length > 0 ? { SHOWN } : {}),
 });
 const stampTable = routeTable(ROOT, { adapter: ADAPTER });
-const pageStamp = (route) => {
-  const source = sourceOf(stampTable, route);
-  if (!source) return null;
+/* The same stamp the capture and the check record a dropped data state with (data-states.mjs). */
+const pageStamp = (route) => pageFilesStamp(ROOT, stampTable, route);
+/**
+ * The stamp a cached visit is kept under: its page's (`pageStamp`), else, for an address no page file draws (one the app rewrites
+ * or answers in its middleware), the code of every page file together, so it is taken from the cache while none of that changes
+ * rather than explored on every run. Null for an app with no page files: such a visit is always explored.
+ */
+let appStamp;
+const wholeAppStamp = () => {
+  if (appStamp !== undefined) return appStamp;
+  const files = [...new Set(stampTable.map((one) => one.file).filter(Boolean))];
+  if (files.length === 0) return (appStamp = null);
   const hash = createHash("sha256");
-  for (const file of filesReachedFrom([source], ROOT).filter((one) => !one.startsWith("design-canvas/")).sort()) {
+  for (const file of filesReachedFrom(files, ROOT).filter((one) => !one.startsWith("design-canvas/")).sort()) {
     try {
       hash.update(file).update(readFileSync(path.join(ROOT, file)));
     } catch {
       hash.update(`${file}:missing`);
     }
   }
-  return hash.digest("hex").slice(0, 16);
+  return (appStamp = `app-${hash.digest("hex").slice(0, 16)}`);
+};
+const cacheStamps = new Map();
+const cacheStamp = (route) => {
+  if (!cacheStamps.has(route)) cacheStamps.set(route, pageStamp(route) ?? wholeAppStamp());
+  return cacheStamps.get(route);
+};
+/* The data states dropped from any canvas of this project, read once (data-states.mjs). */
+const DROPPED = allDropped(CANVAS_DIR);
+/**
+ * Every other host the pages reached, `allowReads` aside (`foreignHost`), with the request types sent there: kept with the cache, so
+ * a later change of `allowReads` that only lets pictures or fonts load explores nothing again (`readsChangeLookOnly`). The last
+ * run's record is carried over, as its pages may be taken from the cache without being visited.
+ */
+const outsideKinds = new Map();
+const noteOutside = (request) => {
+  try {
+    const host = foreignHost(request.url(), [base]);
+    if (!host) return;
+    if (!outsideKinds.has(host)) outsideKinds.set(host, new Set());
+    outsideKinds.get(host).add(request.resourceType());
+  } catch {
+    /* A request with no readable address reaches no host. */
+  }
+};
+/**
+ * The pictures from other hosts that never draw, by address: `{ url, host, how, detail, routes }` (`imageFault`), said as soon as
+ * exploring ends (`brokenImageLines`), and kept with the cache so the next run says the ones still cut by the read guard before it
+ * starts. A page explored again is forgotten from them first, so what it shows now is what counts. `brokenSeen` is this run's.
+ */
+const brokenOutside = new Map();
+const brokenSeen = new Set();
+const forgetBroken = (route) => {
+  for (const [url, one] of brokenOutside) {
+    one.routes = one.routes.filter((other) => other !== route);
+    if (one.routes.length === 0) brokenOutside.delete(url);
+  }
+};
+const noteBrokenImage = async (route, request, response = null) => {
+  try {
+    if (request.resourceType() !== "image") return;
+    const host = foreignHost(request.url(), [base]);
+    if (!host) return;
+    let fault;
+    if (response) {
+      const body = await response.body().catch(() => null);
+      fault = imageFault({ status: response.status(), contentType: response.headers()["content-type"] ?? "", bytes: body ? body.length : null });
+    } else {
+      const failed = request.failure()?.errorText ?? "failed";
+      /* A load cut short by the page itself (a press that navigates, a tab that closes) says nothing about the host. */
+      if (/ERR_ABORTED|closed/i.test(failed)) return;
+      fault = imageFault({ failed });
+    }
+    if (!fault) return;
+    const url = request.url();
+    const one = brokenOutside.get(url) ?? { url, host, ...fault, routes: [] };
+    if (!one.routes.includes(route)) one.routes.push(route);
+    brokenOutside.set(url, one);
+    brokenSeen.add(url);
+  } catch {
+    /* A page that went away with its request: nothing to learn. */
+  }
+};
+/** The options without `allowReads`, which `readsChangeLookOnly` judges on its own. */
+const withoutReads = (options) => {
+  const parsed = JSON.parse(options) ?? {};
+  if (parsed.SHOWN) {
+    delete parsed.SHOWN.allowReads;
+    if (Object.keys(parsed.SHOWN).length === 0) delete parsed.SHOWN;
+  }
+  return JSON.stringify(parsed);
+};
+/** The options' keys that only set how long the run waits: a cache kept before they were left out of `OPTIONS` holds them. */
+const PATIENCE = ["LOAD_MS"];
+const withoutPatience = (options) => {
+  const parsed = JSON.parse(options) ?? {};
+  for (const key of PATIENCE) delete parsed[key];
+  return JSON.stringify(parsed);
 };
 let previous = null;
 if (!argv.includes("--all") && existsSync(CACHE))
   try {
     const cached = JSON.parse(readFileSync(CACHE, "utf8"));
+    cached.options = withoutPatience(cached.options);
+    const kept = JSON.parse(cached.options) ?? {};
+    const reads = cached.options === OPTIONS ? null : withoutReads(cached.options) === withoutReads(OPTIONS) ? readsChangeLookOnly(kept.SHOWN?.allowReads, SHOWN.allowReads, cached.outsideKinds ?? null) : null;
     if (cached.options === OPTIONS) previous = cached;
+    else if (reads?.lookOnly) {
+      /* Only whether a picture or a font loads changed: every state and press stands; the capture takes the pictures again. */
+      previous = cached;
+      console.log(
+        `explore: "allowReads" in design-canvas/settings.json changed only for hosts the pages load pictures or fonts from (${reads.entries.join(", ")}): no page is explored again for it, and the capture photographs again the frames whose pictures it reaches`,
+      );
+    } else {
+      /* A cache kept under other settings: said, by the settings' names, since the run takes longer for it. */
+      const before = kept.SHOWN ?? {};
+      const changed = [...new Set([...Object.keys(before), ...Object.keys(SHOWN)])].filter((name) => JSON.stringify(before[name]) !== JSON.stringify(SHOWN[name]));
+      if (changed.length > 0)
+        console.log(
+          kept.SHOWN
+            ?`explore: design-canvas/settings.json changed what a page shows since the last run (${changed.join(", ")}): every page is explored again, none taken from that run`
+            : `explore: the last run kept no record of the settings that change what a page shows (${changed.join(", ")} set now): every page is explored again, none taken from that run`,
+        );
+    }
   } catch {
     previous = null;
   }
-/* The pages whose code changed since: explored again, and what they owned in the shared maps forgotten. */
-const stale = new Set(previous ? Object.entries(previous.results).filter(([key, one]) => !one.stamp || one.stamp !== pageStamp(routeOfKey(key))).map(([key]) => routeOfKey(key)) : []);
+/** Is an address the explorer landed on a sign-in page (`onSignInRoute`, with the project's `loginRoute`)? */
+const signInAddress = (address) => {
+  try {
+    return onSignInRoute(new URL(address, base).href, settings.loginRoute);
+  } catch {
+    return false;
+  }
+};
+/* The pages whose code changed since: explored again, and what they owned in the shared maps forgotten. With a saved session, a
+   page the last run saw go to the sign-in page is explored again too: the session may have been refreshed since, and a file
+   refreshed in place keeps its name. */
+const sentToSignIn = new Set(
+  storageState && previous ? Object.entries(previous.results).filter(([, one]) => one.result?.redirect && signInAddress(one.result.redirect)).map(([key]) => routeOfKey(key)) : [],
+);
+if (sentToSignIn.size > 0) console.log(`explore: ${sentToSignIn.size} page(s) the last run saw go to the sign-in page are explored again, since a saved session is set`);
+const stale = new Set(previous ? Object.entries(previous.results).filter(([key, one]) => !one.stamp || one.stamp !== cacheStamp(routeOfKey(key)) || sentToSignIn.has(routeOfKey(key))).map(([key]) => routeOfKey(key)) : []);
 let reused = 0;
+/* The visits that opened onto a page with no words for the whole wait in the last two runs or more, the code under them unchanged
+   since (`blank` in the cache): such a page can never load here (a sign-on that needs an outside provider), so it is not waited for
+   again. It stays on the list of pages the explorer could not open; naming it (--routes), --all or a change to its code opens it. */
+const blankBefore = previous?.blank ?? {};
+const blankSkips = new Map(Object.entries(blankBefore).filter(([key, one]) => (one?.runs ?? 0) >= 2 && one.stamp === cacheStamp(routeOfKey(key))));
+const blankSkipped = new Set();
 if (previous) {
+  for (const [host, kinds] of Object.entries(previous.outsideKinds ?? {})) outsideKinds.set(host, new Set(kinds));
+  for (const one of previous.brokenOutside ?? []) if (one?.url && Array.isArray(one.routes)) brokenOutside.set(one.url, { ...one, routes: one.routes.filter((route) => !stale.has(route)) });
+  /* The pictures the read guard cut in the last run whose host "allowReads" still does not list: said before anything is explored. */
+  for (const line of brokenImageLines([...brokenOutside.values()].filter((one) => one.how === "cut" && one.routes.length > 0), { allowed: settings.allowReads ?? [], prefix: "explore: ", earlier: true }))
+    if (!line.includes("answered with")) console.log(line);
   for (const [route, id] of previous.pageIds ?? []) pageIds.set(route, id);
   for (const [key, route] of previous.surfaces ?? []) if (!stale.has(route)) surfacesSeen.set(key, route);
   for (const [key, one] of previous.framePressed ?? []) if (!stale.has(one.route)) framePressed.set(key, one);
   for (const [key, route] of previous.pagesSeen ?? []) if (!stale.has(route)) pagesSeen.set(key, route);
   for (const target of previous.loadingSeen ?? []) loadingSeen.add(target);
-  /* Every page the last run found, links included, is visited again: reused or explored, each desktop visit before its devices'. */
-  for (const job of cachedJobs(Object.keys(previous.results)))
+  /* Every page the last run found, links included, is visited again: reused or explored, each desktop visit before its devices'.
+     The visits that failed to open (`failed`) are explored again, whether or not a kept page still links to them. */
+  const failedBefore = (previous.failed ?? []).filter((key) => !previous.results[key]);
+  for (const job of cachedJobs([...Object.keys(previous.results), ...failedBefore]))
     if (!pending.some((one) => one.route === job.route && one.device === job.device)) pending.push(job);
+  /* What this run takes from the last one and what it explores again, in one line. */
+  const keys = Object.keys(previous.results);
+  const keptVisits = keys.filter((key) => !stale.has(routeOfKey(key))).length;
+  const signIn = keys.filter((key) => sentToSignIn.has(routeOfKey(key))).length;
+  const changed = keys.length - keptVisits - signIn;
+  const why = [
+    ...(failedBefore.length > 0 ? [`${failedBefore.length} that failed to open`] : []),
+    ...(changed > 0 ? [`${changed} whose code changed`] : []),
+    ...(signIn > 0 ? [`${signIn} that went to the sign-in page`] : []),
+  ];
+  console.log(`explore: ${keptVisits} page visit(s) explored fine in the last run are kept; ${failedBefore.length + changed + signIn} explored again${why.length > 0 ? ` (${why.join(", ")})` : ""}`);
 }
 /* What the first page reads of the app's frame: the last run's records of pages not explored again (`FROZEN`). */
 freeze();
@@ -3467,25 +4146,62 @@ const stampOf = (route) => {
  * to compare, not a journey: those go to the grouped view (`groupedOnly`), the single pages together as "Pages". An id met twice
  * is renamed and said, never dropped. Returns what the summary needs.
  */
+/**
+ * The visits that showed no words for their whole wait, `{ [key]: { stamp, runs } }`: `runs` in a row with the code under them at
+ * `stamp`. One this run did not reach (skipped, or not reached yet) keeps its record; one it opened, or that failed another way, has
+ * none; one blank again under the same code counts one more run, and under changed code starts again at one.
+ */
+function blankRecord() {
+  const out = {};
+  for (const [key, one] of Object.entries(blankBefore)) if (!done.get(key)) out[key] = one;
+  for (const [key, result] of done) {
+    if (!result?.error || !result.blank) continue;
+    const stamp = cacheStamp(routeOfKey(key));
+    const before = blankBefore[key];
+    out[key] = { stamp, runs: before && before.stamp === stamp ? (before.runs ?? 0) + 1 : 1 };
+  }
+  return out;
+}
+
 function writeOutputs({ final = false } = {}) {
   const finished = [...done].filter(([, result]) => result && !result.error);
   const carried = previous ? Object.entries(previous.results).filter(([key]) => !done.has(key) && !stale.has(routeOfKey(key))) : [];
+  /* The visits that failed to open, this run's and the last run's not reached yet, so the next run explores them again. */
+  const failed = [...new Set([...(previous?.failed ?? []).filter((key) => !done.get(key)), ...[...done].filter(([, result]) => result?.error).map(([key]) => key)])];
   mkdirSync(path.dirname(CACHE), { recursive: true });
   writeFileSync(
     CACHE,
     `${JSON.stringify({
       options: OPTIONS,
-      results: Object.fromEntries([...carried, ...finished.map(([key, result]) => [key, { stamp: stampOf(routeOfKey(key)), result }])]),
+      results: Object.fromEntries([...carried, ...finished.map(([key, result]) => [key, { stamp: cacheStamp(routeOfKey(key)), result }])]),
+      failed,
+      blank: blankRecord(),
       pageIds: [...pageIds],
       surfaces: [...surfacesSeen],
       framePressed: [...framePressed],
       pagesSeen: [...pagesSeen],
       loadingSeen: [...loadingSeen],
+      brokenOutside: [...brokenOutside.values()].filter((one) => one.routes.length > 0).sort((a, b) => (a.url < b.url ? -1 : 1)),
+      outsideKinds: Object.fromEntries([...outsideKinds].sort(([a], [b]) => (a < b ? -1 : 1)).map(([host, kinds]) => [host, [...kinds].sort()])),
     })}\n`,
   );
   writeLedger(CANVAS_DIR, slug, LEDGER);
   const table = routeTable(ROOT, { adapter: ADAPTER });
   const results = structuredClone([...done.values()].filter((one) => one && one.screens.length > 0));
+  /* A page taken from the last run still holds the data states dropped since (data-states.mjs): left out while its files stay. */
+  for (const result of results) {
+    const gone = new Set(
+      result.screens
+        .filter((one) => {
+          const mark = dataStateOf(one);
+          return mark && droppedNow(DROPPED, { route: result.route, device: result.device ?? "desktop", rule: mark.rule, stamp: stampOf(result.route) });
+        })
+        .map((one) => one.id),
+    );
+    if (gone.size === 0) continue;
+    result.screens = result.screens.filter((one) => !gone.has(one.id));
+    result.edges = result.edges.filter((one) => !gone.has(one.from) && !gone.has(one.to));
+  }
   const ids = new Set();
   const flows = [];
   const singles = [];
@@ -3517,8 +4233,9 @@ function writeOutputs({ final = false } = {}) {
       const edges = result.edges.map((one) => ({ ...one, from: renamed.get(one.from) ?? one.from, to: renamed.get(one.to) ?? one.to }));
       for (const one of result.screens) {
         if (source) one.source = [source];
-        /* A date moves with the clock: a state kept from an earlier run drops a claim that names one. */
-        if (Array.isArray(one.expect)) one.expect = one.expect.filter((line) => !datedText(line));
+        /* A date moves with the clock, and a reading with the moment: a state kept from an earlier run drops a claim of either. */
+        if (Array.isArray(one.expect)) one.expect = steadyClaims(one.expect.filter((line) => !datedText(line)));
+        if (typeof one.label === "string") one.label = steadyName(one.label) || one.label;
         if (READY_STEPS.length > 0) one.steps = [...READY_STEPS, ...one.steps];
         if (deviceOf(result) !== "desktop") one.device = deviceOf(result);
       }
@@ -3566,13 +4283,117 @@ function writeOutputs({ final = false } = {}) {
   return { flows, byRoute, deviceStates, file };
 }
 
-const browser = await launchBrowser(await pageBrowser(ROOT, settings), { who: "explore", channel: settings.browserChannel, storageState, cameraFeed: settings.cameraFeed });
+const ENGINE = await pageBrowser(ROOT, settings);
+const openBrowser = () => launchBrowser(ENGINE, { who: "explore", channel: settings.browserChannel, storageState, cameraFeed: settings.cameraFeed });
+let browser = await openBrowser();
+/**
+ * A browser that closes under the run (the system ending it for memory, a crash) is opened again once, and each page that was being
+ * explored in it is explored again from its start; the pages already written stay. A second close ends the run on one line, with
+ * every page explored so far kept in the cache, so the next run explores only the rest. `browserGen` counts the browsers opened.
+ */
+let browserGen = 0;
+let reopening = null;
+const visitsWritten = () => [...done.values()].filter((one) => one && !one.error).length;
+const reopenAfter = (gen) => {
+  if (browserGen > gen) return Promise.resolve();
+  reopening ??= (async () => {
+    const lost = browser;
+    const end = await browserEnd(lost);
+    const memory = await checkAppHealth({ appUrl: base }).catch(() => null);
+    const cause = lostBrowserCause(end, memory);
+    await closeBrowser(lost, { capMs: 2000 });
+    const kept = `${visitsWritten()} page visit(s) finished are kept in design-canvas/rounds/explore-${slug}.json`;
+    if (end.stopping || browserGen >= 1) {
+      watch.stop();
+      const line = end.stopping
+        ? `explore: the run was stopped and its browser closed: ${kept}`
+        : `explore: the browser closed a second time (${cause}), so the run ends: ${kept}, and the next run explores only the pages left`;
+      /* The run's last line, after the write guard's count. */
+      process.once("exit", () => console.log(line));
+      process.exit(1);
+    }
+    console.log(`explore: the browser closed under the run (${cause}); it is opened again, and each page it was exploring is explored again from its start (${kept})`);
+    browser = await openBrowser();
+    browserGen += 1;
+    reopening = null;
+  })();
+  return reopening;
+};
+/**
+ * The app's server gone under the run (stopped, or restarting: snap starts its own server again once). A page whose opening meets a
+ * refused connection waits for the server to answer again, up to SERVER_BACK_MS, and is opened once more, and each page being
+ * explored while it was gone is explored again from its start, once. A server that does not come back ends the run on one line,
+ * every page explored so far kept, as a second browser close does. `serverLostAt` is when the server was last found gone.
+ */
+let serverLostAt = 0;
+let serverWait = null;
+const awaitServer = () => {
+  serverLostAt = Date.now();
+  serverWait ??= (async () => {
+    if (await serverBack(base, { capMs: 0 })) return;
+    const at = Date.now();
+    if (await serverBack(base, { capMs: SERVER_BACK_MS })) {
+      console.log(`explore: nothing answered at ${base} for ${spoken(Date.now() - at)} (its server stopped or was restarting); it answers again, and each page being explored then is explored again from its start`);
+      return;
+    }
+    watch.stop();
+    const line = `explore: nothing answers at ${base} any more: its server stopped and did not come back within ${spoken(SERVER_BACK_MS)}, so the run ends: ${visitsWritten()} page visit(s) finished are kept in design-canvas/rounds/explore-${slug}.json, and the next run explores only the pages left`;
+    /* The run's last line, after the write guard's count. */
+    process.once("exit", () => console.log(line));
+    process.exit(1);
+  })().finally(() => {
+    serverWait = null;
+  });
+  return serverWait;
+};
+/** Open `url` of the app in `tab`; a connection its server refused waits for the server (`awaitServer`) and opens it once more. */
+const openApp = async (tab, url, options) => {
+  try {
+    return await tab.goto(url, options);
+  } catch (error) {
+    if (!(await serverDrop(error, base))) throw error;
+    await awaitServer();
+    return tab.goto(url, options);
+  }
+};
+/**
+ * One page visit, explored again in a new browser when its browser closed under it (`reopenAfter`), and once more when the app's
+ * server was gone while it was explored (`awaitServer`).
+ */
+const exploreKept = async (route, device) => {
+  let againForServer = false;
+  for (;;) {
+    const gen = browserGen;
+    const used = browser;
+    const startedAt = Date.now();
+    let out;
+    try {
+      out = await explorePage(route, device);
+    } catch (error) {
+      if (used.isConnected()) throw error;
+    }
+    if (used.isConnected()) {
+      if (!againForServer && (serverLostAt >= startedAt || (out?.error && (await serverDrop(out.error, base))))) {
+        await awaitServer();
+        againForServer = true;
+        continue;
+      }
+      return out;
+    }
+    await reopenAfter(gen);
+  }
+};
 const CAP = capOf(argv);
 const watch = watchRun({
   capMs: CAP?.ms ?? null,
   check: lookAtMemory,
-  quietLine: (health, sinceKept) =>
-    `explore: still working, ${spoken(Date.now() - started)} in: ${[...keptInProgress().map((one) => `${one.shown} ${one.count} state(s) kept`), `${COUNTS.get("load") ?? 0} load(s)`, `${COUNTS.get("press") ?? 0} press(es)`, serverPart(health)].filter(Boolean).join(", ")}; no state kept for ${spoken(sinceKept)}`,
+  quietLine: (health, sinceKept) => {
+    /* The projection, refreshed; the first time it is said here, with what it is measured from. */
+    const projected = projectNow();
+    const rest = !projected ? "" : COST.said ? `; ${projected.short}` : `; ${projected.line.replace(/^explore: /, "")}`;
+    if (projected) COST.said = true;
+    return `explore: still working, ${spoken(Date.now() - started)} in: ${[...keptInProgress().map((one) => `${one.shown} ${one.count} state(s) kept`), `${COUNTS.get("load") ?? 0} load(s)`, `${COUNTS.get("press") ?? 0} press(es)`, serverPart(health)].filter(Boolean).join(", ")}; no state kept for ${spoken(sinceKept)}${rest}`;
+  },
   onStop: (reason) => {
     const written = [...done.values()].filter((one) => one && !one.error).length;
     const open = keptInProgress().filter((one) => one.count > 0);
@@ -3590,6 +4411,9 @@ const watch = watchRun({
 });
 try {
   const queued = new Set(pending.map((one) => one.route));
+  /* The cap on pages found counts templates: a list of a hundred records is one page to explore (`work`), so it never holds
+     back a page of another template found after it. */
+  const queuedTemplates = new Set([...queued].map(templateOf));
   /* One page per template for the links the explorer finds itself; every address the person named is explored, records of one
      template included, since naming them is asking for each. */
   const namedRoutes = new Set(named);
@@ -3646,8 +4470,9 @@ try {
     console.log(`${result.error ? "FAIL" : fresh ? "ok  " : "kept"} ${shown} ${result.screens.length} state(s), ${result.edges.length} press(es)${result.error ? `: ${result.error}` : ""}`);
     if (named.length === 0)
       for (const link of result.links)
-        if (!queued.has(link) && queued.size < MAX_PAGES * 2) {
+        if (!queued.has(link) && (queuedTemplates.has(templateOf(link)) || queuedTemplates.size < MAX_PAGES * 2)) {
           queued.add(link);
+          queuedTemplates.add(templateOf(link));
           enqueue(link);
         }
   };
@@ -3658,7 +4483,15 @@ try {
       const { route, device } = pending.shift();
       const key = jobKey(route, device);
       const template = `${device} ${templateOf(route)}`;
-      if (done.has(key)) continue;
+      if (done.has(key) || blankSkipped.has(key)) continue;
+      if (blankSkips.has(key) && !namedRoutes.has(route)) {
+        blankSkipped.add(key);
+        const shown = `${route}${device !== "desktop" ? ` (${device})` : ""}`;
+        console.log(
+          `skip ${shown}: it showed no words for its whole wait in the last ${blankSkips.get(key).runs} runs and its code has not changed since, so it is not opened again (it stays on the list of pages the explorer could not open, and counts against nothing); naming it with --routes ${route}, or --all, opens it again, and so does a change to its code`,
+        );
+        continue;
+      }
       /* The tablet and the phone visit what the desktop visited (queued after it, so already started); the cap holds new pages back. */
       if (device !== "desktop" ? !done.has(route) : (!namedRoutes.has(route) && templates.has(template)) || pagesDone() >= MAX_PAGES) continue;
       templates.add(template);
@@ -3668,7 +4501,7 @@ try {
       outstanding += 1;
       const kept = previous?.results[key];
       const fresh = !kept || stale.has(route);
-      const out = fresh ? await explorePage(route, device) : kept.result;
+      const out = fresh ? await exploreKept(route, device) : kept.result;
       finals.set(seq, afterVisit(route, device, key, fresh, out));
       runFinals();
     }
@@ -3688,12 +4521,36 @@ try {
       if (pending.length === 0 && pagesRunning === 0 && outstanding === 0) return;
       /* No page to start: help the one with the most presses waiting, else wait for one (a one-page app's page starts with one state). */
       const job = [...beingExplored].sort((a, b) => b.waiting() - a.waiting())[0];
-      if (job && job.waiting() >= 2) await job.help();
+      /* A helping tab whose browser closed under it leaves the page to its own tab, which explores it again (`exploreKept`). */
+      if (job && job.waiting() >= 2)
+        await job.help().catch((error) => {
+          if (!closedUnder(error)) throw error;
+        });
       else await timed("idle", () => new Promise((done) => setTimeout(done, 100)));
     }
   };
   /* The run ends when every page is explored: a tab still standing on a page that finished (a helper caught mid-press when the page
      reached its cap) is not waited for past a short grace, since nothing it does can reach the output; the browser closes under it. */
+  /* The pages a projection counts still to go (`COST`): those found, not yet started, that `work` would explore afresh. */
+  COST.toGo = () => {
+    const seen = new Set(templates);
+    let pages = pagesDone();
+    let count = 0;
+    for (const { route, device } of pending) {
+      const key = jobKey(route, device);
+      if (done.has(key) || (blankSkips.has(key) && !namedRoutes.has(route))) continue;
+      if (device === "desktop") {
+        const template = `${device} ${templateOf(route)}`;
+        if ((!namedRoutes.has(route) && seen.has(template)) || pages >= MAX_PAGES) continue;
+        seen.add(template);
+        pages += 1;
+      }
+      if (previous?.results[key] && !stale.has(route)) continue;
+      count += 1;
+    }
+    return count;
+  };
+  COST.armed = Date.now();
   const lanes = Promise.all(Array.from({ length: LANES }, (_, n) => lane(n)));
   let finished = false;
   lanes.then(() => (finished = true), () => (finished = true));
@@ -3714,6 +4571,8 @@ try {
 
 const { flows, byRoute, deviceStates, file } = writeOutputs({ final: true });
 if (PHOTOGRAPH) handOver(flows);
+/* A run that takes no pictures hands none over: an earlier run's pictures under this canvas are not adopted as this run's. */
+else rmSync(path.join(handOverDir(CANVAS_DIR, slug), "index.json"), { force: true });
 if (LINES_FILE) writeFileSync(LINES_FILE, `${JSON.stringify(Object.fromEntries(LINES), null, 1)}\n`);
 if (DECISIONS_FILE) writeFileSync(DECISIONS_FILE, `${DECISIONS.join("\n")}\n`);
 const states = flows.reduce((sum, one) => sum + one.screens.length, 0);
@@ -3722,17 +4581,20 @@ const atDevices = Object.entries(deviceStates).map(([device, count]) => `${count
 console.log(`\nexplored ${byRoute.size} page(s): ${states} state(s)${atDevices.length > 0 ? ` (${atDevices.join(", ")})` : ""}, ${presses} press(es) in ${((Date.now() - started) / 1000).toFixed(0)}s${reused > 0 ? ` (${reused} visit(s) unchanged since the last run, taken from it; --all explores them again)` : ""}`);
 {
   const seconds = (ms) => `${(ms / 1000).toFixed(0)}s`;
-  const order = ["load", "path", "replay", "press", "settle", "timers", "data", "turn", "idle", "read", "wait", "back", "photo", "revisit"].filter((name) => PHASES.has(name));
+  const order = ["load", "path", "replay", "again", "press", "settle", "timers", "data", "turn", "idle", "read", "wait", "back", "quiet", "photo", "revisit"].filter((name) => PHASES.has(name));
   const shutter = [...PHASES].filter(([name]) => name.startsWith("photo:"));
   console.log(`time by phase, summed over the tabs: ${order.map((name) => `${name} ${seconds(PHASES.get(name))} (${COUNTS.get(name)})`).join(", ")}${backInPlace > 0 ? `; ${backInPlace} way(s) back pressed in place` : ""}`);
-  if (shutter.length > 0) console.log(`the pictures' time, summed: ${shutter.map(([name, ms]) => `${name.slice(6)} ${(ms / 1000).toFixed(1)}s`).join(", ")}`);
+  const retaken = ["photo-retaken", "photo-refused"].filter((name) => COUNTS.has(name)).map((name) => `${COUNTS.get(name)} ${name === "photo-retaken" ? "retaken on the spot" : "still refused after a retake"}`);
+  if (shutter.length > 0) console.log(`the pictures' time, summed: ${shutter.map(([name, ms]) => `${name.slice(6)} ${(ms / 1000).toFixed(1)}s`).join(", ")}${retaken.length > 0 ? `; ${retaken.join(", ")}` : ""}`);
 }
 {
   /* Addresses that turned out to be no page of the app (a file to download, an error answer, another site): never a state or a canvas. */
   const notPages = [...done.values()].filter((one) => one?.offsite).map((one) => `${one.route}${one.device && one.device !== "desktop" ? ` (${one.device})` : ""} ${one.offsite}`);
   if (notPages.length > 0) console.log(`not pages, left out: ${[...new Set(notPages)].join("; ")}`);
 }
+console.log(dataStatesLine({ made: flows.flatMap((flow) => flow.screens.filter((one) => dataStateOf(one))), left: [...dataLeftOut.values()].flat() }));
 if (dismissedCount.size > 0) console.log(`dismissed from design-canvas/dismiss.json: ${[...dismissedCount].map(([name, count]) => `"${name}" x${count}`).join(", ")}`);
+for (const line of await NOTICES.lines()) console.log(line);
 /* A canvas of this name that declares no device sizes would photograph these phone screens at the desktop's size, and these
    tablet screens at the default tablet's (`TABLET_VIEWPORT` in core/types.ts), which only matters when another size was explored. */
 const ownFile = path.join(CANVAS_DIR, "project", "canvases", `${slug}.ts`);
@@ -3743,4 +4605,15 @@ if (existsSync(ownFile) && !/\bdevices\b/.test(readFileSync(ownFile, "utf8")))
     if (device === "tablet" && w === fallback.w && h === fallback.h) continue;
     console.log(`note: the canvas "${slug}" declares no ${device} size, so its ${device} screens would be laid out at the ${device === "tablet" ? `default tablet's ${fallback.w} by ${fallback.h}` : "desktop's"}: add devices: { ${device}: { w: ${w}, h: ${h} } } to design-canvas/project/canvases/${slug}.ts`);
   }
+/* The pictures from other hosts this run saw never draw, each host once, before any capture or check reads the pictures. */
+for (const line of brokenImageLines([...brokenOutside.values()].filter((one) => brokenSeen.has(one.url) && one.routes.length > 0), { allowed: settings.allowReads ?? [], prefix: "explore: " })) console.log(line);
 console.log(`wrote ${path.relative(ROOT, file)}${existsSync(file) ? "" : " (missing)"}`);
+{
+  /* A run signed out although a saved session is set: what kept it out, and the setting or the refresh that lets it in, last, so
+     it is the line the run closes on (snap's closing list reads it by its "signed out: " start). */
+  const visits = [...done.values()]
+    .filter((one) => one && (one.device ?? "desktop") === "desktop")
+    .map((one) => ({ route: one.route, redirect: one.redirect ?? null, states: one.screens?.length ?? 0 }));
+  const out = signedOutLine({ visits, storageState, appUrl: base, loginRoute: settings.loginRoute ?? null, root: ROOT });
+  if (out) console.log(`explore: ${out}`);
+}

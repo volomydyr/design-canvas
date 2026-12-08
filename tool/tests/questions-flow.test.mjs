@@ -1,9 +1,9 @@
 /**
  * Questions first, the whole flow, in a real browser on the navigation lab served by the canvas's own server, with a scripted
- * agent that uses the real drain for its questions: a Send; the agent asks three questions in one batch; the button says it
- * needs the reviewer's answers, a press on it opens them; two are answered in their boxes; the agent asks once more about the
- * third (the box says so); it goes on, working the rest (nothing of it shows); the round ends in one batch and the refresh shows
- * all of it at once, the unanswered one left for later.
+ * agent that uses the real drain for its questions: a Send; the agent asks three questions that change the result in one batch;
+ * the button says it needs the reviewer's answers, a press on it opens them; two are answered in their boxes; asking again about
+ * the third is refused and the round does not pass while it waits; it is answered in the chat; the rest is worked (nothing of it
+ * shows); the round ends in one batch and the refresh shows all of it at once.
  *
  * With QUESTIONS_PROOF=<folder>, it keeps pictures at 2x of each state and a recording of the whole flow (video/flow.webm).
  *
@@ -70,12 +70,18 @@ const welcome = (page) =>
     return src ? new URL(src, location.href).searchParams.get("v") : null;
   });
 
-test("questions first: one batch asked, two answered, asked once more, the round ends in one batch", { skip: browserSkip, timeout: 400_000 }, async () => {
+test("questions first: one batch asked, two answered in their boxes, the third held until answered in the chat, the round ends in one batch", { skip: browserSkip, timeout: 400_000 }, async () => {
   await withNavLab(async ({ browser, fresh }) => {
     await fresh(async ({ base, labOut }) => {
       const canvasDir = path.join(labOut, "design-canvas");
       const rounds = path.join(canvasDir, "rounds", SLUG);
       mkdirSync(rounds, { recursive: true });
+      /* The lab's open notes were never sent: Send carries them (one a hand-off already carried is the agent's, and Send says Sent). */
+      {
+        const paths = commentPaths(canvasDir, SLUG);
+        const file = await readCommentFile(paths);
+        await writeCommentFile(paths, { ...file, comments: file.comments.map((one) => (one.consumedAt ? one : { ...one, handedOffAt: null })) }, "the lab's comments", { removes: { reviewer: true } });
+      }
       const listening = path.join(rounds, `listening-${process.pid}.json`);
       writeFileSync(listening, `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })}\n`);
       const beat = setInterval(() => {
@@ -113,9 +119,9 @@ test("questions first: one batch asked, two answered, asked once more, the round
         writeFileSync(
           batch,
           JSON.stringify([
-            { id: "c1", question: "Should the welcome title stay on one line?" },
-            { id: "c5", question: "Which order should the list use?", options: ["Newest first", "Oldest first"] },
-            { id: "c21", question: "Keep the filter on the phone list?" },
+            { id: "c1", question: "Should the welcome title stay on one line?", kind: "waits", blocks: "How the welcome title wraps" },
+            { id: "c5", question: "Which order should the list use?", options: ["Newest first", "Oldest first"], kind: "waits", blocks: "The list's order" },
+            { id: "c21", question: "Keep the filter on the phone list?", kind: "waits", blocks: "Whether the phone list keeps its filter" },
           ]),
         );
         const asked = await drain(labOut, base, ["--ask-batch", batch]);
@@ -188,10 +194,12 @@ test("questions first: one batch asked, two answered, asked once more, the round
         const two = await until("one left", async () => (await drain(labOut, base, ["--questions"])).out.includes("open c21") || false);
         assert.ok(two);
 
-        /* The agent asks once more about the third; the box says so, and the button still needs answers. */
+        /* The third changes the result: asking again does not let the round go on, and nothing passes while it waits. */
         const again = await drain(labOut, base, ["--ask-again"]);
-        assert.equal(again.code, 0, again.out);
-        /* The line opens the last one on the phone: crossed to it, not skipped, and the count stays true. */
+        assert.equal(again.code, 1, again.out);
+        assert.match(again.out, /c21 changes the result: asking again does not let the round go on/);
+        const heldPass = await passRound({ canvasDir, slugs: [SLUG], covers: false });
+        assert.ok(heldPass.some((line) => /keeps the last passed round of sample: held/.test(line)), JSON.stringify(heldPass));
         /* The page reads the agent's state every few seconds: the count follows the answers. */
         let seen = "";
         await until("the count follows", async () => {
@@ -203,15 +211,19 @@ test("questions first: one batch asked, two answered, asked once more, the round
           seen = text;
           return text === "1 question waiting for your answer";
         }).catch((error) => assert.fail(`${error.message}; the message said ${JSON.stringify(seen)}`));
+        /* The line opens the last one on the phone: crossed to it, not skipped. */
         await page.locator("[data-canvas-handoff-send]").click();
         await page.waitForSelector('[data-canvas-question="c21"]', { timeout: 15_000 });
         const shownDevice = await page.evaluate(() => [...document.querySelectorAll('[aria-pressed="true"][title$=" screens"]')].map((one) => one.getAttribute("title")));
         assert.ok(shownDevice.some((title) => /phone/i.test(title)), `the phone is shown: ${JSON.stringify(shownDevice)}`);
-        await until("asked again in the box", async () => (await page.locator('[data-canvas-question-state="asked-again"]').count()) > 0);
         await sleep(400);
-        await picture(page, "4-asked-again", ['[data-canvas-question="c21"]'], 80);
+        await picture(page, "4-waiting-question", ['[data-canvas-question="c21"]'], 80);
         await page.keyboard.press("Escape");
         assert.equal((await button(page)).words, "Needs Your Answers");
+        /* Answered in the chat: recorded in its box, it leaves the canvas's questions and the round may go on. */
+        const fromChat = await drain(labOut, base, ["--ids", "c21", "--from-chat", "Yes, keep the filter on the phone list"]);
+        assert.equal(fromChat.code, 0, fromChat.out);
+        await until("no answer needed", async () => (await button(page))?.words !== "Needs Your Answers");
 
         /* It goes on: the rest of the batch is worked; nothing of it shows before the round ends. */
         const manifestFile = path.join(canvasDir, "shots", SLUG, "manifest.json");
@@ -247,13 +259,6 @@ test("questions first: one batch asked, two answered, asked once more, the round
         await page.waitForSelector("[data-canvas-refreshing]", { state: "detached", timeout: 20_000 });
         await page.waitForFunction(() => window.__devCanvas && document.querySelector("[data-canvas-screen] img[data-canvas-shot]"));
         await sleep(900);
-        await page.evaluate(() => window.__devCanvas.setDevice("phone"));
-        await sleep(1500);
-        await page.evaluate(() => window.__devCanvas.openPin("c21"));
-        await until("left for later", async () => (await page.locator('[data-canvas-question-state="left"]').count()) > 0);
-        await sleep(400);
-        await picture(page, "5-left-for-later", ['[data-canvas-question="c21"]'], 80);
-        await page.keyboard.press("Escape");
         await page.evaluate(() => window.__devCanvas.setDevice("desktop"));
         await until("the desktop's welcome", async () => (await welcome(page)) !== null);
         assert.notEqual(await welcome(page), before, "the whole batch shows at once");

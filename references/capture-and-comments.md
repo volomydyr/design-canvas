@@ -34,7 +34,7 @@ serving the bundle it was started with and the capture would photograph the prev
 `capture.mjs`, and the exit code is the capture's.
 
 Three keys in settings.json shape this run, and snap's in the same way. `"captureFrom": "dev"` is for pages that work only in
-development: nothing is built, and the dev server running at `appUrl` is warmed and captured 4 pages at a time, as
+development, and is written by `snap.mjs --capture-from dev`, never by hand: nothing is built, and the dev server running at `appUrl` is warmed and captured 4 pages at a time, as
 `--reuse --port <its port>` would. `"buildEnv": { "NAME": "value" }` gives the build, and the server it starts, extra variables.
 `NODE_ENV` is set by the canvas, never by `buildEnv`. A Next build is a production build (`NODE_ENV` is `"production"`, so code
 gated on it stays off). A Vite build (React, Vue or Svelte outside Next) is built in development (`--mode development`,
@@ -127,6 +127,15 @@ that copy has at least as many pixels as the frame takes on screen.
 - **Lanes.** Six frames at a time in one browser, eight under `capture-run.mjs`. `--lanes <n>` (1 to 16, or
   `CANVAS_LANES`; `round.mjs` and `capture-run.mjs` pass it on) runs fewer for a dev server that cannot carry six pages.
   Every frame proves itself on its own, so the number changes how long a run takes and nothing it says.
+- **One pass on the web.** snap explores a web app and photographs it in the same pass: the explorer takes each state's
+  picture where it stands, with the capture's own shutter (settle, claims, the cover check, a retake on the spot), and stages
+  it in `rounds/explored/<slug>/`. The capture then adopts a staged picture once, only when its address, scale and stamp match
+  the frame exactly, and photographs the rest itself (the run says how many it adopted); a frame that already shows an adopted
+  picture is photographed for real on the next capture. `snap.mjs --two-pass` explores first and lets the capture photograph
+  every frame, the path used before (`--no-adopt` on a capture run). A phone app driven on its device runs the same way: the
+  device explorer photographs each state reached by a fresh open and its own steps, and the device capture (`--adopt`, passed
+  by snap after a one-pass exploration) judges and adopts those pictures. On an iPhone app one XCUITest runner serves the whole
+  snap run; a tool whose handed runner does not answer starts its own. Comment rounds photograph in the capture.
 - **Failed frames first.** In an agent's session, in a project whose hooks the install wrote, a frame the last capture
   failed stays on record (`rounds/<slug>/last-run.json`) until a capture of it passes, and every capture takes it too,
   first, before what it was asked for (`--only`, the changed frames or `--all`); if it fails again, the run reports it and
@@ -171,6 +180,7 @@ that copy has at least as many pixels as the frame takes on screen.
   naming the sign-in command (tool/sign-in.mjs). When a blocked write came before the redirect (an app that checks its session
   with a POST), the line names that request and `allowWrites` instead. `--no-login-check` is for a canvas whose first frame
   is deliberately behind a redirect.
+- **Signed out while exploring.** With a saved session set, an explore whose pages all went to the sign-in page (or whose start page did) ends on one line starting `signed out:`: the request the write guard held while they loaded, by method and path, and the exact `"allowWrites": ["<path>"]` to add when its name or body says it only checks the session (verify, session, me, refresh); otherwise it sends you to the app's code first. Nothing is let through until it is listed. snap puts that line first in its closing list and ends NOT READY. A change to a setting that changes what a page shows (allowWrites, allowReads, storageState, storage, clock, loginRoute, the browser, buildEnv) explores every page again, said in one line.
 - **A browser or context failure never prints the session.** Launch and context errors are printed as their first line,
   with every cookie and localStorage value from the file scrubbed out. Exit 2.
 - **Video needs real Chrome.** Bundled Chromium has no H.264 codec, so MP4 players photograph as error boxes.
@@ -282,7 +292,9 @@ in the Android emulator (`adb`), and snap runs it, with `explore-device.mjs` for
 and start the app yourself (the platform's adapter builds, installs or reloads it before a snap where it can), and name the
 phone once in `design-canvas/settings.json`: `"simulator"` for the iOS Simulator, `"emulator"` for the Android emulator
 (`{ "driver", "device", "app", "settle", "devices" }`, the device an AVD name or an adb serial); `--platform ios|android`
-picks one when both are set. The app is reached through a driver that reads its tree, so the claims are checked as on the
+picks one when both are set. A run uses the simulator named there, else the booted one; `"simulator": { "own": true }` makes
+the project a simulator of its own on the next run (one more simulator in the list, and its disk space), worth it only when
+another session drives the same phone. The app is reached through a driver that reads its tree, so the claims are checked as on the
 web. An app reached only by its links (`"simulator": { "linkBase": "exp://127.0.0.1:<metro port>/--" }` for Expo Go, or
 `"<scheme>://"` for a built app) has each screen's `route` appended to that link and verifies no claims: each frame says so
 (`backend: "simulator"`, `claimsVerified: false`), so check them by eye. A frame with `relaunchAfter: true` starts the app
@@ -507,11 +519,21 @@ once unwritten and written as it is only when sent again with `--send-long`; a l
 never written.
 
 **Ask in a note's box only when the agent would otherwise be guessing.** `drain.mjs --canvas <slug> --ids cN --ask-file <q>
-[--options-file <o>]`: only about that one note, on a few notes per Hand Off at most, once per Hand Off of a note; the agent
-keeps working every other note and leaves the asked one out of `--drain`. It waits first in Comments to Review, with no
-Approve or Dismiss; the answer reaches the agent through the waiter with the note and its question. An open question holds
-only its own note: a round runs for every other note, and the asked one is left unmarked until its answer comes, then worked
-in a later round. An answer the reviewer gave in the chat is recorded with `drain.mjs --ids cN --from-chat "<what they
+[--options-file <o>] --kind waits --blocks "<what it holds>"` or `--kind with-result`: only about that one note, on a few
+notes per Hand Off at most, once per Hand Off of a note; the asked one stays out of `--drain`. It waits first in Comments to
+Review, with no Approve or Dismiss; the answer reaches
+the agent through the waiter with the note and its question. Every question says its kind, and the agent decides it:
+
+- **waits**: the answer changes this round's result. `blocks` says in one line, in the reviewer's terms, what it holds; a
+  waiting question without one is refused. The round stops before anything changes: the question shows on the canvas at
+  once, the agent asks the same words and options in the chat with AskUserQuestion in the same turn, starts the waiter again
+  and waits. Until the answer comes, through either, the round, the capture, the drain and the pass refuse to go on; asking
+  again, a new Send or a restarted waiter release nothing.
+- **with-result**: the answer does not change this round's result. The question is kept off the reviewer's page until the
+  round passes, then arrives with the result beside the fixed comments; it never holds the round. Its note is left unmarked
+  and worked once the answer comes.
+
+An answer the reviewer gave in the chat is recorded with `drain.mjs --ids cN --from-chat "<what they
 answered>"` (four words at least, `--pick n` for an option), marked as given in the chat, and the note is then worked as any
 answered one. Editing the note instead drops the question. Anything broader goes to the chat.
 

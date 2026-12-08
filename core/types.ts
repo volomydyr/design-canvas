@@ -705,6 +705,27 @@ export function setOpenThrough(on: boolean): void {
   openThrough = on;
 }
 
+/**
+ * The cookie an Open press leaves for the canvas server (`PRESS_COOKIE` in tool/server/open-progress.mjs): the frame it opens, for
+ * a few seconds. A browser that sends no `Sec-Fetch-User` on a link's new tab (Safari) is told apart from a typed address by it,
+ * so the press still gets the progress page. Cookies are kept per host, not per port, so a door on another port reads it too.
+ */
+export const PRESS_COOKIE = "design-canvas-press";
+const PRESS_SECONDS = 10;
+
+/** Marks a press on an Open link that goes through the canvas server; any other link is left alone. */
+export function markOpenPress(href: string): void {
+  if (typeof document === "undefined") return;
+  let frame: string | null = null;
+  try {
+    frame = new URL(href, window.location.href).searchParams.get(OPEN_PARAM);
+  } catch {
+    return;
+  }
+  if (!frame) return;
+  document.cookie = `${PRESS_COOKIE}=${encodeURIComponent(frame)}; Path=/; Max-Age=${PRESS_SECONDS}; SameSite=Strict`;
+}
+
 /** The canvas this page shows, from `/design-canvas/<slug>`. */
 const canvasOfPage = (): string | null => {
   if (typeof window === "undefined") return null;
@@ -1690,7 +1711,7 @@ export type CanvasComment = {
    * The agent's question in this note's box, asked before it fixed anything, with up to five options; `reply` is the reviewer's
    * answer. Editing the note drops it.
    */
-  question?: ({ text: string; at: string; options?: string[]; reply?: CanvasReply } & AgentPictures) | null;
+  question?: ({ text: string; at: string; options?: string[]; reply?: CanvasReply; kind?: QuestionKind; blocks?: string } & AgentPictures) | null;
   /** The shot this was drawn on. */
   shotHash?: string;
   /** That screen has been captured again since, so what is under the outline may have changed. */
@@ -1710,6 +1731,13 @@ export type CanvasComment = {
  * each option, one list per option in the options' order. Local, like the reviewer's, and removed with the comment.
  */
 export type AgentPictures = { pictures?: CanvasAttachment[]; optionPictures?: CanvasAttachment[][] };
+
+/**
+ * How a question of the agent stands to the round it is asked in (`tool/questions.mjs`): `waits` changes the round's result, so the
+ * round stops until it is answered, and `blocks` says in one line what it holds; `with-result` does not, so it goes out with the
+ * round's result. A question recorded before kinds existed has none and is read as it was then.
+ */
+export type QuestionKind = "waits" | "with-result";
 
 /**
  * What the reviewer sent back in a note's box, to the options of an answer or to the agent's question: the option picked (its

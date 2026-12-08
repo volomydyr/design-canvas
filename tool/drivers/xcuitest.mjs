@@ -9,7 +9,11 @@
  * - Served per run: `xcodebuild test-without-building` on the device's simulator, with TEST_RUNNER_CANVAS_PORT,
  *   TEST_RUNNER_CANVAS_APP and TEST_RUNNER_CANVAS_TOKEN, which xcodebuild hands the runner as CANVAS_PORT, CANVAS_APP and
  *   CANVAS_TOKEN. `prepare()` starts it and waits until its port answers; `close()` tells it to quit. Given `runnerPort` (and
- *   the `runnerToken` it was started with), the driver uses a runner already listening there and leaves it running.
+ *   the `runnerToken` it was started with), the driver uses a runner already listening there and leaves it running; one that
+ *   does not answer is replaced by a runner of the driver's own, said in one line.
+ * - One runner per snap run (`startSharedRunner`): snap starts it before its first step on the phone and hands it to every tool
+ *   it runs through `DESIGN_CANVAS_RUNNER` in their environment (its port, token, app and simulator), which a driver for the same
+ *   app on the same simulator takes as its `runnerPort` and `runnerToken`, so the 20 to 30 seconds a start costs are paid once.
  * - The port answers the canvas only: a token made fresh for each run goes to the runner in its environment and with every
  *   request in the X-Canvas-Token header, and the runner refuses a request without it, one a browser sent (an Origin or
  *   Sec-Fetch-Site header) and one for another host (CanvasServer.swift), so no web page drives the simulator.
@@ -66,6 +70,23 @@ const SCROLL_TRIES = 8;
 
 /** How many times one run starts the runner when it stops before it answers: once more after the first. */
 export const STARTS = 2;
+
+/** The environment value a run's shared runner is handed in: `{ port, token, app, udid }` as JSON (`startSharedRunner`). */
+export const SHARED_RUNNER_ENV = "DESIGN_CANVAS_RUNNER";
+
+/**
+ * The shared runner handed in `env`, when it serves `app`: `{ port, token, udid }`, or null (none handed, unreadable, or for
+ * another app). The simulator is checked when the driver prepares.
+ */
+export function sharedRunnerOf(env, app) {
+  try {
+    const handed = JSON.parse(env?.[SHARED_RUNNER_ENV] ?? "null");
+    if (!handed || handed.app !== app || !Number.isInteger(handed.port) || handed.port <= 0 || typeof handed.token !== "string" || !handed.token) return null;
+    return { port: handed.port, token: handed.token, udid: typeof handed.udid === "string" ? handed.udid : null };
+  } catch {
+    return null;
+  }
+}
 
 const realClock = { now: () => Date.now(), sleep: (ms) => new Promise((done) => setTimeout(done, Math.max(0, ms))) };
 
@@ -509,8 +530,10 @@ export function createXcuitestDriver({
   const conf = settings?.simulator ?? {};
   const app = appId ?? conf.app ?? conf.bundleId ?? null;
   if (!app) throw new Error('the xcuitest driver needs the app\'s bundle id: "simulator": { "app": "<bundle id>" } in design-canvas/settings.json');
-  let at = runnerPort;
-  let token = runnerPort ? givenToken : null;
+  /* A runner already listening: the one given, else the run's shared one for this app (`SHARED_RUNNER_ENV`). */
+  let handed = runnerPort ? { port: runnerPort, token: givenToken, udid: null } : sharedRunnerOf(env, app);
+  let at = handed?.port ?? null;
+  let token = handed?.token ?? null;
   let child = null;
   let exited = null;
   let logFile = null;
@@ -630,11 +653,25 @@ export function createXcuitestDriver({
     get port() {
       return at;
     },
+    /** The runner this driver started and serves (`{ port, token }`), or null for one handed to it or none yet. */
+    get runner() {
+      return child && at ? { port: at, token } : null;
+    },
+    /** The runner this driver started, stopped at once without a word to it: for a process that is exiting. */
+    stopNow() {
+      if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    },
     async prepare() {
-      if (runnerPort) {
-        const alive = await send("alive", {}, { limitMs: 5_000 });
-        if (!alive.ok) throw new Error(alive.why);
-        return { rebuilt: false, why: `the canvas driver already answers on port ${at}` };
+      if (handed && !child) {
+        /* The run's runner serves one simulator: on another, this driver starts its own. */
+        const phone = handed.udid ? await device.target().catch(() => null) : null;
+        const here = !handed.udid || (phone?.ok && phone.id === handed.udid);
+        const alive = here ? await send("alive", {}, { limitMs: 5_000 }) : { ok: false, why: `it serves the simulator ${handed.udid}` };
+        if (alive.ok) return { rebuilt: false, why: `the canvas driver already answers on port ${at}` };
+        log(`the canvas driver handed to this step does not answer on port ${handed.port} (${alive.why}), so this step starts its own`);
+        handed = null;
+        at = null;
+        token = null;
       }
       if (child) return { rebuilt: false, why: `the canvas driver already answers on port ${at}` };
       const built = await serve();
@@ -747,5 +784,28 @@ export function createXcuitestDriver({
     async close() {
       await stop();
     },
+  };
+}
+
+/**
+ * The one runner of a run (snap.mjs): started on the simulator the settings name, for the app they name, and handed to every
+ * tool the run starts through `SHARED_RUNNER_ENV`. Returns `{ value, port, stop, stopNow }` (`value` is what the environment
+ * carries), or throws when it cannot start; the tools then start their own as before.
+ */
+export async function startSharedRunner({ device, settings, root = null, env = process.env, log = () => {}, ...rest } = {}) {
+  const { [SHARED_RUNNER_ENV]: _handed, ...own } = env;
+  const driver = createXcuitestDriver({ device, settings, root, env: own, log, ...rest });
+  await driver.prepare();
+  const phone = await device.target();
+  const runner = driver.runner;
+  if (!runner || !phone?.ok) {
+    await driver.close();
+    throw new Error(phone?.ok === false ? phone.why : "the canvas driver did not start");
+  }
+  return {
+    value: JSON.stringify({ port: runner.port, token: runner.token, app: driver.appId, udid: phone.id }),
+    port: runner.port,
+    stop: () => driver.close(),
+    stopNow: () => driver.stopNow(),
   };
 }

@@ -92,7 +92,7 @@ test("drain hands a long question back unwritten, writes it on the second send w
   const pathy = path.join(root, "path.txt");
   writeFileSync(pathy, "Should the title in app/home/page.tsx stay?");
   try {
-    const args = (file, ...more) => ["--canvas", "sample", "--canvas-url", server.base, "--ids", "c1", "--ask-file", file, ...more];
+    const args = (file, ...more) => ["--canvas", "sample", "--canvas-url", server.base, "--ids", "c1", "--ask-file", file, "--kind", "with-result", ...more];
     const first = await drain(root, args(long));
     assert.equal(first.code, 1, first.out);
     assert.match(first.out, /the question is \d+ characters, more than the 400 the box shows whole, so it was not written/);

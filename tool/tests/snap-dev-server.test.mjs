@@ -48,7 +48,7 @@ test("the server line: a build of its own by default, saying how to use the dev 
   assert.equal(built.dev, false);
   assert.match(
     built.line,
-    /^server: a production build this run makes and serves on its own port \(:3055, or the next free one above it\), not the reviewer's app at http:\/\/localhost:3100, which stays theirs; for a page that works only on the dev server \(an env flag a build ignores\), write "captureFrom": "dev" in design-canvas\/settings\.json, or run once with --reuse --port <the dev server's port>: nothing is built$/,
+    /^server: a production build this run makes and serves on its own port \(:3055, or the next free one above it\), not the reviewer's app at http:\/\/localhost:3100, which stays theirs; for a page that works only on the dev server \(an env flag a build ignores\), run snap with --capture-from dev, or run once with --reuse --port <the dev server's port>: nothing is built$/,
   );
   assert.match(serverChoice({ plan: nextPlan, port: "4000" }).line, /on its own port \(:4000, or the next free one above it\)/);
 });

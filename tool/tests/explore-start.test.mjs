@@ -90,28 +90,37 @@ test("the card is short, says the limits the check enforces, and orders the comm
   assert.equal(DIRECTIONS_FLOOR.words, 150, "a plan from directions.json is held to the floor of one written by hand");
   assert.equal(PLAN_FLOOR.words, 150, "a plan written by hand keeps its floor");
   assert.ok(text.includes(`at least ${DIRECTIONS_FLOOR.words} words, the direction's shared parts counted in; "differs" ${PLAN_FLOOR.differs} words; "screen" ${PLAN_FLOOR.parts} parts, each "does" ${PLAN_FLOOR.does} words`));
-  const order = ["--start", "--assets-brief", "craft-check.mjs --url", "PRODUCT.md", 'subagent_type "fork"', "--base and fill", "--base-ready", "assets-check.mjs", "--from-directions", "--print", "--go", "--brief", "explore-look.mjs", "side by side once", "snap.mjs --explore"];
+  const order = ["--start", "--assets-brief", "the groundwork fork of step 4", "npx impeccable install --providers=claude --scope=project", "craft-check.mjs --url", "PRODUCT.md", 'subagent_type "fork"', "--base and fill", "--base-ready", "assets-check.mjs", "--from-directions", "--print   it runs", "--go   no reply", "--brief", "explore-look.mjs", "side by side once", "snap.mjs --explore"];
   const at = order.map((one) => text.indexOf(one));
   assert.ok(at.every((one) => one >= 0), `every command is on the card: ${order.filter((one, k) => at[k] < 0).join(", ")}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at, "in order");
-  const steps = lines.filter((one) => /^ ?\d\. /.test(one));
-  assert.equal(steps.length, 9, "nine steps");
+  const steps = lines.filter((one) => /^ ?\d+\. /.test(one));
+  assert.equal(steps.length, 10, "ten steps");
   assert.deepEqual(
-    steps.map((one) => /^ ?\d\. ([^:]+):/.exec(one)?.[1]),
-    ["you", "you, at once", "you", "a fork, the groundwork", "you, meanwhile", "you", "you", "forks, the builders", "you, when all are back"],
+    steps.map((one) => /^ ?\d+\. ([^:]+):/.exec(one)?.[1]),
+    ["you", "you, at once, in ONE message, so no part waits for another", "you", "a fork, the groundwork, started in step 2's message (the Agent tool, subagent_type \"fork\"", "you, meanwhile", "you", "you, at once in the same turn", "forks, the builders", "you, while the builders build (in parts only)", "you, when all are back"],
     "each step says who does it",
   );
   assert.match(steps[1], /one research subagent \(an ordinary subagent, the Agent tool, in the background\)/);
   assert.match(steps[2], /craft-check\.mjs --url <the app's address and path> --device phone --shots design-canvas\/evidence\/main\/today --label <page> \[--steps '<json>'\]/);
   assert.match(steps[2], /"devices": \{ "phone": \{ "touch": true, "only": true \} \}/);
-  assert.match(steps[3], /start ONE fork of yourself now .*computing apart from drawing, a file pair per direction.*return in a few lines what a direction may call\. Where the Agent tool has no fork type, do the groundwork yourself after the go/);
-  assert.match(steps[5], /wait for the fork here if it is not back/);
-  assert.match(steps[7], /right after --go and before anything else, one fork of yourself per direction, all started in ONE message, each with the one-line prompt --go prints \("You build direction <id>: run .* --canvas main --brief <id> and follow it\."\): a fork already carries this session.*Where there is no fork type: ordinary subagents with the same one-line prompt/);
-  assert.match(text, /Nothing of a direction is built before the reviewer's go/);
+  assert.match(steps[1], /one research subagent .*the groundwork fork of step 4; today's screens as one background command \(step 3\); Impeccable's installer on an install pick/);
+  assert.match(steps[2], /PRODUCT\.md \(drafted from the project's own files, never asked\)/);
+  assert.match(steps[3], /first run .*--base and fill its FILL part from the code, so --print never waits for the code; then .*computing apart from drawing, a file pair per direction.*return in a few lines what a direction may call\. Where the Agent tool has no fork type, write base\.md yourself before --print and the code after the go/);
+  assert.match(steps[4], /every direction in one pass/);
+  assert.match(steps[5], /--print {3}it runs every plan check .*keep its text for the hand-over, show nothing and ask nothing/);
+  assert.match(steps[6], /--go {3}no reply is awaited/);
+  assert.doesNotMatch(text, /end the turn$|after the reviewer's answer|wait for the fork here/m);
+  assert.match(steps[7], /right after --go and before anything else, one fork of yourself per direction, all started in ONE message, each with the one-line prompt --go prints \("You build direction <id>: run .* --canvas main --brief <id> and follow it\."\), without waiting for the groundwork \(each look run waits for --base-ready itself\): a fork already carries this session.*Where there is no fork type: ordinary subagents with the same one-line prompt/);
+  assert.match(steps[4], /Built in parts \("rounds": "parts"\), directions\.json plans only the main page now/);
+  assert.match(steps[8], /plan the next part, the pages --go names from "later" .*--next-pages checks each page it adds and refuses, naming what a page still lacks/);
+  assert.match(steps[9], /hand over the result with the plans \(the --print text\)/);
+  assert.match(text, /One stop only: the early question\. After its answer nothing is asked before the hand-over/);
+  assert.match(text, /Nothing of a direction is built before the go/);
   assert.match(text, /References first, always: with none given, run .*--canvas main --ask-references, show its question in chat word for word and end the turn; .*Never screenshots you found on the web yourself\./);
   assert.match(text, /No exploration starts without reference pictures: the reviewer's own, or screens found with Mobbin for the products they name, kept in design-canvas\/evidence\/main\/references\/<screen>\/ with notes\.md\. There is no way around them\./);
   assert.doesNotMatch(text, /--no-references|"none":/);
-  assert.match(text, /Designs come out much better with the design skill Impeccable \(impeccable\.style\)\. When it is not installed, call the frontend-design skill with the Skill tool instead, before you plan, and every builder calls it itself before its first file/);
+  assert.match(text, /Designs come out much better with the design skill Impeccable \(impeccable\.style\)\. It is not installed: the one early question offers "Install it for this project \(Recommended\)", "Install it for all your projects" and "Go on without it"; on an install pick run its installer yourself \(step 2\) and load it at once, never asking the reviewer to install or reload\. Going on without it, call the frontend-design skill with the Skill tool instead, before you plan, and every builder calls it itself before its first file/);
   assert.match(text, /with neither skill, say in one sentence that these designs come out clearly weaker\./);
   const led = card({ slug: "main", stack: null, impeccable: "/home/.claude/skills/impeccable" });
   assert.match(led, /The designs are Impeccable's work: call it with the Skill tool \(impeccable\) before you plan, and every builder calls it itself before its first file\. The canvas's hook refuses the directions and each builder's files until the agent writing them has called it\./);
@@ -128,7 +137,7 @@ test("the card is short, says the limits the check enforces, and orders the comm
   const other = card({ slug: "tasks", stack: NEXT });
   assert.match(other, /<CanvasSlot name="tasks\/<page>"/);
   assert.doesNotMatch(other, /window\.__canvasApp/);
-  assert.match(other, /--go   after the reviewer's answer; records the go/);
+  assert.match(other, /--go   no reply is awaited; records the go/);
 });
 
 test("reference pictures are copied with their notes and grouped by product, else by subfolder", () => {

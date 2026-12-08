@@ -104,17 +104,42 @@ export async function loadComments(canvas: string): Promise<{
 /** The canvases this page load has already reported a visit to. */
 const reportedVisits = new Set<string>();
 
+/** The input only a person at the page makes: a press, a key, a scroll or a touch. */
+export const PERSON_INPUT = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+
+type InputTarget = Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">;
+
+/**
+ * Resolves once a person is at the page: the page is visible and the browser reports real input on it (`isTrusted`), never input
+ * a script made. A page loaded with nobody looking (a tab the browser reloaded on its own, a background tab, a browser a tool
+ * drives with its automation marks hidden) never resolves it. Exported, with its document, for the tests.
+ */
+export function personPresent(doc: InputTarget | undefined = typeof document === "undefined" ? undefined : document): Promise<void> {
+  return new Promise((resolve) => {
+    if (!doc) return;
+    const heard = (event: Event) => {
+      if (!event.isTrusted || doc.visibilityState !== "visible") return;
+      for (const name of PERSON_INPUT) doc.removeEventListener(name, heard, true);
+      resolve();
+    };
+    for (const name of PERSON_INPUT) doc.addEventListener(name, heard, { capture: true, passive: true });
+  });
+}
+
 /**
  * Record the first visit: the route sets `viewedAt` once and empties the waiting queue. Returns the queue as the
  * file now holds it, or null when the write was refused or failed, which changes nothing on screen.
- * Sent at most once per canvas per page load: a review file removed while the page stays open (the oracle clears its probe
- * key at the end of a run) is not written again by a later look.
+ * Sent at most once per canvas per page load, and only once a person is at the page (`personPresent`): a page loading is not a
+ * visit. A review file removed while the page stays open (the oracle clears its probe key at the end of a run) is not written
+ * again by a later look.
  */
-export async function markViewed(canvas: string): Promise<Waiting | null> {
+export async function markViewed(canvas: string, present: () => Promise<void> = personPresent): Promise<Waiting | null> {
   /* An automated browser or an agent's tools (an agent checking its work, the oracle) never count as the visit. */
   if (drivenByTool()) return null;
   if (reportedVisits.has(canvas)) return null;
   reportedVisits.add(canvas);
+  await present();
+  if (drivenByTool()) return null;
   try {
     const response = await fetch(at(CANVAS_COMMENTS_ENDPOINT, canvas), {
       method: "PATCH",

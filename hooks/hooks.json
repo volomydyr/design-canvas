@@ -1,1 +1,25 @@
-{ "modules": ["./canvas-mod.tsx"] }
+{
+  "modules": ["./canvas-mod.tsx"],
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "command -v node >/dev/null 2>&1 || exit 0; node \"${CLAUDE_PLUGIN_ROOT}/tool/hook.mjs\" --plugin 2>/dev/null; exit 0", "timeout": 60 }]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [{ "type": "command", "command": "command -v node >/dev/null 2>&1 || exit 0; node \"${CLAUDE_PLUGIN_ROOT}/tool/hook.mjs\" --plugin 2>/dev/null; exit 0", "timeout": 10 }]
+      },
+      {
+        "matcher": "Read|Agent|Task",
+        "hooks": [{ "type": "command", "command": "command -v node >/dev/null 2>&1 || exit 0; node \"${CLAUDE_PLUGIN_ROOT}/tool/hook.mjs\" --plugin 2>/dev/null; exit 0", "timeout": 10 }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit|Read",
+        "hooks": [{ "type": "command", "command": "command -v node >/dev/null 2>&1 || exit 0; node \"${CLAUDE_PLUGIN_ROOT}/tool/hook.mjs\" --plugin 2>/dev/null; exit 0", "timeout": 60 }]
+      }
+    ]
+  }
+}

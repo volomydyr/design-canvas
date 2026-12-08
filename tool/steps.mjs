@@ -800,6 +800,15 @@ export const PLACEHOLDERS = '[aria-busy="true"],[data-loading="true"],[data-skel
  * the surface is the subject and the page behind it is not.
  */
 export const LONG_PAGE_SLACK = 1.1;
+/**
+ * How far below one screen the deepest visible leaf must reach for the page to have content there: a few pixels, a border or a
+ * rounding apart. The slack above is for the page's length, never for its content: a phone page 26% longer than its screen whose
+ * last card's words end 83 px below the fold (under the 84 px a 10% slack asks on an 844 px screen) was photographed as one screen
+ * with that card cut off.
+ */
+export const CONTENT_BELOW_PX = 8;
+/** Whether content reaching `bottom` (CSS px from the page's top) lies below a screen `vh` tall. */
+export const contentBelow = (bottom, vh) => bottom > vh + CONTENT_BELOW_PX;
 /** What counts as an open surface for that rule: anything a person sees floating over the page. */
 export const OPEN_SURFACE =
   '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper],[vaul-drawer],[data-vaul-drawer]';
@@ -850,14 +859,14 @@ export const measurePage = (page, vh) => page.evaluate(PAGE_LENGTH, { vh, surfac
 /**
  * Whether a frame's picture is its full length, the one rule the capture photographs by and the preflight and the check read
  * claims by: the frame asks for it, no surface is open, the page is taller than its viewport by more than the slack, and it
- * has content below one screen.
+ * has content below one screen (`contentBelow`).
  */
 export const wholePageOf = (screen, length, vh) =>
   screen?.fullPage === true &&
   Boolean(length) &&
   !length.surfaceOpen &&
   Math.max(length.doc, vh + length.inner) > vh * LONG_PAGE_SLACK &&
-  length.contentBottom > vh * LONG_PAGE_SLACK;
+  contentBelow(length.contentBottom, vh);
 
 /** The same, measured on the page now at the viewport it is laid out at. */
 export async function decideWholePage(page, screen) {
@@ -980,14 +989,16 @@ async function until(page, find, ms, giveUp = null) {
  */
 export const WATCH_STILL = () => {
   if (window.__canvasStill) return;
-  const still = { changedAt: Date.now(), timers: new Map() };
+  /* Real time, never the page's: the page's clock may stand still while it is read (`FREEZE_TIME` in shoot.mjs). */
+  const realNow = () => (window.__canvasRealDateNow ? window.__canvasRealDateNow() : Date.now());
+  const still = { changedAt: realNow(), timers: new Map() };
   window.__canvasStill = still;
-  const watch = () => new MutationObserver(() => (still.changedAt = Date.now())).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const watch = () => new MutationObserver(() => (still.changedAt = realNow())).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   watch();
   const realSet = window.setTimeout.bind(window);
   const realClear = window.clearTimeout.bind(window);
   window.setTimeout = (handler, ms, ...rest) => {
-    const due = Date.now() + Math.max(0, Number(ms) || 0);
+    const due = realNow() + Math.max(0, Number(ms) || 0);
     const id = realSet(
       typeof handler === "function"
         ? (...args) => {
@@ -1006,7 +1017,7 @@ export const WATCH_STILL = () => {
     return realClear(id);
   };
   still.read = (remainingMs) => {
-    const now = Date.now();
+    const now = realNow();
     let dueSoon = false;
     for (const [id, due] of still.timers) {
       /* A string handler's timer is never told it fired: forgotten once it is due. */
@@ -1198,7 +1209,35 @@ export function stillness(page, { ignoreSockets = null } = {}) {
   };
 }
 
-/** The accessible names of what IS showing, so a failed step says what it could have meant. */
+/** The longest name a failure line quotes whole; a longer one is cut there and ends in "...". */
+const SHOWN_NAME_MOST = 50;
+/** A name as a failure line quotes it: on one line, cut at `SHOWN_NAME_MOST` characters. */
+export const shownName = (name) => {
+  const line = String(name ?? "").replace(/\s+/g, " ").trim();
+  const chars = [...line];
+  return chars.length > SHOWN_NAME_MOST ? `${chars.slice(0, SHOWN_NAME_MOST).join("").trimEnd()}...` : line;
+};
+
+/**
+ * One element's accessible name, the name a role lookup compares: read from its accessibility snapshot, else its text. A decorative
+ * emoji the app hides from the accessibility tree is not in it, and the live amounts inside a row are.
+ */
+async function accessibleName(locator) {
+  const snapshot = await locator.ariaSnapshot({ timeout: 1000 }).catch(() => "");
+  const first = String(snapshot).split("\n")[0] ?? "";
+  const quoted = /^\s*-\s*[\w-]+\s+(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/.exec(first);
+  if (quoted) {
+    const raw = quoted[1] ?? quoted[2] ?? "";
+    try {
+      return quoted[1] !== undefined ? JSON.parse(`"${raw}"`) : raw.replace(/\\(.)/g, "$1");
+    } catch {
+      return raw;
+    }
+  }
+  return (await locator.innerText({ timeout: 1000 }).catch(() => "")).trim().replace(/\s+/g, " ");
+}
+
+/** The accessible names of what IS showing, the names a step's words are compared with, so a failed step says what it could have meant. */
 async function namesShowing(page, roles) {
   const names = new Set();
   for (const role of roles) {
@@ -1207,8 +1246,8 @@ async function namesShowing(page, roles) {
     for (let at = 0; at < count; at += 1) {
       const one = all.nth(at);
       if (!(await one.isVisible().catch(() => false))) continue;
-      const name = (await one.innerText().catch(() => "")).trim().replace(/\s+/g, " ");
-      if (name && name.length < 50) names.add(name);
+      const name = shownName(await accessibleName(one));
+      if (name) names.add(name);
     }
   }
   return [...names].slice(0, 8);
@@ -1224,7 +1263,7 @@ async function visibleMatches(page, groups, ms, giveUp = null) {
   const first = async () => {
     for (const group of groups) {
       const found = await visibleOf(group);
-      if (found.length > 0) return found;
+      if (found.length > 0) return group[LEADING] ? Object.assign(found, { leading: true }) : found;
     }
     return [];
   };
@@ -1235,11 +1274,30 @@ async function visibleMatches(page, groups, ms, giveUp = null) {
 const targetWords = (name, label) => (isCssTarget(name) ? `element matching ${name}` : `${label} named "${name}"`);
 
 /**
- * One control, or an error that says why not: nothing showing, or several without an `nth` to choose.
+ * The note a step leaves when its words met a control only as the start of the control's name (`LEADING`): the full name it acted
+ * on, so a press on the wrong control shows in the run's output.
  */
-async function oneControl(page, step, name, label, lookups, rolesForHelp, appearMs = APPEAR_MS) {
+async function leadingNote(target, name, verb) {
+  const full = (await accessibleName(target)).replace(/\s+/g, " ").trim();
+  return `no control is named exactly "${name}", so it ${verb} the one whose name begins with those words: "${full}"`;
+}
+
+/**
+ * One control, or an error that says why not: nothing showing, or several without an `nth` to choose. `note(line)` is told when
+ * the control answered only by the start of its name (`LEADING`).
+ */
+async function oneControl(page, step, name, label, lookups, rolesForHelp, appearMs = APPEAR_MS, note = null, verb = "pressed") {
   const found = await visibleMatches(page, lookups(scopeOf(page, step)), appearMs);
   const css = isCssTarget(name);
+  if (found.leading && step.nth === undefined && found.length > 1)
+    throw new StepError(
+      `no ${label} is named exactly "${name}", and ${found.length} visible ${label}s have names that begin with those words: add nth (from 0) or within (a CSS scope) to say which, or name one by its full name`,
+      { kind: "ambiguous" },
+    );
+  if (found.leading && found.length > 0) {
+    const at = step.nth === undefined ? 0 : step.nth === -1 ? found.length - 1 : step.nth;
+    if (found[at]) note?.(await leadingNote(found[at], name, verb));
+  }
   if (found.length === 0) {
     const showing = css ? [] : await namesShowing(page, rolesForHelp);
     throw new StepError(
@@ -1265,6 +1323,36 @@ async function oneControl(page, step, name, label, lookups, rolesForHelp, appear
 
 /** The lookups for a control named by its role. `hidden` also finds what the accessibility tree leaves out (the failure note). */
 const byRole = (scope, name, roles, hidden = false) => [roles.map((role) => scope.getByRole(role, { name, exact: true, ...(hidden ? { includeHidden: true } : {}) }))];
+
+/**
+ * What may stand around a control's words in its name and still leave them its name: spaces, emoji (with their joiners, variation
+ * selectors and skin tones), symbols, and the chevrons and bullets a row draws as text. Letters, digits and currency signs never do.
+ */
+const DECOR = "[\\s\\p{Extended_Pictographic}\\p{Emoji_Modifier}\\p{Regional_Indicator}\\p{So}\\p{Sm}\\p{Sk}\\uFE0E\\uFE0F\\u200D\\u20E3\\u2039\\u203A\\u00AB\\u00BB\\u2022\\u00B7]";
+/** A step's words as a pattern, its runs of spaces matching any run. */
+const wordsPattern = (name) => String(name).trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+/** A name that is the step's words with emoji, symbols and spaces before or after them: "🛒 Groceries and household" for "Groceries and household". */
+export const decoratedName = (name) => new RegExp(`^${DECOR}*${wordsPattern(name)}${DECOR}*$`, "u");
+/**
+ * A name that begins with the step's words, whole: the steady part of a row's name before its live amounts ("Groceries and household
+ * $10 left" for "Groceries and household"), never a longer word ("Incomes" for "Income").
+ */
+export const leadingName = (name) => new RegExp(`^${DECOR}*${wordsPattern(name)}(?=$|[^\\p{L}\\p{N}\\p{M}_])`, "u");
+/** The mark on a lookup group that answers only by the start of a name: its use is noted, and two answers are ambiguous. */
+const LEADING = Symbol("leading");
+
+/**
+ * The lookups for a control named by its words: its exact name first; then that name with emoji or symbols around it; last, a name
+ * that begins with those words, which only answers when nothing nearer does and is noted when it is used.
+ */
+const byControlName = (scope, name, roles, hidden = false) => {
+  const options = (pattern) => ({ name: pattern, ...(hidden ? { includeHidden: true } : {}) });
+  return [
+    ...byRole(scope, name, roles, hidden),
+    roles.map((role) => scope.getByRole(role, options(decoratedName(name)))),
+    Object.assign(roles.map((role) => scope.getByRole(role, options(leadingName(name)))), { [LEADING]: true }),
+  ];
+};
 /** The lookups for a field: its role first, then its label, then its placeholder. */
 const byField = (scope, name, roles, hidden = false) => [
   ...byRole(scope, name, roles, hidden),
@@ -1277,7 +1365,7 @@ export const cssLocator = (scope, name) => scope.locator(`css=${cssOf(name)}`);
 const bySelector = (scope, name) => [[cssLocator(scope, name)]];
 
 /** The lookups for a control (click, hover, scroll, waitFor): a selector, or the roles it may have. */
-const controlLookups = (name, roles) => (scope, hidden) => (isCssTarget(name) ? bySelector(scope, name) : byRole(scope, name, roles, hidden));
+const controlLookups = (name, roles) => (scope, hidden) => (isCssTarget(name) ? bySelector(scope, name) : byControlName(scope, name, roles, hidden));
 /** The lookups for a field (fill, press.on): a selector, or its role, label or placeholder. */
 const fieldLookups = (name, roles) => (scope, hidden) => (isCssTarget(name) ? bySelector(scope, name) : byField(scope, name, roles, hidden));
 
@@ -1370,12 +1458,16 @@ export async function pointerAway(page) {
 /** The control a step names, when it names one by its words: what a declared dismissal's button could be. */
 const namedTarget = (step) => [step.click, step.fill, step.hover, step.scroll, step.waitFor, step.on, typeof step.closeWelcome === "string" ? step.closeWelcome : null].find((one) => typeof one === "string") ?? null;
 
+/** Where a step's note goes when the caller names no place for it: one line on the error stream, beside the run's other output. */
+const defaultNote = (line) => process.stderr.write(`${line}\n`);
+
 /**
- * `giveUp({ step, waitedMs, remainingMs })`, when given, is asked about once a second while a `waitFor` or `waitText` waits: a reason
+ * `onNote(line)` is told, in one line, when a step met its control only by the start of the control's name (the full name it
+ * acted on); by default the line goes to the error stream. `giveUp({ step, waitedMs, remainingMs })`, when given, is asked about once a second while a `waitFor` or `waitText` waits: a reason
  * it returns ends that wait early, as a failure of the same kind as running out of time, with the reason in its words. `stepDone(n)`
  * is told each step that got through, as soon as it did.
  */
-export async function runSteps(page, steps, { dismissals, giveUp = null, stepDone = null } = {}) {
+export async function runSteps(page, steps, { dismissals, giveUp = null, stepDone = null, onNote = defaultNote } = {}) {
   /* The declared overlays are watched for before every press the steps make, one that arrives after load included. */
   await watchDismissals(page, dismissals?.clicks);
   const declared = new Set((dismissals?.clicks ?? []).map((one) => one.click));
@@ -1384,8 +1476,8 @@ export async function runSteps(page, steps, { dismissals, giveUp = null, stepDon
   for (const [at, step] of steps.entries()) {
     /* A step that presses a declared button itself is left to do it. */
     if (declared.has(namedTarget(step))) {
-      unsettled = await withDismissalsPaused(page, () => runStep(page, steps, at, { dismissals, giveUp, unsettled }));
-    } else unsettled = await runStep(page, steps, at, { dismissals, giveUp, unsettled });
+      unsettled = await withDismissalsPaused(page, () => runStep(page, steps, at, { dismissals, giveUp, unsettled, onNote }));
+    } else unsettled = await runStep(page, steps, at, { dismissals, giveUp, unsettled, onNote });
     stepDone?.(at + 1);
   }
 }
@@ -1456,11 +1548,12 @@ async function settleTimers(page) {
   }
 }
 
-async function runStep(page, steps, at, { dismissals, giveUp = null, unsettled = 0 }) {
+async function runStep(page, steps, at, { dismissals, giveUp = null, unsettled = 0, onNote = defaultNote }) {
   const step = steps[at];
   const stepGiveUp = giveUp ? (wait) => giveUp({ step: at + 1, ...wait }) : null;
   {
     const label = `step ${at + 1} (${describeStep(step)})`;
+    const note = (line) => onNote?.(`${label}: ${line}`);
     /* The first step waits for the page to have arrived too (`FIRST_STEP_MS`). */
     const appear = at === 0 ? FIRST_STEP_MS : APPEAR_MS;
     const textMs = at === 0 ? FIRST_STEP_MS : TEXT_MS;
@@ -1476,7 +1569,7 @@ async function runStep(page, steps, at, { dismissals, giveUp = null, unsettled =
     try {
       if ("click" in step) {
         const roles = step.role ? [step.role] : CLICK_ROLES;
-        const target = await oneControl(page, step, step.click, step.role ?? "control", controlLookups(step.click, roles), roles.slice(0, 3), appear);
+        const target = await oneControl(page, step, step.click, step.role ?? "control", controlLookups(step.click, roles), roles.slice(0, 3), appear, note, "pressed");
         await beforePress(target);
         await target.click({ timeout: 5_000 });
       } else if ("fill" in step) {
@@ -1493,7 +1586,7 @@ async function runStep(page, steps, at, { dismissals, giveUp = null, unsettled =
         await page.keyboard.press(step.press);
       } else if ("hover" in step) {
         const roles = step.role ? [step.role] : CLICK_ROLES;
-        const target = await oneControl(page, step, step.hover, step.role ?? "control", controlLookups(step.hover, roles), roles.slice(0, 3), appear);
+        const target = await oneControl(page, step, step.hover, step.role ?? "control", controlLookups(step.hover, roles), roles.slice(0, 3), appear, note, "hovered");
         /* After a press the pointer arrives from outside, as a person's does: one already resting on the control the press hit
            sends no move, and a tooltip that closed on that press opens again only when the pointer comes back. After a hover it
            goes straight on, as along a hover menu, which leaving would close. */
@@ -1502,7 +1595,7 @@ async function runStep(page, steps, at, { dismissals, giveUp = null, unsettled =
         await target.hover({ timeout: 5_000 });
       } else if ("scroll" in step) {
         const roles = step.role ? [step.role] : CLICK_ROLES;
-        const target = await oneControl(page, step, step.scroll, step.role ?? "control", controlLookups(step.scroll, roles), roles.slice(0, 3), appear);
+        const target = await oneControl(page, step, step.scroll, step.role ?? "control", controlLookups(step.scroll, roles), roles.slice(0, 3), appear, note, "scrolled to");
         /* Where the page and every scroller around the target stand, before and after: a scroll that moved none of them leaves the
            frame a copy of the page as it opens. */
         const moved = await target.evaluate(
@@ -1548,6 +1641,7 @@ async function runStep(page, steps, at, { dismissals, giveUp = null, unsettled =
               `Matches: ${await matchesNote(page, step, lookups, step.waitFor)}`,
             { kind: "missing" },
           );
+        if (found.leading) note(await leadingNote(found[0], step.waitFor, "waited for"));
       } else if ("waitText" in step) {
         const waitMs = step.seconds !== undefined ? step.seconds * 1000 : textMs;
         const shown = await until(page, async () => ((await readSurfaceText(page)).includes(step.waitText) ? [true] : []), waitMs, stepGiveUp);

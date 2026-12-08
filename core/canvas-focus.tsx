@@ -355,6 +355,32 @@ export function ReviewMode({
   useEffect(() => {
     if (side) side.inert = otherOpen;
   }, [side, otherOpen]);
+  /* Whether the column holds more past its edges: only an edge with more past it fades (`columnFade`). */
+  const [more, setMore] = useState({ above: false, below: false });
+  const fade = columnFade(more);
+  useEffect(() => {
+    if (!side) return;
+    const read = () => {
+      const above = side.scrollTop > 1;
+      const below = side.scrollTop + side.clientHeight < side.scrollHeight - 1;
+      setMore((was) => (was.above === above && was.below === below ? was : { above, below }));
+    };
+    read();
+    side.addEventListener("scroll", read, { passive: true });
+    const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(read);
+    sized?.observe(side);
+    for (const one of side.children) sized?.observe(one);
+    const grown = new MutationObserver(() => {
+      for (const one of side.children) sized?.observe(one);
+      read();
+    });
+    grown.observe(side, { childList: true });
+    return () => {
+      side.removeEventListener("scroll", read);
+      sized?.disconnect();
+      grown.disconnect();
+    };
+  }, [side]);
   const keys = useRef({ onClose, onStep, commenting, drafting, also });
   keys.current = { onClose, onStep, commenting, drafting, also };
   useEffect(() => {
@@ -476,13 +502,29 @@ export function ReviewMode({
               data-canvas-review-draft=""
             />
           </div>
+          {/* The column's lane, as tall as the room between the bars. Two spacers share the room the column leaves, so the column
+              is centered as before; the upper one never gets less than `PUSH_DOWN`, so a column that fills the window starts low
+              enough to keep its edge `ROW_GAP` under the top bar, and nothing moves until it does. Presses on the lane fall through
+              to the veil. */}
+          <div className="pointer-events-none flex shrink-0 flex-col self-stretch" data-canvas-review-lane="">
+            <div aria-hidden className="shrink-0 grow basis-0" style={{ minHeight: PUSH_DOWN }} />
           {/* A scroller clips what its children paint past its edge: the box's shadow is kept whole by moving that edge out by the
-              shadow's reach on every side (padding), with an equal negative margin so the box stays where it is. The padding lies
-              over the card's edge, so it lets presses through to it. */}
+              shadow's reach (padding), with an equal negative margin so the box stays where it is: `SHADOW_ROOM` on the sides,
+              `SHADOW_ROOM_ABOVE` above, and below only `SHADOW_ROOM_BELOW`, so a full column never scrolls its strip under the
+              review row. The padding lies over the card's edge, so it lets presses through to it. */}
           <div
             ref={setSide}
-            className="pointer-events-none relative flex shrink-0 flex-col gap-3 overflow-y-auto overscroll-contain transition-opacity motion-reduce:transition-none [&>*]:pointer-events-auto"
-            style={{ ...MOTION_STYLE, maxHeight: `calc(100% + ${SHADOW_ROOM * 2}px)`, margin: -SHADOW_ROOM, padding: SHADOW_ROOM, opacity: otherOpen ? STEPPED_BACK : 1 }}
+            className="pointer-events-none relative flex min-h-0 shrink-0 flex-col gap-3 overflow-y-auto overscroll-contain transition-opacity motion-reduce:transition-none [&>*]:pointer-events-auto"
+            style={{
+              ...MOTION_STYLE,
+              maxHeight: `calc(100% - ${PUSH_DOWN}px + ${SHADOW_ROOM_ABOVE + SHADOW_ROOM_BELOW}px)`,
+              margin: `-${SHADOW_ROOM_ABOVE}px -${SHADOW_ROOM}px -${SHADOW_ROOM_BELOW}px`,
+              padding: `${SHADOW_ROOM_ABOVE}px ${SHADOW_ROOM}px ${SHADOW_ROOM_BELOW}px`,
+              opacity: otherOpen ? STEPPED_BACK : 1,
+              ...(fade ? { maskImage: fade, WebkitMaskImage: fade } : null),
+            }}
+            data-canvas-review-side-more={more.below ? "" : undefined}
+            data-canvas-review-side-more-above={more.above ? "" : undefined}
             data-canvas-review-side={id}
           >
             {/* The item's box: the canvas draws it here. */}
@@ -536,6 +578,8 @@ export function ReviewMode({
               <LookSlot which="hold" slot={setHold} off={claimed.hold === 0} label={HOLD_TO_SEE_BEFORE} icon={<IconBefore size={16} />} why={NOTHING_TO_COMPARE} />
             </div>
           </div>
+            <div aria-hidden className="shrink-0 grow basis-0" />
+          </div>
         </HoldPlace.Provider>
       </NoteBoxContext.Provider>
       </LookClaims.Provider>
@@ -550,6 +594,39 @@ export function ReviewMode({
  * 20px in light): the room the box's column keeps around it so its scroll edge never cuts the shadow.
  */
 export const SHADOW_ROOM = 64;
+/** The room the veil keeps under the pair for the review row (its `pb-24`). */
+export const ROOM_UNDER_PAIR = 96;
+/** How far the review row reaches up from the window's bottom: its `bottom-6` and its 44px bar (canvas-review.tsx). */
+export const REVIEW_ROW_REACH = 68;
+/** The space kept between the box's column and the review row. */
+const ROW_GAP = 12;
+/**
+ * The column's room below its last part: as far as it can reach and still stop `ROW_GAP` above the review row, so a column that
+ * fills the window scrolls inside that edge, never under the row. The strip under the box (a gap and a 36px row) carries the
+ * box's shadow the rest of its reach.
+ */
+export const SHADOW_ROOM_BELOW = ROOM_UNDER_PAIR - REVIEW_ROW_REACH - ROW_GAP;
+/** The veil's room above the pair (its `pt-20`). */
+export const ROOM_ABOVE_PAIR = 80;
+/** How far the top bar reaches down from the window's top: its `top-[22px]` and its 44px height (canvas-view.tsx). */
+export const TOP_BAR_REACH = 66;
+/** The column's room above the box: the dark shadow reaches 26px up (44px blur less its 18px drop), the light one 12px. */
+export const SHADOW_ROOM_ABOVE = 32;
+/**
+ * The least the column's lane keeps above it: with it, a column that fills the window has its edge `ROW_GAP` under the top bar,
+ * with `SHADOW_ROOM_ABOVE` over the box at rest. The bar's passing notices float over the column like any hint.
+ */
+export const PUSH_DOWN = TOP_BAR_REACH + ROW_GAP + SHADOW_ROOM_ABOVE - ROOM_ABOVE_PAIR;
+/** How much of an edge fades while the column holds more past it. */
+export const EDGE_FADE = 16;
+/**
+ * The column's mask: each edge with more past it fades out over `EDGE_FADE`, so whatever is cut there (the box's shadow and words,
+ * the strip's rings) dissolves in either theme and over any canvas instead of ending in a line; null when nothing is past either.
+ */
+export function columnFade({ above, below }: { above: boolean; below: boolean }): string | null {
+  if (!above && !below) return null;
+  return `linear-gradient(to bottom, ${above ? `transparent, #000 ${EDGE_FADE}px` : "#000"}, ${below ? `#000 calc(100% - ${EDGE_FADE}px), transparent` : "#000"})`;
+}
 /** The picture card's lift: the comment box's shadow, and in light the frames' hairline (`--canvas-frame-line`). */
 const CARD_SHADOW = `0 0 0 1px var(--canvas-frame-line, transparent), ${NOTE_BOX_SHADOW}`;
 /** Why a screen or part is in the review, the quiet line under its card's title. */

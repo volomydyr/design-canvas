@@ -17,6 +17,7 @@ import { after, test } from "node:test";
 
 import {
   builtProblems,
+  provenByProxy,
   CLAIM_BUDGET_MS,
   failedFrameProblems,
   holdAsked,
@@ -499,4 +500,12 @@ test("the oracle on the Design System canvas: a card whose picture does not load
   } finally {
     stopCanvasServer(root);
   }
+});
+
+test("frames proved by another visit: recorded when every sample passed, and a check that visited nothing (no samples) does not crash", () => {
+  assert.deepEqual(provenByProxy({ samples: undefined, clean: [], explored: [], captured: [] }), []);
+  assert.deepEqual(provenByProxy({ samples: undefined, clean: [] }), []);
+  assert.deepEqual(provenByProxy({ samples: ["a"], clean: ["a"], explored: ["b"], captured: [] }), [{ kind: "explored", ids: ["b"] }]);
+  assert.deepEqual(provenByProxy({ samples: ["a"], clean: [], explored: ["b"], captured: ["c"] }), [], "a sample that failed leaves them owed");
+  assert.deepEqual(provenByProxy({ samples: [], clean: [], explored: [], captured: ["c"] }), [{ kind: "captured", ids: ["c"] }]);
 });

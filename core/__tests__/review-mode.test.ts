@@ -15,7 +15,7 @@ import type { CanvasComment } from "../types";
 
 (globalThis as { React?: typeof React }).React = React;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const { reviewModeSwitch, reviewFit, reviewBoxW, ReviewMode, SHADOW_ROOM, PAIR_GAP, reviewCardTitle, readyToSend } = await import("../canvas-focus");
+const { reviewModeSwitch, reviewFit, reviewBoxW, ReviewMode, SHADOW_ROOM, SHADOW_ROOM_ABOVE, SHADOW_ROOM_BELOW, ROOM_UNDER_PAIR, REVIEW_ROW_REACH, ROOM_ABOVE_PAIR, TOP_BAR_REACH, PUSH_DOWN, columnFade, PAIR_GAP, reviewCardTitle, readyToSend } = await import("../canvas-focus");
 const { NOTE_BOX_SHADOW, CommentLayer, NoteBoxContext, NOTE_GHOST, NOTE_PRIMARY, NOTE_SECONDARY, NOTE_LOOK, NOTE_LOOK_OFF, NOTE_LOOK_ROUND, HIDE_HIGHLIGHT, SHOW_HIGHLIGHT } = await import("../canvas-comments");
 const { ReviewRow } = await import("../canvas-review");
 
@@ -338,8 +338,25 @@ describe("the box's shadow in the mode", () => {
     /* The light theme's `--canvas-box-shadow` (canvas-light.ts). */
     expect(reach("0 2px 4px rgb(0 0 0 / 0.06), 0 12px 32px rgb(0 0 0 / 0.14)")).toBe(44);
     expect(SHADOW_ROOM).toBeGreaterThanOrEqual(62);
+    /* Below, the strip under the box (a 12px gap and its 36px row) and the room under it carry the shadow's whole reach. */
+    expect(12 + 36 + SHADOW_ROOM_BELOW).toBeGreaterThanOrEqual(reach(dark));
+    /* And that room stops short of the review row, so a full column never scrolls its strip under the row. */
+    expect(SHADOW_ROOM_BELOW).toBeLessThan(ROOM_UNDER_PAIR - REVIEW_ROW_REACH);
+    /* Above, the room covers how far the shadow reaches up (its blur less its drop), in dark and in light. */
+    const up = (list: string) =>
+      Math.max(
+        ...list.split(/,(?![^(]*\))/).map((one) => {
+          const [, y = 0, blur = 0, spread = 0] = (one.replace(/(hsl|rgb)a?\([^)]*\)/g, "").match(/-?[\d.]+(?=px)|\b0\b/g) ?? []).map(Number);
+          return blur + spread - y;
+        }),
+      );
+    expect(up(dark)).toBe(26);
+    expect(SHADOW_ROOM_ABOVE).toBeGreaterThanOrEqual(up(dark));
+    expect(SHADOW_ROOM_ABOVE).toBeGreaterThanOrEqual(up("0 1px 3px rgb(0 0 0 / 0.06), 0 8px 20px rgb(0 0 0 / 0.08)"));
+    /* A full column's edge sits 12px under the top bar. */
+    expect(ROOM_ABOVE_PAIR + PUSH_DOWN - SHADOW_ROOM_ABOVE).toBe(TOP_BAR_REACH + 12);
   });
-  it("the column keeps that room on every side, with an equal negative margin, and lets presses through its room", () => {
+  it("the column keeps that room on the sides, a smaller room above and below, with an equal negative margin, and lets presses through its room", () => {
     window.history.replaceState(null, "", "/?review-mode");
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -363,12 +380,24 @@ describe("the box's shadow in the mode", () => {
     );
     const side = host.querySelector<HTMLElement>("[data-canvas-review-side]")!;
     const room = `${SHADOW_ROOM}px`;
-    expect([side.style.paddingTop, side.style.paddingRight, side.style.paddingBottom, side.style.paddingLeft]).toEqual([room, room, room, room]);
-    expect([side.style.marginTop, side.style.marginRight, side.style.marginBottom, side.style.marginLeft]).toEqual([`-${room}`, `-${room}`, `-${room}`, `-${room}`]);
+    const above = `${SHADOW_ROOM_ABOVE}px`;
+    const below = `${SHADOW_ROOM_BELOW}px`;
+    expect([side.style.paddingTop, side.style.paddingRight, side.style.paddingBottom, side.style.paddingLeft]).toEqual([above, room, below, room]);
+    expect([side.style.marginTop, side.style.marginRight, side.style.marginBottom, side.style.marginLeft]).toEqual([`-${above}`, `-${room}`, `-${below}`, `-${room}`]);
+    expect([above, below]).toEqual(["32px", "16px"]);
     expect(side.className).toContain("pointer-events-none");
     expect(host.querySelector<HTMLElement>("[data-canvas-review-screen]")?.style.width).toBe("468px");
     act(() => root.unmount());
     host.remove();
+  });
+});
+
+describe("the column's fading edges", () => {
+  it("fades only an edge with more past it, over 16px, and nothing when both are reached", () => {
+    expect(columnFade({ above: false, below: false })).toBeNull();
+    expect(columnFade({ above: false, below: true })).toBe("linear-gradient(to bottom, #000, #000 calc(100% - 16px), transparent)");
+    expect(columnFade({ above: true, below: false })).toBe("linear-gradient(to bottom, transparent, #000 16px, #000)");
+    expect(columnFade({ above: true, below: true })).toBe("linear-gradient(to bottom, transparent, #000 16px, #000 calc(100% - 16px), transparent)");
   });
 });
 

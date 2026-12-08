@@ -38,12 +38,12 @@ each action below, after every compaction too, Read its checklist and the sectio
 | Before | Read | And these SKILL.md sections |
 | --- | --- | --- |
 | A review round (`round.mjs`, `capture.mjs`) | `references/actions/round.md` | "5. Capture", "6. The automatic check", "7. Hand it over", "8. Work the comments" |
-| The canvases from the running app (`snap.mjs`) | `references/actions/snap.md` | "One command: the canvas generates itself", "7. Hand it over", "The Design System canvas" |
+| The canvases from the running app (`snap.mjs`) | `references/actions/snap.md` | "One command: the canvas generates itself", "7. Hand it over", "The Design System canvas", "Before you start" |
 | Editing a canvas file or the canvases list | `references/actions/declaration.md` | "3. Write the declaration", "One command: the canvas generates itself" |
 | Marking notes worked or answering one (`drain.mjs`) | `references/actions/drain.md` | "8. Work the comments", "3. Write the declaration" |
-| Editing a question map | `references/actions/question-map.md` | "Plan in chat, build on the go", "Explorations" |
+| Editing a question map | `references/actions/question-map.md` | "Ask once, then plan and build straight through", "Explorations" |
 | Writing an option file | `references/actions/option.md` | "Where each option is drawn", "Explorations" |
-| An exploration round (`snap.mjs --explore`, `explore-round.mjs`) | `references/actions/explore-round.md` | "Build the round", "The loop after Hand Off", "Plan in chat, build on the go" |
+| An exploration round (`snap.mjs --explore`, `explore-round.mjs`) | `references/actions/explore-round.md` | "Build the round", "The loop after Hand Off", "Ask once, then plan and build straight through" |
 | A panel's next round or a removal (`explore-map.mjs --next-round`, `--remove`, `--remove-frame`) | `references/actions/explore-map.md` | "The loop after Hand Off", "8. Work the comments" |
 | Ending an exploration (`explore-map.mjs --done`, `--retire`) | `references/actions/explore-done.md` | "The loop after Hand Off", "Explorations" |
 | The team page (`review-build.mjs`) | `references/actions/review-build.md` | "Share a canvas with the team" |
@@ -68,7 +68,16 @@ it reaches the chat.
 - **Time:** only a duration a tool printed for this run (a retake's estimate, `system-generate.mjs --estimate`), never one
   guessed before anything ran.
 - **Something blocks the result:** one plain sentence saying what the reviewer will not get, and nothing more.
-- **Questions:** only design questions reach the reviewer. A mechanical choice is decided, never asked.
+- **Questions:** only design questions reach the reviewer. A mechanical choice is decided, never asked. Never ask whether to go
+  on with work the reviewer already asked for (planning, building, photographing onto the canvas, the next part), and never
+  how to do it. A step cut off without words from the reviewer (a tool call that comes back rejected or interrupted while
+  they said nothing) is said in one line and done again, and the work goes on; only the reviewer's own words stop it.
+- **A check's note is yours to settle, never the reviewer's.** A note of Impeccable's detector or of any look check (a font
+  it calls overused, a glow, a spacing value) is settled before the hand-over and never passed on, not even as something for
+  the reviewer to look at with the directions: a deliberate pick (the closest free match to the reference product's own font, say)
+  is kept and its note suppressed with its reason; a real fault is fixed; a note about today's app outside the exploration
+  is not mentioned at all. When Impeccable's end-of-turn pass reports something after the hand-over in files this work did
+  not change, the turn ends with no further message.
 
 ## Four things that are already decided
 
@@ -99,16 +108,20 @@ node ${CLAUDE_SKILL_DIR}/tool/snap.mjs [--routes /a,/b] [--canvas <slug>] [--tog
   [--start '<steps JSON>'] [--ready '<target>'] [--anchor '<target>'] [--skip "A,B"] [--depth N] [--presses N] [--per-page N] [--load-seconds N]
   [--whole-page] [--reuse --port <port>]
 ```
-Run `snap.mjs` in the background (its output into a log under `design-canvas/rounds/`) and read the log when it ends: a large
-product's run can outlast one command's time limit, and a run cut there leaves its canvases unchecked and its Design System
-unfinished.
+Run `snap.mjs` detached (its output into a log under `design-canvas/rounds/`) and read the log when it ends: a large
+product's run can outlast one command's time limit, in the foreground and with `run_in_background` alike (the hook refuses
+both), and a run cut there leaves its canvases unchecked and its Design System unfinished. Run it as `nohup sh -c 'node
+<skill>/tool/snap.mjs ... > design-canvas/rounds/snap-<n>.log 2>&1; echo "SNAP EXIT $?" >> design-canvas/rounds/snap-<n>.log' >
+/dev/null 2>&1 &`, and wait for the `SNAP EXIT` line with separate waits under 10 minutes (Monitor, or an until-loop,
+repeated), never for a word of a passing run: a run that stops
+early (a failed build, a blocker) prints no verdict line, and a wait for one sits until its own time limit.
 
 It installs what is missing, declares each canvas once (`project/canvases/<slug>.ts`, reading its page of the explorer's
 output), builds the app on its own port (its first line names the server it photographs and why), explores every page and every state a person can press to (with each page's
 loading, empty and failed data; two presses deep from each page unless `--depth` says, twelve for a one-page app outside Next), captures every frame, checks the canvas, serves the canvas and prints the one link to hand over. The Design
 System is part of it as "When the Design System is built" (below) says. The check proves Open in the reviewer's own app, where the Open
 button lands, on every frame not yet proved there, so that app must be running; without it the last line is `NOT READY`
-and says so. The last line is `READY FOR REVIEW` only when every check passes. A later run redoes only what changed; `--all`
+and says so. The last line is `READY FOR REVIEW` only when every check passes. A later run redoes only what changed (a phone's unchanged exploration is reused; a run left NOT READY only by failed frames retakes just those); `--all`
 redoes everything; a run stopped before its end is named as interrupted at the next start, which runs it again. Without `--routes` it covers the whole product; `--routes` narrows it to one part, and every address it
 names is explored, several records of one page included (links the explorer finds itself count once per page template; on a phone, a sheet the app opens as a route is a state of its
 page, and pages a press opens outside `--routes` are listed in the explorer's closing lines). The
@@ -118,21 +131,26 @@ gets each of its pages explored at that size too, and `--tablet` or `--phone` (w
 screens on the canvas's tablet switch, never desktop frames labeled as tablet; an orientation other than the canvas's
 tablet size is a per-screen `viewport` (references/declaration.md). The overlays in `dismiss.json` are
 dismissed in the explorer as in the capture, so a first-visit dialog is never taken for a state.
+An app-wide notice (the same update banner, cookie bar or popup on every page the explorer first looks at) is found by the
+explorer itself: it presses the notice's close control, writes that click and the app's stored setting for it to
+`dismiss.json`, and names it in one line at the end; a notice a frame claims in `expect` is kept, and the check fails a
+canvas where one notice still covers most frames.
 
 **Before anything is built**, snap lists every blocker it can know together, in its first seconds: a production build
 answering at `appUrl` where the dev server belongs, the memory verdict, each canvas line in the project's files the install cannot add, and each hand-written `answer`
 that lacks a field its operation asks for. Fix them all, then run again.
 
-**A page that works only on the dev server** (code gated on `NODE_ENV`, such as a camera emulator): write
-`"captureFrom": "dev"` once in `design-canvas/settings.json`, and snap and `capture-run.mjs` build nothing and photograph the
-dev server running at `appUrl`; `--reuse --port <the dev server's port>` does the same for one run. `"buildEnv"` cannot set
+**A page that works only on the dev server** (code gated on `NODE_ENV`, such as a camera emulator): run
+snap once with `--capture-from dev`, which writes `"captureFrom": "dev"` in `design-canvas/settings.json` (never written by hand: the
+hook refuses it), and from then on snap and `capture-run.mjs` build nothing and photograph the dev server running at `appUrl`
+(`--capture-from build` goes back to the build); `--reuse --port <the dev server's port>` does the same for one run. `"buildEnv"` cannot set
 `NODE_ENV` (a Next build is a production build; a Vite build is a development build the canvas makes so it can read which
 component drew what); it only adds other variables to the build and the server it starts. On a dev server the explorer and the capture open 4 pages at a time instead of 8, so a reviewer using it meanwhile
 can still work. The dev server must be the one the settings' `appUrl` names, so Open lands where the pictures came from.
 
 **A part reached by presses** (a drawer behind a shutter, an editor opened from a list) gets its canvas from this command too:
-snap passes the explorer's `--start`, `--ready`, `--anchor` (not on a device), `--skip`, `--depth`, `--presses`,
-`--per-page` and `--load-seconds` through. A part that opens only as a dialog over another page (an editor opened from a
+snap passes the explorer's `--start`, `--ready`, `--anchor` (not on a device), `--skip`, `--press` (only on a device), `--depth`, `--presses`,
+`--per-page` and `--load-seconds` through. On a phone, screens behind outward actions (Generate, Submit, Publish, Send) are added only when the reviewer asks for them, with `--press "Generate"`. A part that opens only as a dialog over another page (an editor opened from a
 viewer) is explored as its own surface: the dialog in front bounds the presses, the anchor holds while any of its matches
 shows, and the page under it is neither pressed nor read as still loading. A pin that opens it on load is a page of its own,
 named with its query: `--routes '/media?canvas=editor-open'`. **A canvas keeps its scope**: the pages and narrowing flags it was explored with
@@ -172,16 +190,30 @@ empty, failed, a choice made, another tab), then each dialog, menu or panel show
 dialogs, menus and tooltips as sets. Name a part of a page "<Page>: <part>" ("Item Details: Size"): its section is drawn right after the page's own. The check's closing notes name a section of hand-written frames that mixes several things each shown two or more times, with what to split it into.
 
 **A whole-app run on an app with a main navigation** (a tab bar, a sidebar) makes one canvas per destination of that
-navigation, named as the navigation names it, holding that destination's states and what opens from it, plus one First run
+navigation, named as the navigation names it (on a phone, the title the screen prints or the tab whose name it repeats; a page with neither is named by the state its address opens, never "Home" for all of them), holding that destination's states and what opens from it, plus one First run
 canvas for what a new person sees before the app proper. The project then holds several canvases, so the hand-over gives the
 canvas list.
 
 **Every canvas starts from this command.** The hook refuses a new canvas file written by hand, and the preflight refuses one
-before its first picture. Slow machines, missing data or a narrow ask are `--routes` and the explorer's `--start` and
-`--skip`, all given to snap, never a hand-written canvas. The hook also refuses an edit that takes the explorer's flows out of a canvas file,
+before its first picture. The whole app is one run, on a phone too: a phone app's whole-app run also starts from every state
+`project/states.swift` pins (a first run that ends in a sign-in, an empty variant), so its pages are never captured one
+command at a time, and a slow machine only makes the run longer. A narrow ask or missing data is `--routes` and the explorer's
+`--start` and `--skip`, all given to snap, never a hand-written canvas. The hook also refuses an edit that takes the explorer's flows out of a canvas file,
 and the check fails a canvas missing any frame the explorer reached. When the explorer reached too little (a first-visit
 popup covering the page), fix what blocked it in `dismiss.json` and run snap again; never declare its states by hand instead.
 A new worktree's install copies `dismiss.json` from another worktree of the same repository that has one, and says so.
+
+**Moving parts hold still.** While the explorer reads a page and the capture photographs it, the timers of two seconds or
+more that the page sets once it has settled never fire (a one-page app's never fire at all; a splash timer set while a page
+loads still does), and once the page has settled its clock (`Date`, `performance.now`) stands still, so a story card, a
+carousel slide or a countdown stays where the presses left it. Two reads alike settle a state only when nothing on the
+page changed between them, so a number counting up is kept at the value it rests at, never one it passes on the way.
+Nothing in the app is changed for it, and no line is added to the app to stop one.
+
+On a phone or tablet the app's own timers run. A page that moves on by itself (an intro carousel) is watched until it rests,
+then explored and photographed as it rests, reached by waiting for the first control it brought. Content the app keeps in its
+tree while hidden (a tab at opacity 0) is told apart by the phone's picture, and each state claims only words its picture
+prints, so no line is ever added to the app to hide it.
 
 **What is left is judgment.** The run ends with a short list, and that list is the agent's whole part: states no frame
 shows (behind a plan, a permission, a device or a date: reach them with a data answer in `network`, a fake device, or a pin);
@@ -212,13 +244,14 @@ goes into snap as `--routes`, `--start` and `--skip`.
 | The end-of-round check, by itself | `node ${CLAUDE_SKILL_DIR}/tool/check-canvas.mjs --canvas <slug> [--within <ids>]` (`--within`: those frames only) |
 | Seconds-long declaration check | `node ${CLAUDE_SKILL_DIR}/tool/preflight.mjs --canvas <slug>` |
 | Prove a whole canvas against a production build | `node ${CLAUDE_SKILL_DIR}/tool/capture-run.mjs --canvas <slug>` |
-| A canvas left with no screens (every explorer frame removed), once its notes are approved | `node ${CLAUDE_SKILL_DIR}/tool/snap.mjs --canvas <slug> --remove-canvas` |
+| Set a canvas aside, screens included, into `design-canvas/rounds/retired-<slug>-<date>` (nothing deleted; refused while a note on it waits for the reviewer's approval) | `node ${CLAUDE_SKILL_DIR}/tool/snap.mjs --canvas <slug> --remove-canvas` |
 | Explore a canvas's whole page again, past its saved narrowing | `node ${CLAUDE_SKILL_DIR}/tool/snap.mjs --canvas <slug> --whole-page` |
 | One part of a page, as a canvas | `node ${CLAUDE_SKILL_DIR}/tool/snap.mjs --canvas <slug> --routes /media --ready '<target>' --start '<steps JSON>' --skip "Resize,Erase" [--load-seconds 60]`; bounded: `--depth 1 --presses 5 --per-page 10`. The same flags on `explore.mjs` explore only, with no canvas |
-| Pages that work only in development, nothing built | `"captureFrom": "dev"` in `design-canvas/settings.json`, then `snap.mjs` as usual; one run only: `node ${CLAUDE_SKILL_DIR}/tool/snap.mjs --reuse --port <the dev server's port> [--canvas <slug> --routes /a]` |
+| Pages that work only in development, nothing built | `node ${CLAUDE_SKILL_DIR}/tool/snap.mjs --capture-from dev` once (it writes `"captureFrom": "dev"` in `design-canvas/settings.json`), then `snap.mjs` as usual; one run only: `node ${CLAUDE_SKILL_DIR}/tool/snap.mjs --reuse --port <the dev server's port> [--canvas <slug> --routes /a]` |
 | Build variables, a bigger build heap or app server | `"buildEnv": { "NAME": "value" }`, `"memory": { "buildHeapMb": N, "serverLimitGb": N }` in `design-canvas/settings.json` |
 | Sign in to the app once, for every capture (in the background, timeout 1,800,000 ms) | `node ${CLAUDE_SKILL_DIR}/tool/sign-in.mjs [--url <sign-in address>] [--keep]` |
 | Design System sets: from the code on a web app (kept samples in project/samples.json), else from what the screens draw; the scope estimate | `node ${CLAUDE_SKILL_DIR}/tool/system-generate.mjs [--first <n>] [--verbose]`; `[--from-screens] [--scope canvas --canvas <slug> \| --scope all]`; `--estimate [--canvas <slug>]` |
+| The sample an app that keeps its data in the browser opens with: built once from the project's own builder and records, kept, reused while the data shape holds; the reviewer's own data as given | `node ${CLAUDE_SKILL_DIR}/tool/sample.mjs --key <storage key> [--area session] [--from "<command>" \| --base <file>] [--again]`; `--theirs <file>` |
 | Find a shared part before writing UI | `node ${CLAUDE_SKILL_DIR}/tool/components.mjs find "<what>"` |
 | Install or upgrade; prove the install | `node ${CLAUDE_SKILL_DIR}/scripts/install-canvas.mjs --target <root>`; `scripts/check-install.mjs --target <root>` |
 | Open the canvas (prints its link) | `node ${CLAUDE_SKILL_DIR}/tool/serve.mjs` |
@@ -304,8 +337,21 @@ never copy anything from them: the reviewer's own run has none of them.
 The sample data is the fullest realistic data the project's own files give: when its tests, fixtures or seeds build a used
 product (records, history, finished periods, some limits passed), the canvas starts from that, with every value the page
 would otherwise fetch on each load (a rate, a last-sync time) stored in it. A starter or empty state is never the sample; the
-explorer reaches the empty states on its own paths (a first run, a cleared list). Nothing about the data is asked, and no
-second set of the same screens with other data is offered.
+explorer reaches the empty states on its own paths (a first run, a cleared list). No second set of the same screens with
+other data is offered. An app that keeps its data in the browser gets its sample from `tool/sample.mjs --key <storage key>`,
+never from a script or file of your own: it runs the builder most of the project's tests import (or the `--from` command or
+`--base` file the project names), fills it only from records the project's own tests and fixtures hold (no kind of record left
+at a single one when the app draws something only for more than one, an optional field the app reads filled on one record),
+pins `clock` to the sample's own latest time, and keeps the file in `design-canvas/seeds/` with a record of how it was made.
+Every later run reuses it byte for byte; it is built again only when the app's data shape changes. The run's start refuses a
+sample in `design-canvas/seeds/` that the tool did not build or that was edited after it. Data the reviewer gives (a file, or
+JSON they paste) is theirs: `sample.mjs --key <key> --theirs <file>` plants it exactly as given, never filled or refused. An
+app whose data lives in its own database or backend is photographed with that local data, and the tool is not used. The sample
+is settled before the first run: what the tool lists as left unfilled, or a project with no builder at all, is asked in the
+one opening question round, beside the canvas question, and never after a finished run. Once the first run has started, no
+richer sample is built for its canvases unless the reviewer asks. A sample of your own (a script that plays the app through
+months) is built only when the reviewer said yes to it in the opening question, and then through the tool:
+`sample.mjs --key <key> --from "<that script>"`.
 
 A dev server you start for the canvas writes its log into `design-canvas/rounds/` (for example
 `npm run dev -- -p <port> > design-canvas/rounds/dev.log 2>&1`), which git never sees; a log in the project folder is a new
@@ -336,11 +382,9 @@ finished, and the two ends.
 **A step outside this app is an explanation frame**: a declared node with `explain` and no `route`, drawn as a text panel,
 never captured and never a mimic of a third party's page (`references/declaration.md`).
 
-**An exploration of a feature that already has a canvas takes that canvas's slug**: the round adds its Exploration tab
-beside the screens, never a canvas of its own. A second feature gets its own slug. A map for a new canvas whose `today`
-page another canvas already shows is refused by `explore-map.mjs --check` and `snap.mjs --explore`, naming that canvas.
-The same holds for an original in another app (`today.app`): when that app's project has a canvas showing the page, the
-map names it in `verdictsFrom`.
+**A new exploration gets a canvas of its own.** Nothing goes into an existing canvas, and no run writes, rewrites or deletes
+another canvas's files or pictures, until you name that canvas to the reviewer (`explore-map.mjs --canvas <slug> --ask-join
+<canvas>`, end the turn) and they say yes (`--join <canvas>`); `--check` and `snap.mjs --explore` refuse it otherwise.
 
 ### 2. Install
 
@@ -389,6 +433,7 @@ Screens are named only in the declaration: `design-canvas/project/flows.ts` list
 - **Variants, origins, successors, same look.** `variants` expands one route into a frame per value; every action edge
   names where its press is (`origin`); a frame renamed names its new id in `successors` so its comments follow; a frame
   shown again on purpose names the one it repeats (`repeats`).
+- **A data state the explorer made that shows nothing of its own leaves by itself.** A loading, empty or failed frame the explorer made from a page's data, whose page does not show its words, or whose picture is its page's at rest or another data state's, is dropped from the canvas in the same run by the capture or the check, with one note naming it and why (recorded in `rounds/<slug>/dropped-data-states.json`). It is never a failure, and the explorer does not make it again until the page's files change. A data state whose page shows no words of its own (only the list goes, or only an icon changes) is still made, claims nothing so nothing is waited for, and is proved by its picture against the page at rest. A frame written by hand keeps every check.
 - **The reviewer never sees a failed frame.** A frame with no good picture is left off the canvas until a capture of it
   passes; a frame whose retake failed keeps showing its last good picture. A run stopped before it finished records
   nothing it did not finish as failed, and a page that does not open on its route's first visit in a run is opened again
@@ -457,7 +502,7 @@ that is what `canvas-state-pin.tsx` and the module-scope apply in `states.ts` ar
   capture leaves that page's other frames at that step, says the cause once with the failed picture, and exits 5; snap and a
   round skip the check. On a dev server the page's frames wait for the second pass, where one is taken alone first. When the
   page gets past that step on the reviewer's running app (`appUrl`) and not on the build, one line says it works only in development
-  and names `"captureFrom": "dev"`. Each frame's line names any request the write guard held, and the end names every
+  and names `snap.mjs --capture-from dev`. Each frame's line names any request the write guard held, and the end names every
   network rule that matched nothing. A wait does not run out its declared seconds when waiting is futile: while three frames
   of one page wait on the same step and none of that page got past it, a page that has been completely still for 30 seconds
   (no request or open socket, no change to the page, no work by the page or its workers, no timer due) ends those waits as
@@ -511,7 +556,9 @@ any later frame stops the run the same way, so an expired session never leaves e
 Android emulator, and snap explores and captures it as it does a web app (`explore-device.mjs`, `capture-device.mjs`), its
 claims read from the app's tree. Boot the simulator or emulator yourself and name it once in `settings.json`:
 `"simulator"` or `"emulator"` (`references/capture-and-comments.md`, "A native app"); snap's prepare step brings the app up
-to date where its adapter can. Every `route` is the app's own route. An app reached only by links (`simulator.linkBase`)
+to date where its adapter can. Runs use the simulator named there, else the booted one; `"simulator": { "own": true }` makes
+the project a copy of its own, which costs one more simulator in the list and its disk space and helps only when another
+session drives the same phone. Every `route` is the app's own route. An app reached only by links (`simulator.linkBase`)
 checks no claims: hold each picture against its label. Explorations work from the question map as on the web: an option is
 drawn inside the real screen at its `slot` (`CanvasSlot` in the screen's file), or on an option screen of its own
 (`standalone: true`) when the reviewer asks for one. A frame that leaves a full-screen modal open carries
@@ -563,6 +610,12 @@ surfaces left off are said in design words, once. `references/hard-parts.md` nam
 A first canvas is one run that ends complete in a few minutes. The moment it ends READY FOR REVIEW, hand it over; never a
 partial canvas, and never a second pass or a "new version" started on your own. Content that could not load (data from
 outside services) is named once in design words in the hand-over, and nothing is taken again unless the reviewer asks.
+
+**One complete run.** After a whole-app snap ends READY FOR REVIEW, nothing more runs on its canvases until the reviewer
+asks: no richer sample, no rerun to improve a picture, no line added to the app to get past a capture fault. The session
+never offers to change, debug or fix the Design Canvas skill itself, and never edits the canvas list or a canvas file by
+hand to work around a tool fault. A fault the skill cannot handle (a screen that moves on by itself, two states it mixed
+up) is one plain sentence in the hand-over, saying what the reviewer will not get.
 
 A run that ends NOT READY or FAIL shows the reviewer nothing: their page keeps what it showed before. Read its failures and fix
 only the input that is the project's to give (a seed, a step, a `dismiss.json` entry, a setting), then run once more; the
@@ -629,8 +682,9 @@ reviewer's place (`references/capture-and-comments.md`, "Hold to See Before, and
    `explore-map.mjs --canvas <slug> --remove-frame <frame>`, while it is declared, in the project whose canvas declares the
    frames). `successors` is only for a renamed frame. A page canvas whose every explorer frame was removed this way, with
    no hand frames, has no screens left: capture, check and snap say so and name the two ways on: explore other pages onto
-   it (`snap.mjs --canvas <slug> --routes <pages>`), or, once its notes are approved, `snap.mjs --canvas <slug>
-   --remove-canvas`, which sets the canvas aside under `design-canvas/rounds/` and deletes nothing.
+   it (`snap.mjs --canvas <slug> --routes <pages>`), or set it aside with `snap.mjs --canvas <slug> --remove-canvas`. That
+   command sets any canvas aside, its screens included, into `design-canvas/rounds/retired-<slug>-<date>`, deletes nothing,
+   and is refused while a note on the canvas waits for the reviewer's approval.
 3. **Most comments are about the product**: edit the app and recapture.
 4. **Only a question gets an answer.** A note that asks for a change is worked and drained without one. A real question, or a
    sentence that asks the reader to explain ("Please explain why the total sits above the fees", "Could you tell me where this
@@ -643,11 +697,12 @@ reviewer's place (`references/capture-and-comments.md`, "Hold to See Before, and
    note's box").
 5. **Questions first.** After a send, read every comment before changing anything. Where a fix needs the reviewer's decision
    (only where you would otherwise be guessing), ask all your questions in one call, `drain.mjs --ask-batch <file>` (a JSON
-   list of { id, question, options }), once per send of a note, then start the waiter again and work only what the questions
-   do not touch. An open question holds only its own comment: the round runs and shows the finished work for every other one,
-   and the comment whose box still asks is left unmarked (the drain says so in one line) and worked in a later round once its
-   answer comes. If some stay open when you wake and nothing else is left, `--ask-again` once, finish the rest and end the
-   round: those stay open on their comments. An answer given in the chat counts: `--from-chat "<what they answered>"`;
+   list of { id, question, options, kind, blocks }), once per send of a note. You decide each kind, with a reason. `waits`:
+   the answer changes this round's result, and `blocks` says in one line, in the reviewer's terms, what it holds (refused
+   without it). The round stops before anything changes: in the same turn ask the same words and options in chat with
+   AskUserQuestion, start the waiter again and wait; nothing is captured, marked or shown until the answer comes on the canvas
+   or in the chat. `with-result`: it does not change the result; it goes out with the round's result beside the fixed
+   comments, the round goes on, and its comment is left unmarked and worked once answered. An answer given in the chat counts: `--from-chat "<what they answered>"`;
    `--questions --chat` prints the list to paste. What goes in a box is said as briefly and naturally as to a person beside
    you; the reasoning stays in your chat reply (`references/capture-and-comments.md`, "Answers and questions in a note's box").
 6. **A fix reaches every frame drawn from the same file.** `drain.mjs --list` prints, under each note, the other frames
@@ -701,33 +756,89 @@ one exception). The capture, the preflight's live pass and the check open each f
 app's port stops the run in seconds with the command that logs in there. `references/declaration.md`, "The switch to the
 original screen", has the whole declaration.
 
-### Plan in chat, build on the go
+### Ask once, then plan and build straight through
 
-An exploration is designed before it is built, in the order below. Every step ends with its check: a step whose check fails is
-done again before the next one starts, and no later step makes up for one that was skipped. It is also quick: a few
-directions over a few screens are a matter of minutes, so each step is done once, only the screens, states and sizes the
-reviewer asked for are drawn and photographed (one device size unless they named more), and nothing is tested that nobody
-asked about. `--start` starts a clock, and `--print`, `--go`, every look run and the round print the time since then beside
-the budget: about 10 minutes for three directions, 15 for five, 20 at most. Write the map and the option
-files with the Write or Edit tool; the hook refuses them from the shell.
+An exploration has one stop: the one early question (step 0). Once the reviewer has answered it, plan and build the first
+round straight through, in the order below, and hand over the result on the canvas: the plans are shown with the result,
+never before it, and nothing is asked in between (no "build these?", no confirmation of a product brief, no wait for an
+install or a download). Every step ends with its check: a step whose check fails is done again before the next one starts,
+and no later step makes up for one that was skipped. It is also quick: a few directions over a few screens are a matter of
+minutes, so each step is done once, only the screens, states and sizes the reviewer asked for are drawn and photographed
+(one device size unless they named more), and nothing is tested that nobody asked about. Work that does not depend on other
+work never waits for it: step 1 starts it all at once. `--start` starts a clock, and `--print`, `--go`, every look run and
+the round print the time since then beside the budget: about 10 minutes for three directions, 15 for five, 20 at most.
+Write the map and the option files with the Write or Edit tool; the hook refuses them from the shell.
 
-0. **Impeccable.** The design skill Impeccable is part of this process. When it is among your skills, load it now, run its
-   context step in the project, and read its craft floor before step 5. When it is not, tell the reviewer in one line that the
-   designs come out better with it and that it can be installed from impeccable.style, and go on with their answer. When
+0. **Ask once, only what was not said**, in one message, as soon as the request comes (the canvas's frames and the app's
+   navigation tell you the pages; no long reading first): whether the directions are a complete redesign (each its own
+   structure and its own visual world) or stay consistent with the product's look; and which products the reviewer likes
+   for this, or their own reference pictures. Never guess either. Their words decide, written in the map as `"kind"`.
+   **The Design System:** when the options are assembled from many of the product's existing parts, its one question goes
+   in this same message, as "When the Design System is built" says.
+   **Which pages, proposed once.** When the reviewer names the pages, those are the scope. When they ask for the most
+   important pages, in any words, you propose the list yourself in this same message, as one question with the list in
+   it: every page of the main navigation that differs from the others, and every big part reused in many places (a
+   keypad, an editor, a sheet that opens from several pages). Each page's line says what its picture on the canvas shows
+   (`--estimate` lists every page's picture, the most content first), never what its name suggests; the main page proposed
+   first is the one showing the most of the product's real content, and a page that shows only an empty state in today's
+   data is never the main page (listed later, said plainly as empty now). A page picked that turns out empty anyway is
+   swapped for the best page with content, said in one line, never asked again. The reviewer confirms or edits it once. An answer already
+   given, a list or the choice left to you, is never asked again in any form: plan from it. The map holds every
+   confirmed page; built at once, the plan and its go cover them all, and built in parts, the first part's pages.
+   **All at once or in parts.** For the pages proposed or named, run
+   `explore-map.mjs --canvas <slug> --estimate --pages <n> --directions <n>` (the products named, else three). Within the
+   20-minute limit nothing is asked: every page is built at once. Past it, this same message asks one more question,
+   says the estimate, and offers the two answers it prints word for word, the parts first ("In parts: the main page first
+   (about N min), then ...") and "Everything at once (about N min)"; a time it prints is said as printed, never a shorter
+   one. The pick goes into the map as `"rounds": "all"` or `"parts"` with the `"pagesPerRound"` it names. At once, every confirmed page is drawn in every direction before one hand-over. In parts, the first part
+   draws only the main page (the app's opening page unless `--estimate` shows it as little as an empty state, else the
+   first page confirmed) in every direction, each part after
+   it adds the next pages of the list (two, or the map's `pagesPerRound`) with no new question, and every hand-over says
+   plainly "part K of N" and what the next part adds. Each part is handed over as soon as it is ready, and the next part
+   starts in the same turn, with no question and no wait for a reply; the turn ends after the last part's hand-over.
+   **In parts, plan one part ahead.** Before the go, the references (step 4), their notes and the plans (step 7) cover
+   only the first part's page, the main page, so its builders start early. Every later page is researched and planned
+   while the builders of the part before it build, when you would otherwise wait: its references with notes.md, then
+   each direction's plan of it in directions.json. `--next-pages` runs every plan check on the pages it adds, so the next
+   part starts the moment the round is handed over; a page that still lacks something is refused in one line naming it.
+   **Impeccable, in the same message.** The design skill Impeccable is part of this process. When it is not among your
+   skills, this message holds one more question, with three answers: "Install it for this project (Recommended)", "Install
+   it for all your projects", "Go on without it". A download a direction is already known to need (a pack the reviewer
+   named that no CDN serves) is asked here too. Nothing else is asked before the hand-over.
+   **No exploration without reference pictures.** Every direction is built from real reference screens: the reviewer's own
+   pictures, or screens found with Mobbin for the products they name. When neither is given, ask for them with the tool's
+   own words, `explore-map.mjs --canvas <slug> --ask-references`, in this same message, end your turn, and plan nothing
+   until they arrive; the plan check, the briefs and the round refuse a direction that names no reference picture, and
+   there is no answer that lets one through. Never fill the gap with screenshots you found on the web yourself.
+1. **Everything starts at once.** Right after the answer, run
+   `node ${CLAUDE_SKILL_DIR}/tool/explore-map.mjs --canvas <slug> --start [--references <the reviewer's folder of pictures>]`:
+   it prints the card (every command of an exploration in order, the shape of `directions.json` with an example, the look
+   contract of this project's stack, what `base.md` holds) and puts the reference pictures on one sheet per product. Work
+   from the card: do not open the tools' sources or other reference pages for the mechanics. Then, in ONE message, start
+   the work that depends on nothing else, so no part waits for another: Impeccable's installer on an install pick (step 2),
+   in the background; the font and icon research subagent (step 6); the groundwork fork (step 8); and today's screens
+   photographed as one background command (step 3). The references, page for page (step 4), are yours while those run,
+   then the code, the inventory and the product brief. Take each answer as it arrives; never run these one after another
+   and never wait idle for one. *Check: the research, the groundwork and today's screens were started in one message.*
+2. **Impeccable, loaded by you.** On an install pick, run its official installer yourself:
+   `npx impeccable install --providers=claude --scope=project` (for all projects, `--scope=global`). Then load it at once:
+   the Skill tool with `impeccable`, or, where the Skill tool does not list it yet, read the installed `SKILL.md` with the
+   Read tool (`.claude/skills/impeccable/SKILL.md` in the project, or `~/.claude/skills/impeccable/SKILL.md`), which the
+   hook counts as loading it. Never ask the reviewer to install it, to reload or to start a new session. When it is among
+   your skills, load it the same way; run its context step in the project, and read its craft floor before step 6. When
    they go on without it and the skill `frontend-design` is among your skills, call that one with the Skill tool instead.
    With neither, say in one sentence that the designs come out clearly weaker. The designs
    are the design skill's work: you call it before you plan, and every builder calls it itself before its first file. The
    canvas's hook refuses the directions and each builder's files until the agent writing them has called it, and, with
    reference pictures, a builder's files until it has opened its direction's pictures.
-   **A product brief comes with it:** when the project has no `PRODUCT.md`, write a short one now from the code and the
-   project's own documents (who uses the product, for what, on which device, in what mood, what it must never feel like),
-   asking the reviewer only what the project cannot tell you.
-1. **Understand what is there.** Start with
-   `node ${CLAUDE_SKILL_DIR}/tool/explore-map.mjs --canvas <slug> --start [--references <the reviewer's folder of pictures>]`:
-   it prints the card (every command of an exploration in order, the shape of `directions.json` with an example, the look
-   contract of this project's stack, what `base.md` holds) and puts the reference pictures on one sheet per product. Work
-   from the card: do not open the tools' sources or other reference pages for the mechanics. Photograph each screen in
-   scope as it is today, the way the canvas's camera opens it:
+   **The product brief, drafted without asking:** when the project has no `PRODUCT.md`, Impeccable's context step needs
+   one: write it yourself from the code and the project's own documents (who uses the product, for what, on which device,
+   in what mood, what it must never feel like), and do not ask the reviewer to confirm it, even where that step would ask.
+   What the project cannot tell you is written as your best reading. The brief goes into the hand-over with the first
+   round, where the reviewer corrects it, said as what it says ("the short summary of <product> I wrote: who it is for,
+   its tone"), never by its file name. The hand-over says nothing of how the directions are built, their files or
+   commits.
+3. **Understand what is there.** Photograph each screen in scope as it is today, the way the canvas's camera opens it:
    `node ${CLAUDE_SKILL_DIR}/tool/craft-check.mjs --url <the screen's address> --device <phone|tablet|desktop> --label <page> --shots design-canvas/evidence/<slug>/today`
    (`--steps` for a screen behind presses). When a picture is not the screen you expect (a page that turns a device
    away, a first-run dialog), settle it now in `design-canvas/settings.json` (`storage`, `devices`) or `dismiss.json`:
@@ -737,37 +848,39 @@ files with the Write or Edit tool; the hook refuses them from the shell.
    screen. Write
    `design-canvas/evidence/<slug>/inventory.md`: per screen, every number, label, state and action it shows or offers, and
    the function that produces each. *Check: every word and number in today's pictures is on the list.*
-2. **Ask once, only what was not said**, in one message: whether the directions are a complete redesign (each its own
-   structure and its own visual world) or stay consistent with the product's look; and which products the reviewer likes for
-   this, or their own reference pictures. Never guess either. Their words decide, written in the map as `"kind"`.
-   **The Design System:** when the options are assembled from many of the product's existing parts, its one question goes
-   in this same message, as "When the Design System is built" says.
-   **Which pages, proposed once.** When the reviewer names the pages, those are the scope. When they ask for the most
-   important pages, in any words, you propose the list yourself in this same message, as one question with the list in
-   it: every page of the main navigation that differs from the others, and every big part reused in many places (a
-   keypad, an editor, a sheet that opens from several pages). The reviewer confirms or edits it once. An answer already
-   given, a list or the choice left to you, is never asked again in any form: plan from it. The plan and its go cover every
-   confirmed page; a scope of several pages is then built in rounds: the first round draws only the main page (the app's
-   opening page, else the first page confirmed) in every direction, and each round after it adds the next pages of the
-   list (two, or the map's `pagesPerRound`), with no new question. Each round is handed over as soon as it is ready.
-   **No exploration without reference pictures.** Every direction is built from real reference screens: the reviewer's own
-   pictures, or screens found with Mobbin for the products they name. When neither is given, ask for them with the tool's
-   own words, `explore-map.mjs --canvas <slug> --ask-references`, end your turn, and plan nothing until they arrive; the
-   plan check, the briefs and the round refuse a direction that names no reference picture, and there is no answer that
-   lets one through. Never fill the gap with screenshots you found on the web yourself.
-3. **References, page for page.** For each reference product, the same or nearest page to every screen in scope: the
-   reviewer's own pictures first; with Mobbin connected, one search per product per screen, the query describing that screen
-   ("budget screen with what is left this month and a category list"), the product's name checked on every result. Named
-   products with no Mobbin and no pictures of them are not enough: ask for pictures (step 2). Each direction follows one
-   product (its `app`), and keeps at least three of that product's screens for every page in scope, of the same kind as
-   the page: a home or a list for a home or a list, a detail or an editor for one, an input (an amount, a form, a choice)
-   for one. Each page of the map says its kind (`pageKind`: `list`, `detail` or `input`) and each reference its own
-   (`kind`). Keep them
+4. **References, page for page.** For each reference product (built in parts: the main page's now, each later page's
+   while the part before it is built), the same or nearest page to every screen in scope: the
+   reviewer's own pictures first; with Mobbin connected, one search per product per screen, the query describing that
+   screen's job ("budget screen with what is left this month and a category list"), the product's name checked on every
+   result. A screen Mobbin returns is kept by downloading its picture link into the references folder; a link made a moment
+   ago can answer "unauthorized" for a few seconds, so a download that fails is tried again (three times, a few seconds
+   apart) before anything is concluded, and the reviewer is never asked for pictures because of it.
+   Named products with no Mobbin and no pictures of them are not enough: ask for pictures (step 0). Each direction
+   follows one product (its `app`), and keeps at least three of that product's screens for every page in scope, of the
+   same kind as the page: a home or a list for a home or a list, a detail or an editor for one, an input (an amount, a
+   form, a choice) for one. Each page of the map says its kind (`pageKind`: `list`, `detail` or `input`) and its job
+   (`job`, one line: what a person comes to it for; for a home, the overview with a balance and a list), and each
+   reference its own `kind` and the job of that page it shows (`job`). **Same content, not the same control**: a reference
+   counts only when its product shows the page's `content` (photos for a photo page, never a settings screen; search by the
+   content and job); one kept for a control is `secondary`, and each names what it `lends`, seen on the option's picture.
+   **Each page after the same-role screen of each
+   reference app**: the product's main page after that app's home (its first screen after sign-in, where its signature
+   card, illustration or balance usually sits), never after another of its lists (an accounts list is not a home); a list
+   after its list, a detail after its detail, a sheet after its sheet. Each reference's job line names that role
+   ("<app>'s home: the balance on an illustrated card, then ..."), and the plan check refuses a main-page reference
+   that is not the app's home unless that page says the library holds none (`noHome`: what was searched, what was
+   found). Search for the home first, by its role ("<app> home screen", "<app> first screen after login").
+   **A screen of the right kind can do another job**:
+   a confirmation, an onboarding step, a waitlist, a sheet that hides the page. Open every candidate picture before keeping
+   it, and keep only screens that do the page's job; when fewer than three of the product's do, search again by the job,
+   and when the product has no more, say so on that page (`fewer`: what was searched, what was found). Keep them
    in `design-canvas/evidence/<slug>/references/<screen>/` with `notes.md`: per reference two or three lines on its layout,
-   what leads, where navigation and actions sit, its type, color and icons; then, per product, what is most distinctive in
-   its screens' structure. *Check: each direction has three screens of its product, of the right kind, for every screen in
-   scope; the plan check refuses a page with fewer and names how many are missing.*
-4. **Platform homework.** When the product is built on a specific platform, framework, component library or device (iOS,
+   what leads, where navigation and actions sit, its type, color and icons, and its pictures (illustrations, 3D objects,
+   textures, photographs) by name, or that it has none; then, per product, what is most distinctive in its screens'
+   structure. *Check: each direction has three screens of its product, of the right kind and doing the page's job, for
+   every screen in scope; the plan check refuses a reference with no job line or with another job, and a page with
+   fewer, naming how many are missing, and a main-page reference that is not its app's home.*
+5. **Platform homework.** When the product is built on a specific platform, framework, component library or device (iOS,
    SwiftUI, Android, an iPad, a named kit), read its official guidelines and documentation for the parts in scope
    (navigation, bars, lists, sheets, touch sizes, safe areas, type) before planning, and say in each plan what was taken.
    Apple's guideline pages are drawn by script and come back empty to a plain fetch: read them with
@@ -775,25 +888,35 @@ files with the Write or Edit tool; the hook refuses them from the shell.
    `sheets`, `layout`, `typography`, `buttons`; `apple --list` prints every topic). A guideline that could not be read is
    said so in chat, never replaced from memory without saying.
    A web app made for phones follows the phone's platform conventions.
-5. **Assets, from research, verified.** The fonts, icon sets and picture sets a model thinks of first are the ones
-   every generated app uses, so none is chosen from memory. In your first minute, beside your own reading of the code,
+6. **Assets, from research, verified.** The fonts, icon sets and picture sets a model thinks of first are the ones
+   every generated app uses, so none is chosen from memory. In step 1, beside the other starts,
    start one research subagent with the text of
-   `node ${CLAUDE_SKILL_DIR}/tool/explore-map.mjs --canvas <slug> --assets-brief "<what the product is and who uses it>"`
-   as its whole prompt: it searches the web for a few minutes and returns, for each reference product, the typeface,
+   `node ${CLAUDE_SKILL_DIR}/tool/explore-map.mjs --canvas <slug> --assets-brief "<what the product is and who uses it>" --apps "<the products the reviewer named>"`
+   as its whole prompt (with `--apps` it researches the named products at once, before any of their pictures is kept): it searches the web for a few minutes and returns, for each reference product, the typeface,
    the icon set and, where that product uses pictures, the picture set closest in feel to what that product itself
    uses, professional in quality, each with the page where it was found, its license and how it loads. Do not wait
    idle for it: go on with the plan and take its answer when it arrives. Choose from its answer: per direction one named font, one named
    icon pack at a pinned version, and a named illustration source when the direction uses pictures, each written into
-   the direction's look with where it was found (`sources`). A pack the reviewer named is used as named. Before a pack
+   the direction's look with where it was found (`sources`). **A direction whose references are carried by pictures**
+   (illustrations, 3D objects, textured or photographed objects, as their notes or `takes` say) names its picture source
+   in `look.illustrations`: a pack checked here (`--thiings` for Thiings 3D objects, `--pictures` for a package) or the
+   product's own images, never "none"; the plan check refuses it otherwise. A reference's signature visuals (illustrations,
+   card art, photographs, 3D objects) come into the direction only through that source: a direction whose reference home
+   shows them and whose built screens show none is not done, however close its layout. A pack the reviewer named is used as named. Before a pack
    goes into a plan, check by name that it holds an icon for everything the inventory needs, with one command for all
    directions: `node ${CLAUDE_SKILL_DIR}/tool/assets-check.mjs --font "<family>:<weights>" --icons <package>@<version>:<name>,<name>`
    (both repeatable; `--pictures` for an illustration package), never with scripts of your own. Never emoji, never a Unicode
    glyph as an icon, never an icon or picture drawn by you; in a complete redesign the product's own emoji and drawn icons
-   are replaced by the pack everywhere. Load from a CDN at a pinned version where possible; list in chat anything that would
-   be downloaded and wait for one OK. Whatever a direction loads (a font, an icon pack, a chart library) is in the page from
+   are replaced by the pack everywhere. Pick a pinned version on a CDN where possible (the app then loads it from the project), which needs no question; a download
+   known before step 0 was asked there, and one found later is made and named in the hand-over, never a stop. Whatever a direction loads (a font, an icon pack, a chart library) is in the page from
    the start, never fetched when the direction switches on: the round holds back a frame whose page changes its loads
-   while it is photographed. *Check: `assets-check.mjs` ends with `ASSETS PASS`.*
-6. **The plan, before any code.** Map the questions in `design-canvas/project/explore/<slug>/map.json`
+   while it is photographed. *Check: `assets-check.mjs` ends with `ASSETS PASS`.* A pass also downloads every font, icon and picture it checked into the project (each font into the app's own folder, linked as `/design-canvas-fonts/<family>/font.css`; each icon into `design-canvas/project/explore/pack-icons.tsx`, drawn with `<PackIcon src="<address>" />`), so no look
+   run, check or round waits on another host for them. It also reads each font for every character the product's screens show (currency signs, digits,
+   letters of other scripts; with `--canvas <slug>`, only the frames of the exploration's own pages, every page when none is on the canvas) and refuses a font that lacks one; the way out is another font, or `--fallback "<family>:<weights>"`
+   naming the family the look sets after it for those characters only. On a React or Next app the go then writes those
+   fallbacks into each direction's starter, after the plan's font, and is refused while no saved family draws a character
+   the product shows that the plan's font has not: the line says what to save.
+7. **The plan, before any code.** Map the questions in `design-canvas/project/explore/<slug>/map.json`
    (`references/declaration.md`, "The question map"), each option with a requirement plan of six parts, refused when missing
    or thin: what it is and how it differs, the screen top to bottom, every state and edge case, the product parts it reuses,
    its references and what is taken from each, its look named (font, icons, illustrations). A direction's plan says, for
@@ -804,62 +927,105 @@ files with the Write or Edit tool; the hook refuses them from the shell.
    screens it is taken from (`from`). *Check: every screen's plan changes structure (what leads, the grouping, the place
    of navigation and actions), not only type, color and corners; two directions whose patterns say the same in two parts
    or more on a page are refused, naming both (colors, type and icons are never compared there);
-   `explore-map.mjs --canvas <slug> --check` passes.* For directions
+   `explore-map.mjs --canvas <slug> --check` passes.* The steps that open a screen (a question's `today.steps`, which
+   every option's frame presses on a page the directions redraw) press by name: the control's words
+   (`{ "click": "Groceries" }`) or a test id every direction keeps (`css=[data-testid=...]`, `tag=<id>` on a phone), never
+   by position (`nth`, `:nth-child` and other selectors by place, a sibling combinator, `after=` or `before=`): a
+   direction that moves the row would open nothing, and the check refuses such a step with its reason. For directions
    over several pages, write each direction once in `design-canvas/project/explore/<slug>/directions.json` (`id`, `label`,
-   `note`, `app`, `differs`, `references` with what each gives, its `kind` and `page` when it is for one page, `look`,
-   `reuse`, `edges`; per page under `pages` only `answers`, `screen`, `states`, `pattern`), then run
+   `note`, `app`, `differs`, `references` with what each gives, its `kind`, its `job` and `page` when it is for one page,
+   `look`, `reuse`, `edges`; per page under `pages` only `answers`, `screen`, `states`, `pattern`, and `fewer` when step 3
+   needs it), then run
    `node ${CLAUDE_SKILL_DIR}/tool/explore-map.mjs --canvas <slug> --from-directions` until it passes: it writes every
-   page's plan into the map and checks it. Before the plan is shown, the shared base's notes are in
-   `design-canvas/evidence/<slug>/base.md` (step 7): builders start from them, and `--print` refuses without them.
-   Then show the plan with `explore-map.mjs --canvas <slug> --print`, put the
-   directions in chat in two or three lines each and **end your turn: nothing is built before the reviewer's go.** Once
-   they have answered, run `explore-map.mjs --canvas <slug> --go`: it also writes every option file from the directions,
-   so none is written by hand. Over several pages it keeps the main page in the map's `questions` and the other pages in
-   `later`, in their order, so the first round and its briefs build the main page only. The hook lets it run only after their reply, and the
-   briefs and the first round refuse without it. A direction added or rewritten after it needs a new `--print` and `--go`.
-   When a round is ready (`ROUND READY FOR REVIEW`) and pages wait in `later`, hand it over, then at once run
-   `explore-map.mjs --canvas <slug> --next-pages`: it adds the next pages, writes their option files, prints the builders'
-   prompts (each brief names only the pages to build now), and the round after their `LOOK PASS` draws them.
-7. **Groundwork, beside the planning.** A direction draws the same data its own way and calls the same handlers, in
+   page's plan into the map and checks it. Before the plan is printed, the shared base's notes are in
+   `design-canvas/evidence/<slug>/base.md` (step 8, which the groundwork fork writes first): builders start from them,
+   and `--print` refuses without them. Plan all the directions in this one pass (built in parts, over the main page only:
+   the checks run on the pages planned now, and a later page's at `--next-pages`), then print the plan with
+   `explore-map.mjs --canvas <slug> --print` (it runs every plan check) and keep its text for the hand-over. **At once,
+   in the same turn, run `explore-map.mjs --canvas <slug> --go`:** no reply is awaited and nothing is asked, since the
+   directions reach the reviewer with the first round's result. `--go` is held to the plan `--print` checked, and it
+   also writes every option file from the directions, so none is written by hand, and writes the map's `rounds`. Built in
+   parts, it keeps the main page in the map's `questions` and the other pages in `later`, in their order, so the first
+   round and its briefs build the main page only; built at once, every page stays in `questions`. The briefs and the first round refuse without it. A direction added or rewritten after it needs a new `--print` and
+   `--go`, again with no question. Right after `--go`, in the same turn, start every builder ("More than one direction").
+   When a part is ready (`ROUND READY FOR REVIEW`) and pages wait in `later`, hand it over as "part K of N" (its line
+   says which and what follows), then at once run
+   `explore-map.mjs --canvas <slug> --next-pages`: it checks the next pages' plans (written while the part before was
+   built) and refuses, naming what a page still lacks, until they pass; then it writes their plans into the map and their
+   option files, prints their plans for that part's hand-over and the builders' prompts (each brief names only the pages
+   to build now), and the round after their `LOOK PASS` draws them. Right after it, while those builders build, plan the
+   part after it the same way.
+8. **Groundwork, beside the planning.** A direction draws the same data its own way and calls the same handlers, in
    files of its own (one for what it draws, one for its styles), so directions never touch the same file. "Where each
    option is drawn" has the recipe for the stack; follow it instead of reading the tools. It depends only on the
-   product's code, so it starts as soon as step 1 is done and runs while you plan: start ONE fork of yourself (the
-   Agent tool with `subagent_type: "fork"`, a copy that has read what you have read) with a short prompt: separate what
-   each screen computes from how it draws it, in the product's own code; photograph today's screens again and prove
-   they are the pictures of step 1; run `explore-map.mjs --canvas <slug> --base` and fill the part it marks (every
-   piece of data and every handler a direction may call, its name and what it returns); run
-   `explore-map.mjs --canvas <slug> --base-ready`; return in a few lines what a direction may call. Name the project's
+   product's code, so it starts in step 1 and runs while you plan: start ONE fork of yourself (the
+   Agent tool with `subagent_type: "fork"`, a copy that has read what you have read) with a short prompt: first run
+   `explore-map.mjs --canvas <slug> --base` and fill the part it marks from the code (every piece of data and every
+   handler a direction may call, its name and what it returns), so `--print` never waits for the code; then separate
+   what each screen computes from how it draws it, in the product's own code; photograph today's screens again and prove
+   they are the pictures of step 3; run `explore-map.mjs --canvas <slug> --base-ready`; return in a few lines what a
+   direction may call. Builders never wait for it: each one's look run waits for `--base-ready` by itself. Name the project's
    build command, when it has one, as `build` in `directions.json`. Where the Agent tool has no fork type, never hand
-   the groundwork to an ordinary subagent, which starts cold: write the notes yourself before the plan is shown and
+   the groundwork to an ordinary subagent, which starts cold: write the notes yourself before the plan is printed and
    the code yourself after the go, while the builders write.
-8. **Build one direction from its reference, then look.** The reference pictures are what a direction is built from: open
+9. **Build one direction from its reference, then look.** A direction is free to move anything on its screens: the
+   map's steps press their controls by name (step 7), so a moved row still opens its screen, as long as the control
+   keeps its words or its test id. The reference pictures are what a direction is built from: open
    every reference picture of a page before writing that page, and build it the way that reference product would show
    this product's data: its structure first (the page's `pattern`: navigation, what leads, the grouping, where the
    actions sit), then its look (proportions, density, type feel and color world, adapted; never its name, logo or
    texts). The plan says what each part becomes; where the plan and the picture disagree on how something looks, the
-   picture wins. A direction draws its own markup for every screen in scope, in the product's own
+   picture wins. Where the reference is carried by pictures, the built screen carries them too, from the look's picture
+   source: plain cards in their place are drift, however close the layout. A direction draws its own markup for every screen in scope, in the product's own
    code, from the same data and handlers. It is never CSS laid over today's markup, never today's content moved into a
    wrapper, never a picture over the screen. Pictures and icons come only from the direction's named packs: none is
-   drawn in code (shapes computed from data, a chart's arcs and bars, are not pictures). When its files are written,
+   drawn in code (shapes computed from data, a chart's arcs and bars, are not pictures). On a React or Next app the
+   builder designs inside the starter the go wrote and every save of an option file is checked at once (the option check
+   and the look check's font lines, in about a second): a refused save names its line, fixed on the spot, so the look runs
+   once every page is designed, never to find a mechanical fault. When its files are written,
    run the one command of a direction,
    `node ${CLAUDE_SKILL_DIR}/tool/explore-look.mjs --canvas <slug> --direction <id>`: in seconds it builds the app,
    photographs every screen of the direction (the first screenful and the whole page; on a phone app, each page on the
    canvas's phone, building only when stale) and puts each built screen beside its reference. **Then look: open every picture it names**, the built screens and the beside pictures, and fix what
    you see, screen by screen against its beside picture: first whether the screen has its reference's structure (the
-   same navigation, what leads, grouping and place of actions), then where it has drifted in proportions, density or feel; anything
+   same navigation, what leads, grouping and place of actions), then where it has drifted in proportions, density, feel or
+   picture use; anything
    misaligned or hard to read; anything left of the old look; an amount or action of today's screen that is missing.
    Run it again and look again. Its last line is `LOOK AGAIN` until a second look has changed the screens; then it
    also checks the option files and says `LOOK PASS`, or `LOOK FAIL` with numbered lines for what is broken (cut text,
    a missing amount, an emoji, an empty picture, a picture drawn in code). Its short list to judge by eye (what
    Impeccable's detector and the measurements found) refuses nothing: each item is judged on the picture, because a
-   screen corrected to a measurement without being looked at comes out worse. Never write a photograph script, start
+   screen corrected to a measurement without being looked at comes out worse. Each item is settled there, by you, and
+   none reaches the reviewer: a deliberate pick stays, its note suppressed with its reason Impeccable's own way
+   (`<Impeccable's folder>/scripts/impeccable hooks ignore-value <rule> <value> --reason "<why it was picked>"`, the
+   narrowest ignore its hooks reference allows); a real fault is fixed; a note about today's app outside the
+   exploration (its existing styles, a screen not in scope) is dropped without a word. Never write a photograph script, start
    a browser or measure by hand for this. *Only then start the next direction.*
-9. **All directions side by side.** Before the round, put the directions next to each other screen by screen and look: each
-   is a different design of the screen, none a variant of another or of today's.
+10. **All directions side by side, never skipped.** Before the round, open each direction's built screens beside its
+   reference pictures (the beside pictures of `explore-look.mjs`), then the directions next to each other screen by
+   screen, and look: each is a different design of the screen, none a variant of another or of today's, and each uses
+   pictures the way its references do (a direction after picture-rich screens has its illustrations, card art, 3D objects
+   or textures; one after plain screens adds none). This look is where spacing and overlap are caught: labels touching
+   cards, a button over a keypad's first row, a control with no fill or no visible edge. It is never skipped or cut short,
+   under time pressure too: a round past its budget is late, a round with these faults is wrong. Fix what it finds,
+   run that direction's look again, then the round. Every wait for a builder is
+   `explore-map.mjs --canvas <slug> --wait-builders`, never a loop of your own, and one call for every builder you sent,
+   never two waits in a row (after sending some back, `--direction <id>,<id> --since now`; a builder is sent back with a
+   message whose first step is its `--brief` line): it returns once every builder has said it is done (`--builder-done`,
+   its brief's last step) or has gone silent for 10 minutes; a failed look along the way never ends it.
+   The look check also refuses an action of today's page that the option no longer shows, unless this page's plan in
+   directions.json says where it now lives or why it is dropped; a chart drawn with no data (only axes, grid or flat dashed
+   lines) where today's page shows data; and a font that lacks a character the product shows.
 
 **On a React or Next app** a direction is its option file, one per page
-(`design-canvas/project/explore/<slug>/<page>/<id>.tsx`), drawn inside the real screen at its slot: each builder writes
-its own option files, and `--go` only records the go. Before the plan is shown, wrap each page's element in the two
+(`design-canvas/project/explore/<slug>/<page>/<id>.tsx`), drawn inside the real screen at its slot. `--go` writes each
+direction a starter per page that passes the save check as written (in a new look: its font links and font stack with the
+fallbacks, the product's theme variables under `data-look` for the look to set, `fontFamily: "var(<the product's font variable>)"` on the
+`data-look` element so the font draws even where the product sets its own once on html or body (the one painting style an option may
+set), the slot's props), and each builder designs inside its own; a look run on a page still holding its starter ends at once with that line.
+An option drawn in a slot is judged on its part only: the structure, the visual world and the craft check's "drawn unchanged" share
+compare its part with today's same part, never the app's frame around the slot (sidebar, header, page color). The look and the round
+wait for a page's data as the capture does (quiet network, no loading mark, charts drawn with data), up to 20 s, before judging it. Before the plan is printed, wrap each page's element in the two
 `CanvasSlot` lines with the marked import, name the element after them as `slot` by text only its line holds, and run
 `install-canvas.mjs --target .` again (it adds the slot component, the option page and the option registry; until then
 the import breaks the page). When the slot's props carry everything a direction draws, the groundwork writes no code:
@@ -870,21 +1036,24 @@ option in its slot, so `build` stays out of `directions.json`. A Next app's conf
 the product's look keeps the product's own typeface and parts. The card (`--start`) says all of this for the project's
 stack.
 
-**More than one direction: one designer, several builders, the same mind.** Steps 0 to 6 are yours and are never
+**More than one direction: one designer, several builders, the same mind.** Steps 0 to 7 are yours and are never
 handed out: one mind understands the product, reads every reference and plans all the directions in one pass, straight
 into the map, which is what keeps them different from one another and equally good. The builders are **forks of
 yourself** (the Agent tool with `subagent_type: "fork"`): each is a copy that has read what you have read, the code,
 every reference, the plan and Impeccable, so nothing is lost on the way to it and it starts at once. Right after the
-go, start one fork per direction, all in one message, each with the full text of
+go, in the same turn and without asking or waiting for the groundwork, start one fork per direction, all in one message, each with the full text of
 `explore-map.mjs --canvas <slug> --brief <direction id>` as its prompt, nothing added and nothing cut. The groundwork
-is a fork too, earlier (step 7). Where the Agent tool has no fork type, the same briefs go to ordinary subagents: the
+is a fork too, earlier (step 8). Where the Agent tool has no fork type, the same briefs go to ordinary subagents: the
 brief carries the product, the inventory, the base's notes, the direction's plan, its reference pictures, Impeccable
 and the builder's limits for a reader who knows none of it.
 
 An ordinary subagent has read neither this skill nor Impeccable, which is why every builder's prompt is the tool's
-brief and never one you write. Two subagents never write the same file, and none edits the product's shared files after the groundwork. Step 9
+brief and never one you write. Two subagents never write the same file, and none edits the product's shared files after the groundwork. Step 10
 is yours again: every builder came back with `LOOK PASS`, so look at all directions side by side once and run the
-round in the foreground, as one command; the option files exist since the go. With no subagents, do each of these
+round in the foreground, as one command; the option files exist since the go. Until the round is handed over every
+direction stays open: a fault seen side by side (cards that lost their background, say) is fixed at once, by you or its
+builder, and that direction's look runs again before the round. Once a round is ready for review, a builder's files of a
+direction that passed are refused until the reviewer's notes start the next round (a new go) or `--next-pages` adds pages. With no subagents, do each of these
 yourself, in this order.
 
 References lend layout, structure and feel; content, texts and data stay the product's own; a literal copy only on request.
@@ -894,9 +1063,14 @@ completely new design (its own structure and its own type, colors, icons and con
 structure inside the product's own look. `--check` prints it as a `directions:` line: tell the reviewer which kind you are
 building. Each plan names its reference, or with none what the design skill decided for it and its structure in plain words; two plans never take the same
 thing from one reference, and two whose `differs` say the same are refused.
+In a complete redesign each direction's look layer (its fonts, colors and styles under its `data-look`) is part of the asked
+work: built with the direction, kept local like every canvas line, and never asked about.
 
-Show each option in two or three lines (`explore-map.mjs --canvas <slug> --print`; its time line quotes only a round measured
-against the dev server), a whole plan only when asked (`--plan <question>/<n>`), and build on the reviewer's go. Nothing is
+**The first hand-over carries the plans.** With the first round's result, show each option in two or three lines (the text
+`explore-map.mjs --canvas <slug> --print` printed; its time line quotes only a round measured against the dev server), the
+`directions:` line, the product brief when this run wrote it, and any download it made, never a check's note (a font
+called overused, a glow in today's styles: settled in step 9); a whole plan only when asked
+(`--plan <question>/<n>`). The reviewer corrects any of it there, and the next round follows. Nothing is
 recorded as an approval. Any later instruction of the reviewer's is acted on at once. When one look spans several pages,
 `--print` shows each look once with its pages: name its option file in each page's plan (`"option": "1-ledger"`), or write
 the files first.
@@ -958,8 +1132,8 @@ What an exploration holds:
   any amount today's screen shows that the look leaves out. The look's code and CSS are added to the app's file between
   `design-canvas:local begin` and `end` lines, the switch on one `design-canvas:local` line; a product line the look
   replaces stays as it is, with the look's line before it ending `else // design-canvas:local`. At done, the picked look
-  becomes ordinary code. The whole recipe on a plain app, in order: (1) the exploration of pages the first canvas already
-  holds takes that canvas's slug (the installer's is `main`), never a new one; (2) the map's `at` names the tab's content
+  becomes ordinary code. The whole recipe on a plain app, in order: (1) the exploration gets a slug of its own, and goes on
+  the first canvas (the installer's is `main`) only after the reviewer's yes to it by name (`--ask-join`, then `--join`); (2) the map's `at` names the tab's content
   by what only that tab has (`css=#main.budget`), `today` its route, and `slot` that element by text only its line holds in the
   app's source (`"src/index.html@<main id=\"main\""`); (3) one local line in the app holds the switch, `window.__canvasApp = { look: function (n) { lookName = n;
   render(); } }; // design-canvas:local`, and the app's own render asks the chosen look to draw each screen, falling back
@@ -1020,6 +1194,9 @@ and `states`. `option-lint.mjs` (and the hook, on every edit) refuses an option 
 several places, such as an opening and a closing tag, goes in one edit, a MultiEdit or a Write), uses a component
 from nowhere, draws a raw control where the product has a part for it (a `// design-canvas:bespoke <why>` line on it
 or above it excuses that one control, never the file), redraws the screen it sits in, or renders a state the map does not name.
+On a save the hook also refuses an option whose font lacks a character the product shows with no saved fallback set after it
+in its font stack, the look check's font line said at once (`option-lint.mjs --canvas <slug> --fast --file <f>` runs the same
+check by hand); a saved family set after the plan's font in the option's own font stack is a fallback, and its link passes.
 In every stack an option is also refused for emoji drawn as interface and for an icon or picture it draws itself (fixed path
 data or points); the product's own emoji and drawings pass, and no bespoke line excuses either. An option is refused for a
 look of its own (a stylesheet, classes the product never uses, style attributes that position or paint) in the `.tsx`,
@@ -1049,10 +1226,18 @@ host; anything else sent there needs `allowReads`.
 
 **A fault of the canvas's own tools is reported, never repaired.** When a check, a gate or the capture refuses frames and
 one fix in the option's own code does not clear it, or the refusal itself says it is not because of the option's code
-(today's screen did not open, say), it is the tool's fault, not the design's: say so to the reviewer in
-one plain sentence (which frames, the refusal's own words), and go on with the round without those frames. Never edit,
+(today's screen did not open, say), it is the tool's fault, not the design's. The round does this itself: a frame the capture
+or the option check refuses for a reason that is not the option's code, and an option its page check refuses again by the
+same rule after its file changed, are left out of the round, which goes on and can pass; the left-out frames reach the
+reviewer's page as captured. The closing line names them with the refusal's words (`left out of this round, ...`): say so to
+the reviewer in one plain sentence (which frames, and that the check could not judge them). Never edit,
 rebuild, copy or reproduce the skill's tools or the canvas's in-page runtime, and never write a script or a browser session of
 your own to find out why.
+
+**After a round that fails, the reviewer's page keeps the last passed round.** Nothing of the failed round reaches it, and no
+note is marked worked by hand: `drain.mjs` refuses while the canvas's newest round failed, and a check that passes on the files
+on disk says on its last line that the page still shows the last passed round. Fix the round's lines and run the round again
+with the same `--drain <ids> --shown-on <id>:<frame>`; it marks the notes once it delivers.
 
 ### The loop after Hand Off
 
@@ -1110,8 +1295,8 @@ in an `explorations/` folder) keep their rounds; the parity check (`parity.mjs`)
 screen did. `references/declaration.md` has the rules.
 
 **Options built in another app.** When the options are built in another project (a prototype) and this canvas already shows
-the page they redesign, they go on this canvas beside its own screens, without being asked (and on any canvas the reviewer
-names). The prototype's check finds this canvas through the canvas list of the machine (every project whose canvas has been
+the page they redesign, they go on this canvas beside its own screens only after the reviewer's yes to it by name (`--ask-join <canvas>
+--join-project <this root>`, then `--join`). The prototype's check finds this canvas through the canvas list of the machine (every project whose canvas has been
 served) and this project's `appUrl`. Declare the exploration on this canvas with every option frame taken from that app:
 `app: "<a name in settings apps>"` and the option page's address there (`/design-canvas/explore/<slug>/<question>/<option>`,
 under that app's base path), each with its `original` on this canvas. That project's question map builds and checks the
@@ -1202,15 +1387,22 @@ System too? Say how long it takes and why it helps (new pages and options built 
 with building it as the recommended answer. The time is what `system-generate.mjs --estimate` prints; when it has measured
 nothing yet, say the run measures it, never a guessed time. On a yes, run snap with `--system-scope all`: in the same run when
 the answer came before it started, else in a snap of its own right after. An exploration whose options are assembled from
-many of the product's existing parts asks the same question in its step 2 message, never for a redesign with its own look;
+many of the product's existing parts asks the same question in its one early question (step 0), never for a redesign with its own look;
 on a yes it is built in the background (`snap.mjs --system-scope canvas --canvas <slug>`) while the directions are planned,
 and the exploration never waits for it. Nothing is asked when the project's Design System was built after its parts last
 changed, when the reviewer asked for one themselves (then only its scope, below), or on a web app drawn on the specimen
-page, where every snap builds it from the code. Without a yes or a request no snap or round builds one or waits on it, and
+page that has one, where every snap keeps it current from the code. Without a yes or a request no snap or round builds one or waits on it, and
 a project without one passes every check. A project that has one keeps it (its canvas, the Cleanup tab and the edit guard);
 a snap without `--system-scope` leaves it as last photographed, and so does a review round without `--system`.
 
-**A web app drawn on the specimen page (Next, and any web stack without its own specimen) builds it from its code, on every
+**It never delays a narrowed run's link.** A snap narrowed to some of one canvas's pages (`--canvas` with `--routes` or explorer
+flags), and any snap on a server already answering (`--reuse`, or `"captureFrom": "dev"`), does no Design System work before
+its link: the sets are written, photographed, checked and cleaned up after it, in one background job
+(`design-canvas/rounds/system-rest.json`, its log beside it), as is the rest of a Design System whose core went first. That job
+is the one heavy job on the app server: a capture, an exploration round or another snap stops it as it starts and starts it
+again when it ends, so it never runs beside them and never delays them; a job stopped that way takes its pictures again.
+
+**A web app drawn on the specimen page (Next, and any web stack without its own specimen) builds it from its code once asked, then on every
 snap.** `system-generate.mjs` (tool/code-system.mjs) inventories every component the code defines: each is a part (one sheet),
 a picture component (one row of the Icons and logos sheet), or left out with its exact reason in the plan and the manifest
 (`code.left`: a provider or boundary draws nothing of its own, a piece of one area's pages lives on its screens, a server-only
@@ -1350,8 +1542,8 @@ Read `references/traps.md` before debugging anything. The ones met first:
 - **A headless page never scrolls, so lazy images never load**: a correct layout with no photographs, every claim passing.
 - **Open lands on the route's default state**, because the pin is client-only. The fix is markup in
   `project/canvas-state-pin.tsx` (trap 17).
-- **A JS-driven animation cannot be frozen by a stylesheet**: freeze it in its end state when the URL carries the canvas
-  param.
+- **A JS-driven animation (a number counting up) settles by itself** before it is read and photographed; never add a line
+  to the app to stop it.
 - **A scroll-driven reveal photographs as a white band.**
 - **A canvas line committed without its marker breaks a clean checkout's build**: mark it `design-canvas:local` (trap 35).
 

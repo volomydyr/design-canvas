@@ -137,6 +137,38 @@ export function sameness(option, base) {
   return { share: best.kept / m, matched, blocks: n, run: { length: best.kept, first } };
 }
 
+/** How far apart two wordless marks may be drawn and still be one, in CSS px: their size, and their place within their part. */
+const MARK_SIZE_PX = 2;
+const MARK_AT_PX = 12;
+
+/**
+ * How much of a part's wordless drawing (`marks`, visual-world.mjs `readPage`: pictures, small painted shapes, controls with no
+ * words) an option draws as today: each mark matched once to a mark of the same kind, the same size, at the same place within
+ * its part (its place taken from the part's top left, `origin`), over the larger of the two counts. A part with no wordless
+ * marks on either side is drawn alike (1); one side with none and the other with some, not at all (0).
+ */
+export function marksSameness(option, base, { optionOrigin = { x: 0, y: 0 }, baseOrigin = { x: 0, y: 0 } } = {}) {
+  const most = Math.max(option.length, base.length);
+  if (most === 0) return 1;
+  const free = base.map(() => true);
+  let matched = 0;
+  for (const one of option) {
+    const at = base.findIndex(
+      (other, k) =>
+        free[k] &&
+        other.kind === one.kind &&
+        Math.abs(other.w - one.w) <= MARK_SIZE_PX &&
+        Math.abs(other.h - one.h) <= MARK_SIZE_PX &&
+        Math.abs(other.x - baseOrigin.x - (one.x - optionOrigin.x)) <= MARK_AT_PX &&
+        Math.abs(other.y - baseOrigin.y - (one.y - optionOrigin.y)) <= MARK_AT_PX,
+    );
+    if (at === -1) continue;
+    free[at] = false;
+    matched += 1;
+  }
+  return matched / most;
+}
+
 const percent = (share) => `${Math.round(share * 100)}%`;
 const words = (text) => {
   const clean = squeeze(text);
@@ -147,17 +179,22 @@ const words = (text) => {
  * The options of one screen judged against today's screen and against each other. `screen` is the screen's name as the reviewer
  * reads it, `today` today's blocks, `options` `[{ n, label, blocks }]` (n the option's number). `whole` says the options take the
  * whole screen: there an option mostly drawn as today is today's screen with small changes; in a part of a screen it changed
- * nothing. Returns `{ problems, scores }`: `problems` one line per frame, `scores` `[{ n, label, share, with }]` for the record.
+ * nothing; there, when `todayMarks` and each option's `marks` are given (with `origin`/`todayOrigin`, the part's top left), it
+ * changed nothing only when its wordless drawing is today's too (`marksSameness`). Returns `{ problems, scores }`: `problems` one
+ * line per frame, `scores` `[{ n, label, share, with, marks? }]` for the record.
  */
-export function samenessProblems({ screen, today, options, whole = true, limit = whole ? SAME_AS_TODAY : SAME_IN_PART, pairLimit = SAME_AS_EACH_OTHER }) {
+export function samenessProblems({ screen, today, todayMarks = null, todayOrigin = { x: 0, y: 0 }, options, whole = true, limit = whole ? SAME_AS_TODAY : SAME_IN_PART, pairLimit = SAME_AS_EACH_OTHER }) {
   const problems = [];
   const scores = [];
   const judged = options.filter((one) => one.blocks.length >= FEWEST_BLOCKS);
   if (today.length >= FEWEST_BLOCKS)
     for (const one of judged) {
       const found = sameness(one.blocks, today);
-      scores.push({ n: one.n, label: one.label, with: "today", share: found.share });
-      if (found.share < limit) continue;
+      /* In a part, its wordless drawing counts too: an option that moves only what carries no words (dots, thumbnails, arrows)
+         changed its part, though every word in it is today's. Judged only when both reads carry their marks. */
+      const drawn = !whole && Array.isArray(one.marks) && Array.isArray(todayMarks) ? marksSameness(one.marks, todayMarks, { optionOrigin: one.origin, baseOrigin: todayOrigin }) : null;
+      scores.push({ n: one.n, label: one.label, with: "today", share: found.share, ...(drawn === null ? {} : { marks: drawn }) });
+      if (found.share < limit || (drawn !== null && drawn < SAME_IN_PART)) continue;
       const from = found.run.first ? `, in one part from "${words(found.run.first)}"` : "";
       problems.push(
         whole

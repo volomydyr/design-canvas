@@ -5,15 +5,19 @@
  * runs on a device, and the one native capture every platform shares.
  *
  *   node <skill>/tool/capture-device.mjs --canvas <slug> [--only id,id | --all] [--settle 2500] [--device <udid|serial|avd>]
- *     [--platform ios|android] [--scheme <url scheme>] [--open]
+ *     [--platform ios|android] [--scheme <url scheme>] [--open] [--adopt]
  *
  * With no `--only`, every declared frame is photographed; `--all` says so explicitly, as snap.mjs passes it.
  *
  * `capture-sim.mjs` is this same tool under its older name, with the same flags. The device comes from the settings
  * (`simulator` for the iOS Simulator, `emulator` for the Android emulator; `--platform` picks one when both are set) and is
  * driven through the device layer (`tool/device/`); the app is reached through an app driver (`tool/drivers/`), the one the
- * settings or the platform name. Nothing here builds, installs or starts the app, and no phone is started: start the device and
- * the app first.
+ * settings or the platform name. Nothing here builds the app, and no phone of the person's is started: start the device and the
+ * app first. The run uses the simulator the settings name, else the booted one. Only when the settings ask for one
+ * (`"simulator": { "own": true }`) does the first run make the project's own iOS Simulator from the running iPhone that has the
+ * app, install the app on it, start it without a window and record it in the settings (`ensureOwnSimulator` in
+ * device/own-simulator.mjs). A simulator shut down under the run by something outside it is said in one line and started again,
+ * and the frame it was on is taken again (`phoneWatch`); one that does not start again within 90 s ends the run in one line.
  *
  * Every frame, in order:
  *
@@ -24,7 +28,9 @@
  *   2. Reached    its `steps`, run over the driver's tree (`device-steps.mjs`); refused before anything opens when a step cannot
  *                 run on a device (`css=`, `hover`, `scroll.to`).
  *   3. Settled    the driver's idle, at most the settle (`--settle`, else the settings', else 2500 ms); a tree that cannot be
- *                 read then (a screen that never settles) fails that frame alone.
+ *                 read then (a screen that never settles) fails that frame alone. A frame with press origins then reads the tree
+ *                 until two readings of their positions agree (`restingTree`, at most REST_CAP_MS), since the idle does not see an
+ *                 animation the native side runs, such as a sheet sliding in.
  *   4. Stable     the screen photographed until two pictures in a row are byte for byte the same (at most 5, 600 ms apart),
  *                 with the status bar fixed at 9:41 and full battery for the whole run and given back after.
  *   5. True       the declared claims read from the tree (`expect`, `expectMissing`, the canvas's `forbid`, `expectSelector` as
@@ -38,6 +44,12 @@
  *                 Open with. A driver that cannot say what drew what leaves the hand-drawn copies to the picture: each control
  *                 that does a Design System part's job and looks like none of its resting looks (`pictureCopies` in
  *                 device-look.mjs), once the Design System has been photographed.
+ *
+ * One pass: a frame the device explorer photographed while it stood on it (explore-device.mjs `--one-pass`), reached by a fresh open
+ * and the frame's own steps, is not opened again. Its staged picture, tree and facts (device/shutter.mjs) go through steps 5 and 6
+ * here as a picture this run took (`writeShot`), once every fact matches how this run would take it (`adoptable`) and its files
+ * are as they were when it was taken; anything refused is photographed as usual. A picture is adopted once, and only when the run
+ * says `--adopt` (snap does, right after the explorer that took it); without it every frame is photographed.
  *
  * The link driver (deep links, the capture this tool grew from) reads no tree: its frames are opened at their route and
  * photographed, and say so (`backend: "simulator"` on the iOS Simulator, `claimsVerified: false`, the claims as
@@ -53,36 +65,41 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { loadDismissals } from "./browser-guards.mjs";
+import { roundHoldLine } from "./questions.mjs";
 import { deviceFor, deviceKindOf, readyForRun, runCommand } from "./device/index.mjs";
+import { isPhoneDown, ownOrShared, PHONE_RECOVERIES, phoneWatch } from "./device/own-simulator.mjs";
 import { runDeviceSteps } from "./device-steps.mjs";
 import { openDriver } from "./drivers/index.mjs";
 import { adapterFor } from "./platforms/index.mjs";
 import { NO_LINK_BASE } from "./drivers/link.mjs";
-import { readTreeClaims, stateSignature, treeOrigins } from "./drivers/tree.mjs";
+import { isTagTarget, readTreeClaims, stateSignature, treeOrigins } from "./drivers/tree.mjs";
 import { filesReachedFrom, resolveSpecifier } from "./closure.mjs";
 import { jobOf } from "./components.mjs";
 import { decodePicture, pictureCopies } from "./device-look.mjs";
 import { screensFor } from "./dump-screens.mjs";
 import { OPTION_REGISTRY } from "./explore-map.mjs";
-import { globalInputs } from "./live-pass.mjs";
+import { deviceAddress, globalInputs, markRetaken } from "./live-pass.mjs";
 import { NETWORK_KINDS } from "./network.mjs";
 import { PINS_FILE, pinImports, pinKey, pinnedState, productStamp, sourceStamp } from "./pin-stamp.mjs";
 import { declStamp, fromOtherApp, pictureStamp } from "./recapture.mjs";
 import { coreFile, projectFrom } from "./project-root.mjs";
 import { keepPrevious } from "./previous-pictures.mjs";
+import { readPassed } from "./passed-state.mjs";
 import { drawnFromOtherApp, loadSettings, phoneAppContext, unknownApps } from "./project-settings.mjs";
 import { platformOf } from "./stack.mjs";
+import { savesKind } from "./explore-device.mjs";
 import { parseSteps } from "./steps.mjs";
 import { reportStep } from "./agent-status.mjs";
 import { readRun, recordRun } from "./capture-gates.mjs";
 import { isFlatPicture } from "./device/flat-picture.mjs";
+import { readDeviceHandOver, shootReached, stepsPress, takeFromHandOver, windowCheck } from "./device/shutter.mjs";
 import { nearestTexts } from "./drivers/tree.mjs";
 import { perFrame, readRoundTimes } from "./round-prints.mjs";
 import { toolCommand } from "./project-root.mjs";
 
-/** Two pictures in a row the same, at most this many shots this far apart: the web capture's rule (browser-guards.mjs). */
-export const STABLE_TRIES = 5;
-export const STABLE_GAP_MS = 600;
+/* The shutter the explorer shares (device/shutter.mjs), under the names this file always gave it. */
+export { LATE_WATCH_MS, lateChange, positionsOf, REST_CAP_MS, REST_GAP_MS, restingTree, STABLE_GAP_MS, STABLE_TRIES, stableShot, stepsPress, windowCheck } from "./device/shutter.mjs";
+
 /** The quarter-size copy in `small/`, drawn while the frame is small on screen. */
 export const SMALL_SCALE = 0.25;
 const NATIVE = new Set(["react-native", "ios", "android", "flutter"]);
@@ -154,21 +171,24 @@ function pictureWriter(env) {
   return write;
 }
 
-/** The screen photographed until two pictures in a row are the same: `{ ok, bytes, size, stable, tries }`, the last picture in `file`. */
-export async function stableShot(device, file, clock) {
-  let previous = null;
-  for (let tries = 1; ; tries += 1) {
-    const shot = await device.screenshot(file);
-    if (!shot.ok || !existsSync(file)) return { ok: false, why: shot.why ?? "the screenshot did not appear" };
-    const bytes = readFileSync(file);
-    const size = { w: shot.w, h: shot.h };
-    /* A phone with two screens (a foldable) says which one the picture is of and how it is folded. */
-    const where = { ...(shot.fold ? { fold: shot.fold } : {}), ...(shot.screen ? { screen: shot.screen } : {}) };
-    if (previous && Buffer.compare(previous, bytes) === 0) return { ok: true, bytes, size, stable: true, tries, ...where };
-    previous = bytes;
-    if (tries >= STABLE_TRIES) return { ok: true, bytes, size, stable: false, tries, ...where };
-    await clock.sleep(STABLE_GAP_MS);
+/**
+ * The apps a project's own simulator needs installed: the project's app (its settings' id, else the one a React Native project
+ * runs as) and every other phone app the canvas photographs beside it.
+ */
+export async function ownAppIds({ root, settings, platform }) {
+  const ids = [settings?.simulator?.bundleId ?? settings?.simulator?.app ?? null];
+  if (!ids[0] && platform === "react-native") {
+    const { runtimeOf } = await import("./platforms/react-native.mjs");
+    ids[0] = (() => {
+      try {
+        return runtimeOf({ root, settings, platform: "ios" })?.appId ?? null;
+      } catch {
+        return null;
+      }
+    })();
   }
+  for (const app of Object.values(settings?.phoneApps ?? {})) ids.push(app?.simulator?.bundleId ?? null);
+  return ids.filter(Boolean);
 }
 
 /**
@@ -287,28 +307,16 @@ export function networkOf(canvasList, screenList) {
   return [...byKey.values()];
 }
 
-/** How long a frame whose steps left the app's tree as it was is watched for a system surface that comes up late, and how often. */
-export const LATE_WATCH_MS = 6000;
-const LATE_GAP_MS = 500;
-
 /**
- * Whether the phone's picture moves away from `bytes` within LATE_WATCH_MS: a system surface coming up after the steps (on a busy
- * simulator the share sheet came up up to five seconds after the frame's settled picture). Each look overwrites `file`.
+ * Whether a frame's steps press a control that saves data (`savesKind` in explore-device.mjs, read from the step's name or test id):
+ * the explorer pressed it only where the app's data could be put back, or because it was named in --press.
  */
-export async function lateChange(device, file, bytes, clock) {
-  const start = clock.now();
-  const until = start + LATE_WATCH_MS;
-  while (clock.now() < until) {
-    await clock.sleep(LATE_GAP_MS);
-    const shot = await device.screenshot(file);
-    if (!shot?.ok || !existsSync(file)) return false;
-    if (Buffer.compare(readFileSync(file), bytes) !== 0) return { after: clock.now() - start };
-  }
-  return false;
-}
-
-/** Whether a frame's steps press anything that could raise a system surface: a click, a key, a welcome closed by a click. */
-export const stepsPress = (steps = []) => steps.some((step) => "click" in step || "press" in step || "closeWelcome" in step);
+export const stepsSave = (steps = []) =>
+  steps.some((step) => {
+    const name = typeof step?.click === "string" ? step.click : null;
+    if (!name) return false;
+    return Boolean(savesKind(isTagTarget(name) ? { role: "button", label: "", tag: name.replace(/^tag=/, "") } : { role: "button", label: name, tag: null }));
+  });
 
 /* ------------------------------------------------------------------ the picture against the tree */
 
@@ -330,19 +338,6 @@ export function pictureCheck(notes) {
       return null;
     }
     return coveredBy({ words: picture.words, tree, claims, screen });
-  };
-}
-
-/**
- * Android's check that the app is the window in front when a frame is photographed (`windowOutside` in the device layer): another
- * app's window (a share sheet, the photo picker, a permission dialog, a browser) is never written as the frame.
- */
-export function windowCheck(device, appId) {
-  return async () => {
-    if (!appId) return null;
-    const { windowOutside } = await import("./device/android-emulator.mjs");
-    const why = windowOutside(await device.focused(), appId);
-    return why ? { why, hidden: [], prompt: null } : null;
   };
 }
 
@@ -451,6 +446,32 @@ export function phoneDue({ frames, shots = [], shotsDir, root, changedAt = 0, re
   return { due, owed, untraced: untraced.filter((id) => !taken.has(id)) };
 }
 
+/* ------------------------------------------------------------------ the explorer's pictures */
+
+/**
+ * Why a picture the device explorer staged (`record`, device/shutter.mjs) is not this frame's as this run would take it, or null
+ * when the capture may judge it as its own: the frame of the project's own app, opened at the same address with no network rules
+ * and reached by the same steps, on the same phone with the same settle, its tree read, its press origins measured on a screen at
+ * rest, and, where the capture would watch the phone after steps that left the tree as it opened (`stepsPress`), watched too.
+ */
+export function adoptable(screen, record, { phone, settleMs, rules = [], watching = false, platform = null } = {}) {
+  if (!record || typeof record !== "object") return "no picture";
+  if (screen.app) return "a frame of another app";
+  if (record.platform && platform && record.platform !== platform) return "another platform";
+  if (rules.length > 0) return "a frame with network rules";
+  if (record.address !== (screen.url ?? screen.route)) return "another address";
+  const steps = screen.steps ?? [];
+  if (JSON.stringify(record.steps ?? null) !== JSON.stringify(steps)) return "other steps";
+  if (record.device !== phone?.name || (record.deviceId && phone?.id && record.deviceId !== phone.id)) return "another phone";
+  if (record.settleMs !== settleMs) return "another settle";
+  if (!record.tree || !record.taken?.size) return "no tree or picture size";
+  if (screen.origins?.length && record.rested !== true) return "its origins were not measured on a screen at rest";
+  if (steps.length > 0 && typeof record.openedSignature !== "string") return "the screen it opened on was not read";
+  const watched = watching && stepsPress(steps) && record.openedSignature === stateSignature(record.tree);
+  if (watched && record.lateWatch !== true) return "the phone was not watched after its steps";
+  return null;
+}
+
 /* ------------------------------------------------------------------ the run */
 
 /**
@@ -479,10 +500,23 @@ export async function captureDevice(options = {}) {
   const recovered = [];
   const done = (extra = {}) => ({ written, failures, notes, entries, stopped: false, ...extra });
   const stop = (line) => ({ written, failures: [line], notes, entries, stopped: true });
+  /* A question that changes the result stops the round before anything is captured, until it is answered (questions.mjs). */
+  const hold = roundHoldLine(canvasDir, slug);
+  if (hold) return stop(hold);
 
-  const settings = options.settings ?? loadSettings(canvasDir, who);
+  let settings = options.settings ?? loadSettings(canvasDir, who);
   const platform = options.platform ?? platformOf(root)?.platform ?? null;
-  const device = options.device ?? deviceFor(settings, options.deviceKind ?? platform, { env, ...deviceOptions });
+  let device = options.device ?? deviceFor(settings, options.deviceKind ?? platform, { env, ...deviceOptions });
+  /* A run whose settings ask for a simulator of the project's own (`simulator.own`) photographs that one, made the first time
+     (`ensureOwnSimulator`); any other run uses the simulator the settings name, else the booted one. */
+  if (!options.device && !options.driver) {
+    const own = await ownOrShared({ root, canvasDir, settings, device, appIds: await ownAppIds({ root, settings, platform }) });
+    if (own.line) log(`[${who}] ${own.line}`);
+    if (own.settings) {
+      settings = own.settings;
+      device = deviceFor(settings, options.deviceKind ?? platform, { env, ...deviceOptions });
+    }
+  }
   const android = device.platform === "android";
   const conf = (android ? settings.emulator : settings.simulator) ?? null;
 
@@ -544,6 +578,14 @@ export async function captureDevice(options = {}) {
   }
   const phone = ready.device;
   log(`[${who}] using: ${phone.name} (${phone.id}) in ${device.label ?? "the device"}`);
+  /* The phone watched for a shutdown from outside the run (`phoneWatch`): on the iOS Simulator only, where simctl tells it. */
+  const watch =
+    options.phoneWatch !== undefined
+      ? options.phoneWatch
+      : device.platform === "ios" && typeof device.list === "function" && typeof device.simctl === "function"
+        ? phoneWatch({ device, phone, log: (line) => log(`[${who}] ${line}`) })
+        : null;
+  if (watch) driver = watch.guard(driver);
 
   let declared;
   try {
@@ -641,6 +683,24 @@ export async function captureDevice(options = {}) {
   /* The status bar's clock and battery would make two runs of an unchanged screen differ. */
   const quieted = typeof device.quietStatusBar === "function" ? await device.quietStatusBar() : { ok: false, why: "this device cannot fix its status bar" };
   if (!quieted.ok) notes.push(`the status bar could not be fixed at 9:41 (${quieted.why}): a clock that moves can make two pictures of a still screen differ`);
+
+  /* Frames whose steps press a control that saves data: the app's data is copied aside first and put back after each of them and
+     at the end, so what one saved never shows on the frames after it nor in the Open check. Only the project's own app. */
+  const savingFrames = new Set(screens.filter((one) => !one.app && stepsSave(one.steps ?? [])).map((one) => one.id));
+  const ownAppId = driver.runtime?.appId ?? driver.appId ?? conf?.bundleId ?? conf?.app ?? conf?.appId ?? null;
+  const dataKept =
+    savingFrames.size === 0
+      ? { ok: false, needed: false }
+      : ownAppId && typeof device.dataSnapshot === "function"
+        ? await Promise.resolve(device.dataSnapshot(ownAppId)).catch((error) => ({ ok: false, why: String(error?.message ?? error) }))
+        : { ok: false, why: ownAppId ? "this device cannot copy an app's data" : "the app's id is not known" };
+  if (savingFrames.size > 0 && !dataKept.ok)
+    notes.push(`${savingFrames.size} frame(s) press a control that saves data and the app's data could not be copied aside (${dataKept.why ?? "no answer"}), so the frames after them may show what it saved`);
+  const putBack = async (id) => {
+    const done = await Promise.resolve(device.dataRestore()).catch((error) => ({ ok: false, why: String(error?.message ?? error) }));
+    if (!done?.ok) notes.push(`${id ? `${id}: ` : ""}the app's data could not be put back (${done?.why ?? "no answer"})${dataKept.copy ? `; a copy is kept at ${dataKept.copy}` : ""}`);
+    return Boolean(done?.ok);
+  };
 
   try {
     try {
@@ -811,71 +871,47 @@ export async function captureDevice(options = {}) {
           return;
         }
       }
-      await driver.idle({ ms: settleMs });
-      /* A tree that cannot be read (a screen that never settles, an app that left) is this frame's failure, never the run's. */
-      let tree = null;
-      stage.now = "reading the app's tree";
-      if (!deepLinksOnly) {
-        try {
-          tree = await driver.tree();
-        } catch (error) {
-          failures.push(`${id}: the app's tree could not be read (${String(error?.message ?? error).split("\n")[0]})`);
-          return;
-        }
-      }
-      /* The app's own error screen (a page that crashed) is never written as the frame. */
-      if (tree?.appError) {
-        failures.push(`${id}: ${tree.appError}`);
-        return;
-      }
-      if (!deepLinksOnly && !tree) notes.push(`${id}: the ${driver.name} driver read no tree, so its claims were not checked`);
-
-      /* Words a claim names that the tree does not hold yet (a list still filling, a screen still settling): the tree is read once
-         more after the settle, before the picture, so a frame is judged on the screen as it rests. */
-      if (tree && (screen.expect?.length ?? 0) > 0) {
-        const first = readTreeClaims(tree, { claims: screen.expect });
-        if (!screen.expect.every((claim) => first.seen.has(claim) || first.covered.has(claim))) {
-          await driver.idle({ ms: settleMs });
-          const again = await driver.tree().catch(() => null);
-          if (again && !again.appError) tree = again;
-        }
-      }
-
       const raw = path.join(work, `${id}.png`);
-      stage.now = "taking its picture";
-      let taken = await stableShot(device, raw, clock);
-      if (!taken.ok) {
-        failures.push(`${id}: screenshot failed${taken.why ? ` (${taken.why})` : ""}`);
+      const shot = await shootReached({
+        driver,
+        device,
+        id,
+        steps,
+        expect: screen.expect ?? [],
+        restSpecs: screen.origins?.length ? screen.origins.map((one) => one.origin) : null,
+        openedSignature,
+        lateWatch: Boolean(screenCheck),
+        settleMs,
+        clock,
+        raw,
+        earlier: path.join(shotsDir, `${id}.webp`),
+        deepLinksOnly,
+        isFlat,
+        stage,
+      });
+      notes.push(...shot.notes);
+      if (!shot.ok) {
+        failures.push(`${id}: ${shot.why}`);
         return;
       }
-      /* A picture of one flat color (the app reloading, or not drawn yet) is never written as the frame while the frame claims
-         words or its previous picture is not flat: taken once more after the app settles, then the frame fails by name. */
-      if (await isFlat(taken.bytes ?? readFileSync(raw))) {
-        const earlier = path.join(shotsDir, `${id}.webp`);
-        const matters = (!deepLinksOnly && (screen.expect?.length ?? 0) > 0) || (existsSync(earlier) && !(await isFlat(readFileSync(earlier))));
-        if (matters) {
-          await driver.idle({ ms: settleMs });
-          const again = await stableShot(device, raw, clock);
-          if (!again.ok || (await isFlat(again.bytes ?? readFileSync(raw)))) {
-            failures.push(`${id}: the picture came out one flat color (the app was reloading or had not drawn yet), and again after it settled, so the previous picture was kept`);
-            return;
-          }
-          taken = again;
-        }
-      }
-      /* Steps that changed nothing in the app's tree may have opened a system surface that comes up seconds later (a share sheet, a
-         picker): the phone is watched for a while, and a picture that changes is taken again once still, so the check below reads
-         what came up instead of letting it cover the frames after this one. */
-      let raised = null;
-      if (screenCheck && openedSignature !== null && stepsPress(steps) && tree && stateSignature(tree) === openedSignature) {
-        const watched = await lateChange(device, raw, taken.bytes, clock);
-        raised = watched || null;
-        if (watched) {
-          const again = await stableShot(device, raw, clock);
-          if (again.ok) taken = again;
-          else writeFileSync(raw, taken.bytes);
-        } else writeFileSync(raw, taken.bytes);
-      }
+      return writeShot(at, token, screen, use, shot, { raw, stamp });
+    };
+
+    /**
+     * A frame's picture judged and written (`shot`, from `shootReached`, its picture in `raw`): its claims read from the tree, the
+     * check that nothing outside the app covers it, its fold and stillness, what it drew, then the WebP pictures and the manifest
+     * entry. `adopting` judges a picture the explorer took (`adoptable`): any refusal leaves the frame to be photographed here, with
+     * no failure, note or restart, and nothing is written unless every check passes. Returns "stop" when the run must stop,
+     * "reshoot" for an adopted picture refused, else nothing.
+     */
+    const writeShot = async (at, token, screen, use, shot, { raw, stamp, adopting = false }) => {
+      const { driver, deepLinksOnly } = use;
+      const id = screen.id;
+      const { tree, raised, stillMoving } = shot;
+      const taken = shot.taken;
+      /* An adopted picture's lines are said only once it is written. */
+      const said = [];
+      const say = adopting ? (line) => said.push(line) : (line) => notes.push(line);
       const { w, h } = sizeOf(taken.size, screen);
 
       /* What the frame claims, read from the tree: words on the open surface, words that must be absent, the canvas's forbidden
@@ -893,14 +929,16 @@ export async function captureDevice(options = {}) {
         if (screen.origins?.length) {
           const measured = treeOrigins(tree, screen.origins, { frame: { w, h }, belowAllowed: true });
           origins = measured.origins;
-          claims.push(...measured.misses);
+          const moving = stillMoving === null ? "" : ` (its positions were still changing after ${(stillMoving / 1000).toFixed(1)} s)`;
+          claims.push(...measured.misses.map((one) => ({ ...one, claim: `${one.claim}${moving}` })));
           /* A phone photographs its first screen: a press found below it keeps its arrow, drawn from the frame. */
           for (const one of measured.below)
-            notes.push(`${id}: origin "${one.origin}" (edge to ${one.to}) sits below the phone's first screen (at y ${one.y} on a ${one.frame.w}x${one.frame.h} screen), so its arrow starts at the frame`);
+            say(`${id}: origin "${one.origin}" (edge to ${one.to}) sits below the phone's first screen (at y ${one.y} on a ${one.frame.w}x${one.frame.h} screen), so its arrow starts at the frame`);
         }
       }
       const missed = (claims ?? []).filter((one) => !one.met);
       if (missed.length > 0) {
+        if (adopting) return "reshoot";
         const expected = new Set(screen.expect ?? []);
         const said = missed.map((one) => {
           if (!expected.has(one.claim)) return `not met: ${one.claim}`;
@@ -916,7 +954,15 @@ export async function captureDevice(options = {}) {
       if ((screenCheck || tree?.outside) && tree) {
         const held = (claims ?? []).filter((one) => one.met && (screen.expect ?? []).includes(one.claim)).map((one) => one.claim);
         /* A driver that knows the app is not in front, or that another app's window is over it, says so on the tree. */
-        const over = typeof tree.outside === "string" && tree.outside ? { why: tree.outside, hidden: [], prompt: null } : await screenCheck(raw, tree, held, { w, h });
+        /* A check that reads the phone as it is now (Android's window in front) gives the answer it gave when the explorer took the
+           picture; a picture's own check reads the picture. */
+        const over =
+          typeof tree.outside === "string" && tree.outside
+            ? { why: tree.outside, hidden: [], prompt: null }
+            : adopting && screenCheck?.live
+              ? (shot.cover ?? null)
+              : await screenCheck(raw, tree, held, { w, h });
+        if (over && adopting) return "reshoot";
         if (over) {
           const appId = screen.app ? phoneAppContext(settings, screen.app, root)?.settings.simulator.bundleId : (driver.runtime?.appId ?? driver.appId ?? conf?.bundleId ?? conf?.app ?? null);
           if (appId && typeof device.terminate === "function") await device.terminate(appId);
@@ -949,20 +995,24 @@ export async function captureDevice(options = {}) {
         }
       }
       if (screen.fold && taken.fold && taken.fold !== screen.fold) {
+        if (adopting) return "reshoot";
         failures.push(`${id}: the phone was ${taken.fold} when it was photographed, and this frame is for the ${screen.fold} phone: leave the phone as it is until the run ends`);
         return;
       }
+      if (!taken.stable && !screen.animated && adopting) return "reshoot";
       if (!taken.stable && !screen.animated) failures.push(`${id}: never captured the same picture twice, so it is still moving`);
 
-      let drawn = null;
-      if (tree && typeof driver.drew === "function") {
+      /* What the app said it drew, asked while it showed the frame: an adopted picture carries the answer the explorer was given. */
+      let drawn = adopting ? (shot.drawn ?? null) : null;
+      if (adopting && shot.drewError) say(`${id}: the parts it drew could not be read (${shot.drewError})`);
+      else if (tree && typeof driver.drew === "function") {
         try {
           if (names === undefined) names = options.partNames !== undefined ? options.partNames : await partNamesOf({ root, canvasDir, settings });
           drawn = await driver.drew({ ...(names ? { names } : {}), ...(scale.ok && scale.scale > 0 ? { scale: scale.scale } : {}) });
           /* The app names what it drew; its files are recorded with it, so a later round knows which edits retake the frame. */
           if (drawn?.drew) withDrawnFiles(drawn.drew, names?.fileOf);
         } catch (error) {
-          notes.push(`${id}: the parts it drew could not be read (${String(error?.message ?? error).split("\n")[0]})`);
+          say(`${id}: the parts it drew could not be read (${String(error?.message ?? error).split("\n")[0]})`);
         }
       }
 
@@ -974,7 +1024,7 @@ export async function captureDevice(options = {}) {
           const pixelsPerPoint = scale.ok && scale.scale > 0 ? scale.scale : taken.size.w / w;
           pictured = pictureCopies({ tree, image, scale: pixelsPerPoint, parts: looks });
         } catch (error) {
-          notes.push(`${id}: its hand-drawn copies could not be read from the picture (${String(error?.message ?? error).split("\n")[0]})`);
+          say(`${id}: its hand-drawn copies could not be read from the picture (${String(error?.message ?? error).split("\n")[0]})`);
         }
       }
 
@@ -986,14 +1036,16 @@ export async function captureDevice(options = {}) {
       try {
         await writePictures(raw, path.join(shotsDir, file), path.join(shotsDir, "small", file), taken.size);
       } catch (error) {
+        if (adopting) return "reshoot";
         failures.push(`${id}: the picture could not be written as WebP (${String(error?.message ?? error).split("\n")[0]})`);
         return;
       }
-      rmSync(raw, { force: true });
+      if (!adopting) rmSync(raw, { force: true });
       rmSync(path.join(shotsDir, `${id}.png`), { force: true });
       const bytes = readFileSync(path.join(shotsDir, file));
-      /* A frame that leaves a screen open that later links would land inside: the app starts again before the next one. */
-      if (screen.relaunchAfter) {
+      /* A frame that leaves a screen open that later links would land inside: the app starts again before the next one. An adopted
+         picture opened nothing here. */
+      if (screen.relaunchAfter && !adopting) {
         if (deepLinksOnly && !driver.appId) failures.push(`${id}: relaunchAfter needs "bundleId" in the simulator settings (the app to start again)`);
         else {
           freshNext = true;
@@ -1033,20 +1085,59 @@ export async function captureDevice(options = {}) {
         ...(tree ? { signature: stateSignature(tree) } : {}),
         stamp,
       };
+      notes.push(...said);
       entries.push(entry);
       written.push(id);
       replaced.set(id, { before: replacedPicture, after: bytes, size: { w, h } });
       log(`  ${id} -> ${file}`);
     };
 
+    /* One pass: a picture the explorer took of this very frame (explore-device.mjs `--one-pass`, staged under rounds/explored/) is
+       judged and written here as a picture this run took (`writeShot`), instead of opening the frame again; a picture the judge
+       refuses, or one taken otherwise than this run would take it (`adoptable`), leaves the frame to be photographed below. */
+    if (options.adopt === true && !deepLinksOnly) {
+      const handed = options.handOver ?? readDeviceHandOver(canvasDir);
+      const taken = new Map();
+      for (const screen of [...queue]) {
+        const one = handed.get(screen.id);
+        if (!one) continue;
+        const rules = networkOf(declared.network, screen.network);
+        if (adoptable(screen, one.record, { phone, settleMs, rules, watching: Boolean(screenCheck), platform: device.platform }) !== null) continue;
+        /* The frame's files as they are now against the files as they were when the explorer took it. */
+        const stamp = deviceStamp(screen, { root, declaration: declared, settings });
+        if (JSON.stringify(one.record.sources ?? null) !== JSON.stringify(stamp.sources)) continue;
+        const bytes = readFileSync(one.picture);
+        if (await isFlat(bytes)) continue;
+        const raw = path.join(work, `${screen.id}.png`);
+        writeFileSync(raw, bytes);
+        const { record } = one;
+        const shot = { ok: true, tree: record.tree, taken: record.taken, raised: record.raised ?? null, stillMoving: record.stillMoving ?? null, drawn: record.drawn ?? null, drewError: record.drewError ?? null, cover: record.cover ?? null, notes: [] };
+        const outcome = await writeShot(queue.indexOf(screen), { dropped: false }, screen, own, shot, { raw, stamp, adopting: true });
+        rmSync(raw, { force: true });
+        if (outcome === "reshoot") continue;
+        taken.set(screen.id, one);
+        queue.splice(queue.indexOf(screen), 1);
+      }
+      if (taken.size > 0) {
+        takeFromHandOver(canvasDir, taken);
+        log(`adopted ${taken.size} picture(s) the explorer took of these very frames (same address, steps, phone and stamp); ${queue.length} to photograph`);
+      }
+    }
+
+    /* How many times the phone was started again after a shutdown from outside the run. */
+    let phoneBacks = 0;
     for (let at = 0; at < queue.length; at += 1) {
       const screen = queue[at];
       const token = { dropped: false };
       stage.now = "starting";
       const allowed = (options.frameLimitMs ?? FRAME_LIMIT_MS) + (screen.steps ?? []).reduce((sum, step) => sum + ("waitFor" in step ? (step.seconds ?? 10) * 1000 : 0), 0);
       let timer = null;
+      const failedBefore = failures.length;
       const outcome = await Promise.race([
-        takeFrame(at, token),
+        takeFrame(at, token).catch((error) => {
+          if (isPhoneDown(error)) return PHONE_DOWN;
+          throw error;
+        }),
         new Promise((resolve) => {
           timer = setTimeout(() => resolve(TIMED_OUT), allowed);
           timer.unref?.();
@@ -1054,6 +1145,42 @@ export async function captureDevice(options = {}) {
       ]);
       clearTimeout(timer);
       if (outcome === "stop") break;
+      /* The phone shut down under the frame by something outside the run: what the frame failed with is not its own, so it is
+         dropped, the phone started again and the same frame taken again on a fresh app. */
+      if (watch && (outcome === PHONE_DOWN || watch.down || ((outcome === TIMED_OUT || failures.length > failedBefore) && (await watch.isDown())))) {
+        token.dropped = true;
+        failures.splice(failedBefore);
+        const where = `the frame ${screen.id}`;
+        const back =
+          phoneBacks < PHONE_RECOVERIES
+            ? await watch.recover(where)
+            : { ok: false, line: `the phone ${watch.name} (${watch.id}) was shut down by something outside this run ${phoneBacks + 1} times, so the run stopped at ${where}` };
+        let prepared = back.ok;
+        if (back.ok) {
+          phoneBacks += 1;
+          await Promise.resolve(own.driver.close?.()).catch(() => {});
+          prepared = await Promise.resolve()
+            .then(() => own.driver.prepare())
+            .then(
+              () => true,
+              () => false,
+            );
+          if (quieted.ok) await Promise.resolve(device.quietStatusBar()).catch(() => null);
+        }
+        if (prepared) {
+          freshNext = true;
+          relaunchNext = false;
+          inFront = undefined;
+          last = null;
+          at -= 1;
+          continue;
+        }
+        const line = back.ok ? `the phone ${watch.name} started again after a shutdown from outside this run, but the app could not be prepared on it, so the run stopped at ${where}` : back.line;
+        const left = queue.slice(at).map((one) => one.id).filter((one, n, all) => all.indexOf(one) === n && !written.includes(one));
+        for (const one of left) whyOf.set(one, `not taken: ${line}`);
+        failures.push(`stopped: ${line}; the ${left.length} frame(s) left (${left.join(", ")}) were not taken`);
+        break;
+      }
       if (outcome === TIMED_OUT) {
         token.dropped = true;
         failures.push(`${screen.id}: it took longer than ${Math.round(allowed / 1000)} s (${stage.now}), so it was stopped and the previous picture was kept; the run went on`);
@@ -1062,9 +1189,17 @@ export async function captureDevice(options = {}) {
         if (appId && typeof device.terminate === "function") await device.terminate(appId).catch(() => undefined);
         freshNext = true;
       }
+      /* What the frame's press saved is put back before the next frame (the device layer stops the app for it). */
+      if (dataKept.ok && savingFrames.has(screen.id)) {
+        await putBack(screen.id);
+        freshNext = true;
+      }
     }
   } finally {
     await driver.close();
+    if (dataKept.ok) {
+      if ((await putBack(null)) && dataKept.copy) rmSync(dataKept.copy, { recursive: true, force: true });
+    }
     for (const one of appDrivers.values()) if (one.ok) await Promise.resolve(one.driver.close?.()).catch(() => {});
     await writePictures.close?.();
     rmSync(work, { recursive: true, force: true });
@@ -1084,6 +1219,20 @@ export async function captureDevice(options = {}) {
     const temporary = `${manifestPath}.${process.pid}`;
     writeFileSync(temporary, `${JSON.stringify(now, null, 2)}\n`, "utf8");
     renameSync(temporary, manifestPath);
+  }
+
+  /* Where and when each frame read from the app's tree was photographed, and the Open it was taken with (`markRetaken`): the
+     check's Open pass takes this visit as the frame's proof (`deviceCapturedProofs` in live-pass.mjs) instead of opening it once
+     more. A list that cannot be written costs the next check a visit per frame, never this capture. */
+  try {
+    const proved = new Set(entries.filter((one) => one.claimsVerified === true && one.signature).map((one) => one.screenId));
+    const own = declared.screens.filter((one) => proved.has(one.id) && !one.app);
+    if (own.length > 0) {
+      const address = deviceAddress({ backend: android ? "android-emulator" : "ios-simulator", app: conf?.app ?? conf?.bundleId ?? conf?.appId ?? null });
+      markRetaken(canvasDir, slug, own, declared, { address, at: new Date().toISOString() });
+    }
+  } catch (error) {
+    notes.push(`the frames' Open record could not be written (${String(error?.message ?? error).split("\n")[0]}): the check opens them on the phone instead`);
   }
 
   /* The earlier pictures, for the canvas's hold to see before. A device's screenshots differ from one shot to the next (the
@@ -1120,6 +1269,7 @@ export async function captureDevice(options = {}) {
       comments: review.comments ?? [],
       declared: new Set(declared.screens.map((one) => one.id)),
       viewedAt: review.viewedAt ?? null,
+      passed: readPassed(canvasDir, slug),
     });
   } catch (error) {
     notes.push(`the earlier pictures for hold to see before could not be kept (${String(error?.message ?? error).split("\n")[0]})`);
@@ -1277,6 +1427,7 @@ export function retakeLine(frames, measured = null) {
 /** The longest a frame may take before it fails by name and the run goes on: this, plus the seconds its own waitFor steps allow. */
 export const FRAME_LIMIT_MS = 90_000;
 const TIMED_OUT = Symbol("timed out");
+const PHONE_DOWN = Symbol("phone down");
 
 /** A count of seconds in words: "40 s", "3 min 20 s". */
 const inWords = (seconds) => (seconds >= 60 ? `${Math.floor(seconds / 60)} min${seconds % 60 ? ` ${seconds % 60} s` : ""}` : `${seconds} s`);
@@ -1324,7 +1475,7 @@ export async function main(argv = process.argv.slice(2), { who = "capture-device
       : loaded;
   const settle = argOf("settle");
 
-  const result = await captureDevice({ root, canvasDir, slug, only, settings, platform, deviceKind, settleMs: settle === undefined ? undefined : Number(settle), who });
+  const result = await captureDevice({ root, canvasDir, slug, only, settings, platform, deviceKind, settleMs: settle === undefined ? undefined : Number(settle), who, adopt: has("adopt") });
   if (result.stopped) {
     console.error(result.failures.join("\n"));
     return 1;

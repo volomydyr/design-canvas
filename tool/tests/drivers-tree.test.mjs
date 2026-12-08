@@ -360,3 +360,15 @@ test("the driver for a platform comes from the device key in settings, else the 
   assert.equal(driverNameOf({ platform: "ios", driver: "fake" }), "fake");
   assert.throws(() => driverNameOf({ platform: "web" }), /a web app has no app driver: the browser is its driver/);
 });
+
+test("a target's words meet a node whose label adds an emoji or symbol around them, the exact label first; long names are cut in the failure line", () => {
+  const node = (id, label) => ({ id, role: "button", label, box: { x: 0, y: 0, w: 100, h: 44 }, actions: ["tap"], enabled: true, surface: null });
+  const rows = { route: "/", surfaces: [], nodes: [node("g", "🛒 Groceries and household"), node("s1", "💾 Save"), node("s2", "Save"), node("c", "Coffee ›"), node("i", "Incomes")] };
+  assert.equal(findTarget(rows, { name: "Groceries and household", kind: "control" }).node.id, "g");
+  assert.equal(findTarget(rows, { name: "Save", kind: "control" }).node.id, "s2", "the exact label is preferred");
+  assert.equal(findTarget(rows, { name: "Coffee", kind: "control" }).node.id, "c", "a symbol after the words");
+  assert.equal(findTarget(rows, { name: "Income", kind: "control" }).error.kind, "missing", "a longer word is another name");
+  const long = { route: "/", surfaces: [], nodes: [node("l", "Groceries and household $10 $5 left this week of $300 this month")] };
+  const missing = findTarget(long, { name: "Rent", kind: "control" });
+  assert.equal(missing.error.message, 'no visible control named "Rent". What is showing: "Groceries and household $10 $5 left this week of $...". Matches: 0 in the tree', "a long name is cut, not dropped");
+});

@@ -25,6 +25,10 @@
  *              visual-delta.mjs: scattered specks, never a run or a patch, `NOISE`) is no change, and any real edit is: the report
  *              calls a screen identical, and a Design System cell keeps its picture and hash (`steadyCells`), so neither keeps an
  *              earlier picture, offers the hold or waits as changed. A card's earlier cells kept for noise alone are dropped.
+ *   shown      only a picture the reviewer could have seen becomes an earlier picture: one of the canvas's last passed round
+ *              (`passed`, the record passed-state.mjs serves the reviewer's page from). A picture of a round that was refused,
+ *              stopped or is still under way, or a retake inside the round, never reached the canvas, so replacing it keeps no
+ *              earlier picture; a record it was chained to moves on as for any unseen picture.
  *   first visit nothing is kept before the reviewer first opened the canvas (`viewedAt` in its review file, passed in by the
  *              capture): a picture taken while the canvas was still being built was never seen, so it is no "before", and a
  *              record kept before that visit is dropped, as the change marks start at zero on the first visit.
@@ -84,11 +88,25 @@ export function stillUnseen({ id, waiting = {}, comments = [], replacedHash, ret
  * earlier picture and moves it on to the new current one (the same look in new bytes, or a picture the reviewer never saw),
  * `none` leaves the record as it is.
  */
-export function nextPrevious({ record, replacedHash, changed, unseen }) {
+export function nextPrevious({ record, replacedHash, changed, unseen, shown = true }) {
   const chained = Boolean(record) && record.current === replacedHash;
   if (!changed) return chained ? "repoint" : "none";
-  if (chained && unseen) return "repoint";
+  if (chained && (unseen || !shown)) return "repoint";
+  /* A picture the reviewer was never shown is no "before". */
+  if (!shown) return "none";
   return "set";
+}
+
+/**
+ * Whether a picture's bytes were part of the canvas's last passed round, which is what the reviewer's page shows (`passed`: the
+ * record `readPassed` in passed-state.mjs returns, null when the canvas never passed). The record names each file by a prefix of
+ * the sha256 of its bytes.
+ */
+export function passedPicture(passed, bytes) {
+  const hashes = Object.values(passed?.files ?? {}).filter((one) => typeof one === "string" && one.length > 0);
+  if (hashes.length === 0 || !bytes) return false;
+  const full = createHash("sha256").update(bytes).digest("hex");
+  return hashes.some((one) => full.startsWith(one));
 }
 
 /**
@@ -97,11 +115,12 @@ export function nextPrevious({ record, replacedHash, changed, unseen }) {
  * `areas`, `sinceFirstAttempt`), empty when the report did not run; `was` the manifest entries the run started from, by id, for the
  * earlier picture's size; `waiting` and `comments` the review file as the run found it; `declared` the frame ids the canvas still
  * has; `renamed` maps a frame renamed this run to its old name; `groups` maps each frame of a shared change marked once to its
- * marked example. `viewedAt` is the review file's first visit: null when the reviewer has not opened the canvas yet, in which
+ * marked example. `passed` is the canvas's last passed record (`readPassed`): given, a replaced picture that is not part of it was
+ * never shown and keeps nothing (`passedPicture`); left out, it is not judged. `viewedAt` is the review file's first visit: null when the reviewer has not opened the canvas yet, in which
  * case nothing is kept and every record is dropped; a record kept before that visit is dropped too. Left out, the visit is not
  * judged. Returns `{ set, repointed, removed }`, frame ids.
  */
-export function keepPrevious({ canvasDir, slug, inputs, measured = [], was = new Map(), waiting = {}, comments = [], declared = null, renamed = new Map(), groups = new Map(), viewedAt = undefined, now = new Date() }) {
+export function keepPrevious({ canvasDir, slug, inputs, measured = [], was = new Map(), waiting = {}, comments = [], declared = null, renamed = new Map(), groups = new Map(), viewedAt = undefined, passed = undefined, now = new Date() }) {
   const dir = previousDir(canvasDir, slug);
   const record = readPrevious(canvasDir, slug);
   const out = { set: [], repointed: [], removed: [] };
@@ -138,6 +157,7 @@ export function keepPrevious({ canvasDir, slug, inputs, measured = [], was = new
       replacedHash,
       changed,
       unseen: stillUnseen({ id, waiting, comments, replacedHash, retried: Boolean(frame?.sinceFirstAttempt), example: record.frames[id]?.example ?? null, was: renamed.get(id) ?? null }),
+      shown: passed === undefined || passedPicture(passed, input.before),
     });
     if (action === "none") continue;
     if (action === "repoint") {

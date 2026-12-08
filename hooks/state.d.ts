@@ -1,12 +1,11 @@
-/** The one row the canvas mod draws above the prompt, or null for none. */
-export type CanvasRow =
-  | { kind: 'waiting'; slug: string; title: string; comments: number; sent?: number }
-  | { kind: 'working'; slug: string; title: string; what: string }
-  | { kind: 'run'; slug: string; title: string; label: string; done?: number; total?: number; startedAt: string | null; now?: number }
-  | { kind: 'done'; slug: string; title: string; screens: number }
+/**
+ * The Design Canvas mod's state contract: the mod keeps no values in `$.state`. It draws nothing of its own; it listens on the
+ * project's canvases, takes their presses and tells of a finished round.
+ */
+export type CanvasModState = Record<string, never>
 
 declare module 'claude-code' {
   interface PluginState {
-    'design-canvas': { row: Shaped<CanvasRow | null> }
+    'design-canvas': CanvasModState
   }
 }

@@ -42,8 +42,13 @@
  * recorded proved with the kind `exploredKind` and not opened again. A frame this run's capture photographed itself on that
  * address, as declared now, is proved the same way by that visit (`capturedMiss`, kind `capturedKind`): the capture opens it
  * fresh, presses its steps and reads its claims through the modules the check's own visit uses. A few samples per canvas are
- * still opened, because neither takes the canvas server's way in. Under `--only` or `--live-all`, and on a device, every frame
- * is visited as before.
+ * still opened, because neither takes the canvas server's way in. Under `--only` or `--live-all` every frame is visited as before.
+ *
+ * On a phone or tablet the capture's visit proves a frame the same way (`deviceCapturedMiss`, `deviceCapturedProofs`): the device
+ * capture opens each frame by the same launch at its address as the check's visit (the driver's `open`), presses its steps with
+ * device-steps.mjs, reads its claims and records the state signature the check would compare, and `markRetaken` records the
+ * device address and time it photographed each frame. Without it every captured frame was opened a second time, about half a
+ * minute each on a simulator. The same samples are still opened, since the capture sends no Open press of its own.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
@@ -531,6 +536,49 @@ export function capturedMiss(screen, { shot, capturedOn, decls = [], appUrl, bas
 }
 
 /**
+ * Why the device capture's visit of this frame does not prove its Open, or null when it does (`capturedMiss` on a phone or tablet).
+ * It does when every one holds:
+ *   - the frame has an Open destination, is the project's own app (no `app`), is no frame shown again (`repeats`) and no fold of
+ *     its own (`fold`, proved by the check of the phone folded that way);
+ *   - the capture photographed it on this device address (`capturedOn`, `deviceAddress`), and the picture is the one it took then;
+ *   - its picture read the app's tree (`claimsVerified`), settled, met every claim, recorded the state (`signature`) and is of the
+ *     frame's address;
+ *   - the frame is declared as it was photographed (`decls`) and its Open is the one it was captured with (`openOf`, `openStamp`).
+ */
+export function deviceCapturedMiss(screen, { shot, capturedOn, decls = [], address, openOf, network = [] }) {
+  if (!hasOpenDestination(screen)) return "no Open destination";
+  if (screen.app) return "a frame of another app";
+  if (screen.repeats) return "a frame shown again, whose picture is a copy";
+  if (screen.fold) return "a fold of its own";
+  if (!address || !capturedOn || capturedOn.address !== addressOf(address)) return "not photographed on this device";
+  if (!shot || !shot.capturedAt || !(Date.parse(shot.capturedAt) <= Date.parse(capturedOn.at))) return "its picture is not the capture's";
+  if (shot.claimsVerified !== true || !shot.signature) return "its picture read no tree of the app";
+  if (shot.stable === false || !Array.isArray(shot.claims) || shot.claims.some((claim) => !claim.met)) return "its picture did not settle or missed a claim";
+  if ((shot.url ?? null) !== (screen.url ?? null)) return "its picture is of another address";
+  if (!shot.stamp?.decl || !decls.includes(shot.stamp.decl)) return "declared otherwise since its capture";
+  if (!openOf || openOf !== openStamp(screen, { network })) return "its Open changed since its capture";
+  return null;
+}
+
+/** The frames still opened when others are proved without a visit: the one with the most steps, and the fleeting one with the most. */
+function samplesOf(proven) {
+  const most = (list) => list.reduce((best, screen) => ((screen.steps?.length ?? 0) > (best?.steps?.length ?? -1) ? screen : best), null);
+  return [...new Set([most(proven), most(proven.filter((screen) => screen.fleeting))].filter(Boolean))];
+}
+
+/**
+ * On a phone or tablet: splits the frames a check would visit (`visit`) into those the device capture proves (`captured`,
+ * `deviceCapturedMiss` with `context.of(screen)`) and those still visited, the samples (`samplesOf`) among the latter. The shape
+ * is `exploredProofs`'s, with nothing proved by exploring.
+ */
+export function deviceCapturedProofs(visit, context) {
+  const proven = visit.filter((screen) => deviceCapturedMiss(screen, context.of(screen)) === null);
+  const samples = samplesOf(proven);
+  const kept = proven.filter((screen) => !samples.includes(screen));
+  return { proven: [], captured: kept.map((screen) => screen.id), visit: visit.filter((screen) => !kept.includes(screen)), samples: samples.map((screen) => screen.id) };
+}
+
+/**
  * Splits the frames a check would visit (`visit`) into those this run's exploration proves (`proven`, `exploredMiss`), those its
  * capture proves (`captured`, `capturedMiss`, asked only of frames the exploration does not prove) and those still visited.
  * Proven frames are visited anyway where neither the explorer nor the capture takes their Open path (through the canvas server,
@@ -547,8 +595,7 @@ export function exploredProofs(visit, context) {
     byCapture.add(screen.id);
     return true;
   });
-  const most = (list) => list.reduce((best, screen) => ((screen.steps?.length ?? 0) > (best?.steps?.length ?? -1) ? screen : best), null);
-  const samples = [...new Set([most(proven), most(proven.filter((screen) => screen.fleeting))].filter(Boolean))];
+  const samples = samplesOf(proven);
   const kept = proven.filter((screen) => !samples.includes(screen));
   return {
     proven: kept.filter((screen) => !byCapture.has(screen.id)).map((screen) => screen.id),

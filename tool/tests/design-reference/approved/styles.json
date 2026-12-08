@@ -12555,9 +12555,10 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div": {
      "tag": "div",
      "text": "",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 1003.16,
@@ -12591,265 +12592,11 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:1": {
-     "tag": "button",
-     "text": "",
-     "margin": "0px",
-     "box": {
-      "x": 1003.16,
-      "y": 26,
-      "w": 146.91,
-      "h": 36
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "13px",
-      "fontWeight": "600",
-      "lineHeight": "19.5px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "9999px 0px 0px 9999px",
-      "padding": "0px 12px 0px 14px",
-      "gap": "8px 8px",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "nowrap"
-     }
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:1 > span:1 \"Copy Prompt\"": {
-     "tag": "span",
-     "text": "Copy Prompt",
-     "margin": "0px",
-     "box": {
-      "x": 1039.16,
-      "y": 34.25,
-      "w": 82.61,
-      "h": 19.5
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "13px",
-      "fontWeight": "600",
-      "lineHeight": "19.5px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "nowrap"
-     },
-     "drawnIn": ".SF NS"
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:1 > span:2 \"4\"": {
-     "tag": "span",
-     "text": "4",
-     "margin": "0px",
-     "box": {
-      "x": 1129.77,
-      "y": 34.25,
-      "w": 8.3,
-      "h": 19.5
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "13px",
-      "fontWeight": "500",
-      "lineHeight": "19.5px",
-      "letterSpacing": "normal",
-      "color": "rgb(115, 119, 119)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "nowrap"
-     },
-     "drawnIn": ".SF NS"
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:1 > svg": {
-     "tag": "svg",
-     "text": "",
-     "margin": "0px",
-     "box": {
-      "x": 1017.16,
-      "y": 37,
-      "w": 14,
-      "h": 14
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "13px",
-      "fontWeight": "600",
-      "lineHeight": "19.5px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "nowrap"
-     }
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:2": {
-     "tag": "button",
-     "text": "",
-     "label": "More send options",
-     "margin": "0px",
-     "box": {
-      "x": 1151.06,
-      "y": 26,
-      "w": 32,
-      "h": 36
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "16px",
-      "fontWeight": "400",
-      "lineHeight": "24px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px 9999px 9999px 0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "normal"
-     }
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:2 > svg": {
-     "tag": "svg",
-     "text": "",
-     "margin": "0px",
-     "box": {
-      "x": 1159.06,
-      "y": 36,
-      "w": 16,
-      "h": 16
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "16px",
-      "fontWeight": "400",
-      "lineHeight": "24px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "matrix(-1, 0, 0, -1, 0, 0)",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "normal"
-     }
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > span": {
-     "tag": "span",
-     "text": "",
-     "margin": "0px",
-     "box": {
-      "x": 1150.06,
-      "y": 36,
-      "w": 1,
-      "h": 16
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "16px",
-      "fontWeight": "400",
-      "lineHeight": "24px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgb(216, 217, 217)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "normal"
-     }
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div +": {
      "tag": "div",
      "text": "",
      "role": "menu",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 883.06,
@@ -12883,10 +12630,11 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > button \"Copy Prompt\"": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button \"Copy Prompt\"": {
      "tag": "button",
      "text": "Copy Prompt",
      "role": "menuitem",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 891.06,
@@ -12921,9 +12669,10 @@
      },
      "drawnIn": ".SF NS"
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > button > span": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button > span": {
      "tag": "span",
      "text": "",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 903.06,
@@ -12957,9 +12706,10 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > button > span > svg": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button > span > svg": {
      "tag": "svg",
      "text": "",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 903.06,
@@ -12993,9 +12743,235 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > div \"Sent: 2 comments, 1 like and 1 dislike\"": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:1": {
+     "tag": "button",
+     "text": "",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1003.16,
+      "y": 26,
+      "w": 146.91,
+      "h": 36
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "600",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px 0px 0px 9999px",
+      "padding": "0px 12px 0px 14px",
+      "gap": "8px 8px",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     }
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:1 > span:1 \"Copy Prompt\"": {
+     "tag": "span",
+     "text": "Copy Prompt",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1039.16,
+      "y": 34.25,
+      "w": 82.61,
+      "h": 19.5
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "600",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     },
+     "drawnIn": ".SF NS"
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:1 > span:2 \"4\"": {
+     "tag": "span",
+     "text": "4",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1129.77,
+      "y": 34.25,
+      "w": 8.3,
+      "h": 19.5
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "500",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(115, 119, 119)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     },
+     "drawnIn": ".SF NS"
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:1 > svg": {
+     "tag": "svg",
+     "text": "",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1017.16,
+      "y": 37,
+      "w": 14,
+      "h": 14
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "600",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     }
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:2": {
+     "tag": "button",
+     "text": "",
+     "label": "More send options",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1151.06,
+      "y": 26,
+      "w": 32,
+      "h": 36
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "16px",
+      "fontWeight": "400",
+      "lineHeight": "24px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px 9999px 9999px 0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     }
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:2 > svg": {
+     "tag": "svg",
+     "text": "",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1159.06,
+      "y": 36,
+      "w": 16,
+      "h": 16
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "16px",
+      "fontWeight": "400",
+      "lineHeight": "24px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "matrix(-1, 0, 0, -1, 0, 0)",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     }
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > div \"Sent: 2 comments, 1 like and 1 dislike\"": {
      "tag": "div",
      "text": "Sent: 2 comments, 1 like and 1 dislike",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 891.06,
@@ -13029,6 +13005,43 @@
       "whiteSpace": "normal"
      },
      "drawnIn": ".SF NS"
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > span": {
+     "tag": "span",
+     "text": "",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1150.06,
+      "y": 36,
+      "w": 1,
+      "h": 16
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "16px",
+      "fontWeight": "400",
+      "lineHeight": "24px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgb(216, 217, 217)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     }
     },
     "div > div > div[data-canvas-zoombar]": {
      "tag": "div",
@@ -55861,9 +55874,47 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div:5 > figure[data-canvas-screen=home] > div:2 > div:3 > div > textarea": {
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div:5 > figure[data-canvas-screen=home] > div:2 > div:3 > div > section": {
+     "tag": "section",
+     "text": "",
+     "part": "note-attachments",
+     "margin": "0px",
+     "box": {
+      "x": 583.59,
+      "y": 608,
+      "w": 440,
+      "h": 138
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "16px",
+      "fontWeight": "400",
+      "lineHeight": "24px",
+      "letterSpacing": "normal",
+      "color": "rgb(54, 62, 92)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     }
+    },
+    "div > div > div[data-canvas-surface] > div[data-canvas-world] > div:5 > figure[data-canvas-screen=home] > div:2 > div:3 > div > section > textarea": {
      "tag": "textarea",
      "text": "",
+     "part": "note-attachments",
      "margin": "0px",
      "box": {
       "x": 583.59,
@@ -74810,9 +74861,10 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div": {
      "tag": "div",
      "text": "",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 1003.16,
@@ -74846,265 +74898,11 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:1": {
-     "tag": "button",
-     "text": "",
-     "margin": "0px",
-     "box": {
-      "x": 1003.16,
-      "y": 26,
-      "w": 146.91,
-      "h": 36
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "13px",
-      "fontWeight": "600",
-      "lineHeight": "19.5px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "9999px 0px 0px 9999px",
-      "padding": "0px 12px 0px 14px",
-      "gap": "8px 8px",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "nowrap"
-     }
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:1 > span:1 \"Copy Prompt\"": {
-     "tag": "span",
-     "text": "Copy Prompt",
-     "margin": "0px",
-     "box": {
-      "x": 1039.16,
-      "y": 34.25,
-      "w": 82.61,
-      "h": 19.5
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "13px",
-      "fontWeight": "600",
-      "lineHeight": "19.5px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "nowrap"
-     },
-     "drawnIn": ".SF NS"
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:1 > span:2 \"4\"": {
-     "tag": "span",
-     "text": "4",
-     "margin": "0px",
-     "box": {
-      "x": 1129.77,
-      "y": 34.25,
-      "w": 8.3,
-      "h": 19.5
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "13px",
-      "fontWeight": "500",
-      "lineHeight": "19.5px",
-      "letterSpacing": "normal",
-      "color": "rgb(115, 119, 119)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "nowrap"
-     },
-     "drawnIn": ".SF NS"
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:1 > svg": {
-     "tag": "svg",
-     "text": "",
-     "margin": "0px",
-     "box": {
-      "x": 1017.16,
-      "y": 37,
-      "w": 14,
-      "h": 14
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "13px",
-      "fontWeight": "600",
-      "lineHeight": "19.5px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "nowrap"
-     }
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:2": {
-     "tag": "button",
-     "text": "",
-     "label": "More send options",
-     "margin": "0px",
-     "box": {
-      "x": 1151.06,
-      "y": 26,
-      "w": 32,
-      "h": 36
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "16px",
-      "fontWeight": "400",
-      "lineHeight": "24px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px 9999px 9999px 0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "normal"
-     }
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > button:2 > svg": {
-     "tag": "svg",
-     "text": "",
-     "margin": "0px",
-     "box": {
-      "x": 1159.06,
-      "y": 36,
-      "w": 16,
-      "h": 16
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "16px",
-      "fontWeight": "400",
-      "lineHeight": "24px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgba(0, 0, 0, 0)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "matrix(-1, 0, 0, -1, 0, 0)",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "normal"
-     }
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:1 > span": {
-     "tag": "span",
-     "text": "",
-     "margin": "0px",
-     "box": {
-      "x": 1150.06,
-      "y": 36,
-      "w": 1,
-      "h": 16
-     },
-     "style": {
-      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
-      "fontSize": "16px",
-      "fontWeight": "400",
-      "lineHeight": "24px",
-      "letterSpacing": "normal",
-      "color": "rgb(12, 16, 16)",
-      "backgroundColor": "rgb(216, 217, 217)",
-      "backgroundImage": "none",
-      "borderWidth": "0px",
-      "borderStyle": "solid",
-      "borderColor": "rgb(229, 231, 235)",
-      "borderRadius": "0px",
-      "padding": "0px",
-      "gap": "normal normal",
-      "boxShadow": "none",
-      "opacity": "1",
-      "transform": "none",
-      "fontSmoothing": "antialiased",
-      "textRendering": "auto",
-      "fontFeatureSettings": "normal",
-      "fontVariationSettings": "normal",
-      "textTransform": "none",
-      "whiteSpace": "normal"
-     }
-    },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div +": {
      "tag": "div",
      "text": "",
      "role": "menu",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 883.06,
@@ -75138,10 +74936,11 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > button \"Copy Prompt\"": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button \"Copy Prompt\"": {
      "tag": "button",
      "text": "Copy Prompt",
      "role": "menuitem",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 891.06,
@@ -75176,9 +74975,10 @@
      },
      "drawnIn": ".SF NS"
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > button > span": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button > span": {
      "tag": "span",
      "text": "",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 903.06,
@@ -75212,9 +75012,10 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > button > span > svg": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button > span > svg": {
      "tag": "svg",
      "text": "",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 903.06,
@@ -75248,9 +75049,235 @@
       "whiteSpace": "normal"
      }
     },
-    "div > div > div[data-canvas-toolbar] > div:2 > div > div:2 > div \"Sent: 2 comments, 1 like and 1 dislike\"": {
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:1": {
+     "tag": "button",
+     "text": "",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1003.16,
+      "y": 26,
+      "w": 146.91,
+      "h": 36
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "600",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "9999px 0px 0px 9999px",
+      "padding": "0px 12px 0px 14px",
+      "gap": "8px 8px",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     }
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:1 > span:1 \"Copy Prompt\"": {
+     "tag": "span",
+     "text": "Copy Prompt",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1039.16,
+      "y": 34.25,
+      "w": 82.61,
+      "h": 19.5
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "600",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     },
+     "drawnIn": ".SF NS"
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:1 > span:2 \"4\"": {
+     "tag": "span",
+     "text": "4",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1129.77,
+      "y": 34.25,
+      "w": 8.3,
+      "h": 19.5
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "500",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(115, 119, 119)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     },
+     "drawnIn": ".SF NS"
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:1 > svg": {
+     "tag": "svg",
+     "text": "",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1017.16,
+      "y": 37,
+      "w": 14,
+      "h": 14
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "600",
+      "lineHeight": "19.5px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "nowrap"
+     }
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:2": {
+     "tag": "button",
+     "text": "",
+     "label": "More send options",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1151.06,
+      "y": 26,
+      "w": 32,
+      "h": 36
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "16px",
+      "fontWeight": "400",
+      "lineHeight": "24px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px 9999px 9999px 0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     }
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > button:2 > svg": {
+     "tag": "svg",
+     "text": "",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1159.06,
+      "y": 36,
+      "w": 16,
+      "h": 16
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "16px",
+      "fontWeight": "400",
+      "lineHeight": "24px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgba(0, 0, 0, 0)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "matrix(-1, 0, 0, -1, 0, 0)",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     }
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > div \"Sent: 2 comments, 1 like and 1 dislike\"": {
      "tag": "div",
      "text": "Sent: 2 comments, 1 like and 1 dislike",
+     "part": "handoff-send",
      "margin": "0px",
      "box": {
       "x": 891.06,
@@ -75284,6 +75311,43 @@
       "whiteSpace": "normal"
      },
      "drawnIn": ".SF NS"
+    },
+    "div > div > div[data-canvas-toolbar] > div:2 > div > div > span": {
+     "tag": "span",
+     "text": "",
+     "part": "handoff-send",
+     "margin": "0px",
+     "box": {
+      "x": 1150.06,
+      "y": 36,
+      "w": 1,
+      "h": 16
+     },
+     "style": {
+      "fontFamily": "Inter, -apple-system, \"system-ui\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+      "fontSize": "16px",
+      "fontWeight": "400",
+      "lineHeight": "24px",
+      "letterSpacing": "normal",
+      "color": "rgb(12, 16, 16)",
+      "backgroundColor": "rgb(216, 217, 217)",
+      "backgroundImage": "none",
+      "borderWidth": "0px",
+      "borderStyle": "solid",
+      "borderColor": "rgb(229, 231, 235)",
+      "borderRadius": "0px",
+      "padding": "0px",
+      "gap": "normal normal",
+      "boxShadow": "none",
+      "opacity": "1",
+      "transform": "none",
+      "fontSmoothing": "antialiased",
+      "textRendering": "auto",
+      "fontFeatureSettings": "normal",
+      "fontVariationSettings": "normal",
+      "textTransform": "none",
+      "whiteSpace": "normal"
+     }
     },
     "div > div > div[data-canvas-zoombar]": {
      "tag": "div",

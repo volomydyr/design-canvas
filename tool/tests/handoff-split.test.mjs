@@ -95,7 +95,7 @@ test("Hand Off sends in one press; with no agent listening it offers Copy Prompt
     assert.ok(run.marker, "the marker the wait takes is written");
     assert.ok(run.stamped, "the note just written is stamped as carried");
     assert.equal(run.state, "sent", JSON.stringify(run));
-    assert.equal(run.words, "Sent");
+    assert.match(run.words, /^Sent to Claude ?\d+$/);
     assert.equal(run.menuOpen, false);
   });
 

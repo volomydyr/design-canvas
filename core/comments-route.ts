@@ -47,7 +47,7 @@ import {
   writeCommentFile,
 } from "./comment-file.mjs";
 import { type CanvasRequest, replyProblem, requestProblem, SYSTEM_REQUESTS } from "./handoff";
-import { askedThisHandOff, asking, handedOff, handOffKey, isNote, MAX_OPTIONS, offerOf, replyOf } from "./note-state.mjs";
+import { askedThisHandOff, asking, handedOff, handOffKey, isNote, MAX_OPTIONS, offerOf, questionKindProblem, replyOf } from "./note-state.mjs";
 import { cleanupItemOf, systemSetOf } from "./system-id.mjs";
 import {
   CANVAS_SLUG,
@@ -176,6 +176,33 @@ export function withVerdict(
  */
 export function firstVisit(file: CanvasCommentFile, at: string): CanvasCommentFile | null {
   return file.viewedAt ? null : { ...file, viewedAt: at, waiting: {} };
+}
+
+/** The header every browser the canvas's own tools drive sends (covers, the check's live proof); `x-design-canvas-view` too. */
+export const MACHINE_HEADER = "x-design-canvas-machine";
+const VIEW_HEADER = "x-design-canvas-view";
+
+/**
+ * Whether a first-visit write came from the canvas's own machinery rather than a person's browser, and so records nothing. Pure,
+ * and exported for the tests. Told by what such a browser sends with every request: the tools' headers, a page opened as a cover
+ * or for an agent (`?cover=`, `?agent` in the page address the request names), or a headless browser's own name.
+ */
+export function machineVisit(request: Request): string | null {
+  const headers = request.headers;
+  if (headers.get(MACHINE_HEADER)) return `the ${MACHINE_HEADER} header (${headers.get(MACHINE_HEADER)})`;
+  if (headers.get(VIEW_HEADER)) return `the ${VIEW_HEADER} header`;
+  if (/\bHeadless/i.test(headers.get("user-agent") ?? "")) return "a headless browser";
+  const page = headers.get("referer");
+  if (page) {
+    try {
+      const query = new URL(page).searchParams;
+      if (query.has("cover")) return "the cover page";
+      if (query.has("agent")) return "a page opened for an agent";
+    } catch {
+      /* An address that does not parse names no page. */
+    }
+  }
+  return null;
 }
 
 /**
@@ -1279,6 +1306,9 @@ export function commentsRoute(options: CommentsRouteOptions = {}) {
       optionPictures?: unknown;
       /** The agent's question in one note's box, before it fixes anything (`drain.mjs --ask-file`). */
       ask?: string;
+      /** With `ask`: whether the round waits for it (`waits`, with the one line `blocks`) or it goes out with the result. */
+      kind?: unknown;
+      blocks?: unknown;
       /** The reviewer's answer in a note's box: `{ option?, text? }`, checked against the signed record (`replyProblem`). */
       reply?: unknown;
       /** The reviewer approved a worked note (true) or took the approval back (false); it leaves when the review ends. */
@@ -1323,7 +1353,7 @@ export function commentsRoute(options: CommentsRouteOptions = {}) {
     const toolWork =
       (keys.length > 0 && keys.every((key) => ["ids", "id", "consumed", "shownOn", "removed"].includes(key)) && body.consumed === true) ||
       (keys.length > 0 && keys.every((key) => ["id", "consumed", "answer", "round", "options", "pictures", "optionPictures"].includes(key)) && typeof body.answer === "string" && (body.consumed === undefined || body.consumed === true)) ||
-      (keys.length > 0 && keys.every((key) => ["id", "ask", "options", "pictures", "optionPictures"].includes(key)) && typeof body.ask === "string") ||
+      (keys.length > 0 && keys.every((key) => ["id", "ask", "kind", "blocks", "options", "pictures", "optionPictures"].includes(key)) && typeof body.ask === "string") ||
       (keys.length === 1 && keys[0] === "restore") ||
       /* An answer the reviewer gave in the chat, recorded by the agent (`drain.mjs --from-chat`), marked as such. */
       (keys.length > 0 && keys.every((key) => ["id", "reply"].includes(key)) && (body.reply as { fromChat?: unknown } | null | undefined)?.fromChat === true);
@@ -1398,6 +1428,9 @@ export function commentsRoute(options: CommentsRouteOptions = {}) {
     if (body.ask !== undefined) {
       if (typeof body.ask !== "string" || !body.ask.trim() || body.ask.length > MAX_NOTE || typeof body.id !== "string" || !ID.test(body.id))
         return Response.json({ error: "a question is { id, ask, options? }: one note, the question as text" }, { status: 400 });
+      const kindProblem = questionKindProblem(body.kind, body.blocks);
+      if (kindProblem) return Response.json({ error: kindProblem }, { status: 400 });
+      const kindFields = body.kind === undefined ? {} : body.kind === "waits" ? { kind: "waits" as const, blocks: String(body.blocks).trim() } : { kind: "with-result" as const };
       const id = body.id;
       const question = body.ask.trim();
       try {
@@ -1415,7 +1448,7 @@ export function commentsRoute(options: CommentsRouteOptions = {}) {
               const shown = await placeAgentPictures(paths, comment, body.pictures, body.optionPictures);
               return {
                 ...file,
-                comments: file.comments.map((one) => (one.id === id ? { ...one, question: { text: question, at, ...(options ? { options } : {}), ...shown }, askedFor: handOffKey(one) } : one)),
+                comments: file.comments.map((one) => (one.id === id ? { ...one, question: { text: question, at, ...kindFields, ...(options ? { options } : {}), ...shown }, askedFor: handOffKey(one) } : one)),
               };
             },
             `asked in ${id}`,
@@ -1552,6 +1585,9 @@ export function commentsRoute(options: CommentsRouteOptions = {}) {
         ),
       );
     }
+
+    /* The canvas's own browsers never visit and never mark a screen seen: the file is answered as it is. */
+    if ((body.viewed === true || Array.isArray(body.reviewed)) && machineVisit(request)) return Response.json(await readTrusted(paths));
 
     /* The first visit: read and written inside the queue, so two tabs opening at once record one visit. */
     if (body.viewed === true) {

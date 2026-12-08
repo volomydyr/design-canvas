@@ -2,11 +2,14 @@
  * design-canvas: the drain's commands for questions first (questions.mjs), kept apart from the drain's own flow.
  *
  *   --ask-batch <file>          every question of this Send in one call: a JSON list of { "id": "c3", "question": "...",
- *                               "options": ["...", "..."] } (options optional, any number). All are checked before any is asked.
+ *                               "options": ["...", "..."], "kind": "waits", "blocks": "..." } (options optional, any number).
+ *                               `kind` is required: "waits" when the answer changes this round's result, with `blocks`, one
+ *                               line on what it holds; "with-result" when it does not. All are checked before any is asked.
  *   --questions                 where the batch stands: answered, open, asked again, left for later
  *   --questions --chat          the open questions with their options, as one message to paste in the chat
- *   --ask-again                 once, on the questions still open: the reviewer sees "Your agent asked again" in those boxes; then
- *                               finish the rest of the batch and end the round
+ *   --ask-again                 once, on the questions still open that hold nothing (asked before kinds existed): the reviewer
+ *                               sees "Claude asked again" in those boxes; then finish the rest and end the round. Refused while
+ *                               a question that changes the result waits: only its answer lets the round go on
  *   --ids cN --chat-answer-file <a> [--pick <n>]
  *   --ids cN --from-chat "<what they answered, in your words>" [--pick <n>]
  *                               an answer the reviewer gave in the chat to a question still waiting in the note's box, recorded
@@ -18,9 +21,9 @@
 import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import { askedThisHandOff, asking, isNote, MAX_OPTIONS } from "../core/note-state.mjs";
+import { askedThisHandOff, asking, holdsRound, isNote, MAX_OPTIONS, questionKindProblem } from "../core/note-state.mjs";
 import { readAgent } from "./agent-status.mjs";
-import { boxTextProblems, currentBatch, LONG_FLAG, readBatch, writeBatch } from "./questions.mjs";
+import { boxTextProblems, currentBatch, holdingIds, LONG_FLAG, readBatch, writeBatch } from "./questions.mjs";
 
 /** The flags this module answers. */
 export const QUESTION_FLAGS = ["ask-batch", "ask-again", "questions", "chat-answer-file", "from-chat"];
@@ -50,6 +53,39 @@ function recordAsked(canvasDir, canvas, asked) {
 
 /** Exported for the drain's single `--ask-file`: a question asked alone joins the batch of this work. */
 export const joinBatch = recordAsked;
+
+/**
+ * Why a question's kind is refused, or null: every question says whether it changes this round's result (`waits`, with the one
+ * line `blocks` on what it holds) or goes out with it (`with-result`); a missing kind is refused here, where questions are written.
+ */
+export function kindProblem(kind, blocks) {
+  if (kind === undefined || kind === null || kind === "")
+    return 'no kind: say whether the answer changes this round\'s result ("waits", with "blocks": what it holds, in one line) or not ("with-result")';
+  return questionKindProblem(kind, blocks);
+}
+
+/** The fields a question's kind adds to the route's request. */
+export const kindFields = (kind, blocks) => (kind === "waits" ? { kind, blocks: String(blocks).trim() } : { kind });
+
+/** What the agent does next once questions are asked: by their kinds. */
+export function askedNextLine(kinds) {
+  const waits = kinds.filter((one) => one.kind === "waits").map((one) => one.id);
+  const later = kinds.filter((one) => one.kind === "with-result").map((one) => one.id);
+  const lines = [];
+  if (waits.length > 0)
+    lines.push(
+      `${waits.join(", ")} change${waits.length === 1 ? "s" : ""} the result: the round is held. In this same turn ask the same ` +
+        `question${waits.length === 1 ? "" : "s"} in the chat with the AskUserQuestion tool (the same words and options), then start ` +
+        `the waiter again in the background and wait. Nothing is captured, marked worked or shown until the answer comes on the ` +
+        `canvas or in the chat; record a chat answer with --ids <id> --from-chat "<what they answered>".`,
+    );
+  if (later.length > 0)
+    lines.push(
+      `${later.join(", ")}: goes out with this round's result, beside the fixed comments; the reviewer sees ${later.length === 1 ? "it" : "them"} ` +
+        `when the round passes. Go on with the round; the note${later.length === 1 ? " is" : "s are"} worked once answered.`,
+    );
+  return lines.join("\n");
+}
 
 /** One open question as the chat form prints it. */
 function chatLines(one, number) {
@@ -94,6 +130,8 @@ export async function questionsCommand({ has, argOf, canvas, canvasDir, endpoint
       const why = cannotAsk(byId.get(id), id);
       if (why) problems.push(why);
       if (typeof one?.question !== "string" || !one.question.trim()) problems.push(`${id}: no question`);
+      const kindWhy = kindProblem(one?.kind, one?.blocks);
+      if (kindWhy) problems.push(`${id}: ${kindWhy}`);
       if (one?.options !== undefined && (!Array.isArray(one.options) || one.options.length === 0 || one.options.length > MAX_OPTIONS || one.options.some((option) => typeof option !== "string" || !option.trim())))
         problems.push(`${id}: options are one or more lines of words`);
       if (typeof one?.question === "string" && one.question.trim()) {
@@ -111,7 +149,7 @@ export async function questionsCommand({ has, argOf, canvas, canvasDir, endpoint
       const response = await fetch(endpoint, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: one.id, ask: one.question.trim(), ...(one.options ? { options: one.options.map((option) => option.trim()) } : {}) }),
+        body: JSON.stringify({ id: one.id, ask: one.question.trim(), ...kindFields(one.kind, one.blocks), ...(one.options ? { options: one.options.map((option) => option.trim()) } : {}) }),
       });
       if (!response.ok) {
         console.error(`${one.id}: the route answered ${response.status}; asked so far: ${asked.join(", ") || "none"}`);
@@ -121,11 +159,8 @@ export async function questionsCommand({ has, argOf, canvas, canvasDir, endpoint
       asked.push(one.id);
     }
     recordAsked(canvasDir, canvas, asked);
-    console.log(
-      `asked ${asked.length === 1 ? "1 question" : `${asked.length} questions`} in one batch (${asked.join(", ")}): the reviewer answers in the boxes ` +
-        `(the canvas says it needs their answers) or in the chat. Start the waiter again in the background now; it brings the answers. ` +
-        `Meanwhile work only the comments these questions do not touch, and mark nothing worked and run no round until they are answered.`,
-    );
+    console.log(`asked ${asked.length === 1 ? "1 question" : `${asked.length} questions`} in one batch (${asked.join(", ")}).`);
+    console.log(askedNextLine(list.map((one) => ({ id: one.id, kind: one.kind }))));
     return 0;
   }
 
@@ -135,6 +170,11 @@ export async function questionsCommand({ has, argOf, canvas, canvasDir, endpoint
     const batch = readBatch(canvasDir, canvas);
     if (!state?.current || state.closed) {
       console.error("no batch of questions is open in this work");
+      return 1;
+    }
+    const holding = holdingIds(canvasDir, canvas);
+    if (holding.length > 0) {
+      console.error(`${holding.join(", ")} change${holding.length === 1 ? "s" : ""} the result: asking again does not let the round go on; only the answer does, on the canvas or in the chat (--from-chat). Start the waiter again and wait`);
       return 1;
     }
     if (batch.remindedAt) {
@@ -168,13 +208,19 @@ export async function questionsCommand({ has, argOf, canvas, canvasDir, endpoint
       console.log("");
       openOnes.forEach((one, at) => console.log(chatLines(one, at + 1).join("\n")));
       console.log("");
+      const holds = openOnes.filter(holdsRound);
+      if (holds.length > 0)
+        console.log(`(For you, not to paste: ${holds.map((one) => `${one.id} blocks ${one.question.blocks}`).join("; ")}. Ask ${holds.length === 1 ? "it" : "them"} with AskUserQuestion, same words and options.)`);
       console.log(`(For you, not to paste: record each answer given in the chat with drain.mjs --canvas ${canvas} --ids <id> --chat-answer-file <file> [--pick <n>]; in order: ${state.open.join(", ")})`);
       return 0;
     }
     console.log(`batch of ${state.ids.length}: answered ${state.answered.join(", ") || "none"}; open ${state.open.join(", ") || "none"}` +
       `${state.reminded.length ? `; asked again about ${state.reminded.join(", ")}` : ""}${state.left.length ? `; left for later ${state.left.join(", ")}` : ""}`);
+    if (state.withResult.length > 0) console.log(`going out with this round's result: ${state.withResult.join(", ")}`);
     console.log(
-      state.awaiting
+      state.holding.length > 0
+        ? `held: ${state.holding.join(", ")} change the result; nothing is captured, marked or shown until answered, on the canvas or in the chat`
+        : state.awaiting
         ? "waiting for answers: mark nothing worked and run no round yet. If some stay unanswered when you wake, --ask-again once."
         : state.closed
           ? "closed with the round"

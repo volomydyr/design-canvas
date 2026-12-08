@@ -112,14 +112,14 @@ function behindProject() {
   return { dir, des, hookFile: path.join(tools, "hook.mjs") };
 }
 
-const ROUND = "node design-canvas/round.mjs --canvas tasks --only a";
+const ROUND = "node design-canvas/round.mjs --canvas tasks --only a > /dev/null 2>&1 &";
 const DRAIN = "node design-canvas/drain.mjs --canvas tasks --ids c1 --shown-on c1:a";
 const SNAP = "node design-canvas/snap.mjs --routes /tasks";
 
 test("a round's first run in a session goes through with its checklist as context, beside the context the hook already gives", () => {
   const { dir, des, hookFile } = behindProject();
   const file = transcript(dir, [loadOf(path.join(dir, "skill")), said("u1"), ...toolTurn("t1")]);
-  const command = "node design-canvas/round.mjs --canvas one --only a";
+  const command = "node design-canvas/round.mjs --canvas one --only a > /dev/null 2>&1 &";
   const first = answer(hookFile, des, bashEvent(command, file));
   assert.equal(first.hookEventName, "PreToolUse");
   assert.equal(first.permissionDecision, undefined, "never a refusal");
@@ -161,7 +161,7 @@ test("each kind is shown once on its own; a command of several shows each kind n
   assert.deepEqual(answer(HOOK, root, bashEvent(`${DRAIN} && ${SNAP} && ${ROUND}`, file)), {}, "all shown: nothing more");
 
   const fresh = plainProject();
-  const many = answer(HOOK, fresh, bashEvent(`${DRAIN} && ${ROUND} && node design-canvas/capture.mjs --canvas tasks`, transcript(fresh, [LOADED, said("u1")])));
+  const many = answer(HOOK, fresh, bashEvent(`${DRAIN} && node design-canvas/capture.mjs --canvas tasks && ${ROUND}`, transcript(fresh, [LOADED, said("u1")])));
   assert.equal(many.permissionDecision, undefined);
   assert.equal(count(many), 2, "drain and round, each once");
 });

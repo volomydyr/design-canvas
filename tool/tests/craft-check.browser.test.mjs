@@ -232,3 +232,40 @@ test("a page reads the browser as a person's; --url in a project opens as that p
   assert.equal(mouse.status, 1, mouse.stdout + mouse.stderr);
   assert.match(mouse.stdout, /^page: .*emoji/m);
 });
+
+test("today's app is photographed and never judged: a --shots folder named today, or --today, prints no refusal and no CRAFT FAIL", async () => {
+  const tool = path.join(TOOL, "craft-check.mjs");
+  const root = mkdtempSync(path.join(tmpdir(), "craft-today-"));
+  made.push(root);
+  const shots = path.join(root, "evidence", "home", "today");
+  /* The page with one of each fault, as today's app: its pictures are the baseline, nothing in it is to fix. */
+  const ran = await runTool([tool, "--url", `${base}/faults`, "--device", "phone", "--viewport", "402x874", "--label", "budget", "--shots", shots, "--no-detector"]);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.doesNotMatch(ran.stdout, /CRAFT FAIL|CRAFT PASS|note:/);
+  const lines = ran.stdout.trim().split("\n");
+  assert.deepEqual(lines, [
+    "budget: today's app as it is, photographed as the baseline beside the options; the craft check judges only what the exploration builds, so nothing here is to fix",
+    "today's app photographed (1 screen(s), the baseline beside the options, not judged)",
+  ]);
+  for (const name of ["budget.png", "budget-full.png"]) assert.ok(existsSync(path.join(shots, name)), name);
+  /* The flag says it for any folder; with a look switched on it is a direction, and the two together are refused. */
+  const flagged = await runTool([tool, "--url", `${base}/faults`, "--viewport", "402x874", "--label", "spend", "--shots", path.join(root, "pictures"), "--today", "--no-detector"]);
+  assert.equal(flagged.status, 0, flagged.stdout + flagged.stderr);
+  assert.match(flagged.stdout, /^spend: today's app as it is/m);
+  assert.ok(existsSync(path.join(root, "pictures", "spend.png")));
+  const both = await runTool([tool, "--url", `${base}/faults`, "--today", "--look", "fine", "--no-detector"]);
+  assert.equal(both.status, 2);
+  assert.match(both.stderr, /--today photographs today's app as it is, and --look switches on a direction: leave one off/);
+  /* A step that cannot be done is said as today's app not photographed, never as a craft failure. */
+  const stuck = await runTool([tool, "--url", `${base}/faults`, "--viewport", "402x874", "--label", "keypad", "--steps", '[{"click":"Nowhere"}]', "--shots", shots, "--no-detector"]);
+  assert.equal(stuck.status, 2, stuck.stdout + stuck.stderr);
+  assert.match(stuck.stdout, /^keypad: today's app could not be photographed: step 1 \(click "Nowhere"\): no visible control named "Nowhere"/m);
+  assert.match(stuck.stdout, /\ntoday's app: 1 screen\(s\) could not be photographed; their lines say why\n$/);
+  assert.doesNotMatch(stuck.stdout, /CRAFT FAIL/);
+});
+
+test("checkFrames: a frame of today's app has no refusals and no notes, and an option beside it is still judged", async () => {
+  const results = await checkFrames({ base, frames: [frame("/faults", { id: "today", kind: "today" }), frame("/faults")], impeccable: false });
+  assert.deepEqual(results.today, { today: true, refusals: [], notes: [], counts: {}, steps: [] });
+  assert.ok(results.faults.refusals.length > 0, "the same page as an option is judged");
+});

@@ -806,9 +806,6 @@ video {
 .mt-6 {
   margin-top: 1.5rem;
 }
-.mt-8 {
-  margin-top: 2rem;
-}
 .mt-\[18px\] {
   margin-top: 18px;
 }
@@ -1043,6 +1040,12 @@ video {
 .shrink-0 {
   flex-shrink: 0;
 }
+.grow {
+  flex-grow: 1;
+}
+.basis-0 {
+  flex-basis: 0px;
+}
 .origin-top-left {
   transform-origin: top left;
 }
@@ -1136,6 +1139,9 @@ video {
 .items-start {
   align-items: flex-start;
 }
+.items-end {
+  align-items: flex-end;
+}
 .items-center {
   align-items: center;
 }
@@ -1180,6 +1186,9 @@ video {
 }
 .self-start {
   align-self: flex-start;
+}
+.self-stretch {
+  align-self: stretch;
 }
 .justify-self-start {
   justify-self: start;
@@ -2533,6 +2542,15 @@ textarea::-webkit-scrollbar { width: 4px; }
 }
 .has-\[\[data-canvas-pinned-row\]\]\:pb-0:has([data-canvas-pinned-row]) {
   padding-bottom: 0px;
+}
+.has-\[textarea\:focus-visible\]\:ring-1:has(textarea:focus-visible) {
+  --tw-ring-offset-shadow: var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);
+  --tw-ring-shadow: var(--tw-ring-inset) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color);
+  box-shadow: var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000);
+}
+.has-\[textarea\:focus-visible\]\:ring-\[rgb\(71_75_75\)\]:has(textarea:focus-visible) {
+  --tw-ring-opacity: 1;
+  --tw-ring-color: rgb(71 75 75 / var(--tw-ring-opacity, 1));
 }
 .data-\[open\=false\]\:pointer-events-none[data-open="false"] {
   pointer-events: none;

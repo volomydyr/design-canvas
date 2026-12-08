@@ -11,7 +11,7 @@
  *      its tab and its date, after a fresh Open cleared what an earlier visit stored. A browser that a test drives reads
  *      `navigator.webdriver` false there, so the check's Open pass reads the page as a person's browser does.
  *   4. On the same app, the real capture and the real check (`--live-all`) agree, and the viewer's Open button opens the phone frame
- *      in a window of the phone's size.
+ *      in a new tab of the reviewer's own browser, never a separate window: the progress page first, then the frame's page.
  *
  * Browser tests need the skill's own Playwright and esbuild (npm install at the skill root).
  *
@@ -297,6 +297,20 @@ test("the capture and the check agree on the phone frame, and the viewer's Open 
     /* The viewer, as a reviewer opens it on a desktop. */
     server = await canvasServer(root);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addInitScript(() => {
+      const real = window.open;
+      window.__opened = 0;
+      window.open = function (...args) {
+        window.__opened += 1;
+        return real.apply(this, args);
+      };
+    });
+    /* The documents the Open's address was answered with, in order: the progress page says so by its framing rule. */
+    const answers = [];
+    context.on("response", (response) => {
+      if (response.request().resourceType() !== "document" || !new URL(response.url()).searchParams.has(OPEN_PARAM)) return;
+      answers.push(/frame-ancestors 'none'/.test(response.headers()["content-security-policy"] ?? "") ? "progress" : "page");
+    });
     const page = await context.newPage();
     await page.goto(`${server.url}/design-canvas/${slug}`, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => Boolean(window.__devCanvas), null, { timeout: 30_000 });
@@ -306,14 +320,16 @@ test("the capture and the check agree on the phone frame, and the viewer's Open 
     }, SCREEN.id);
     const button = page.locator("[data-canvas-open]").first();
     await button.waitFor({ timeout: 15_000 });
-    const [popup] = await Promise.all([context.waitForEvent("page", { timeout: 15_000 }), button.click()]);
-    await popup.waitForLoadState("domcontentloaded");
-    await popup.waitForFunction(() => /spent|Made for phones/.test(document.body.innerText), null, { timeout: 15_000 });
-    const opened = await shown(popup);
-    assert.deepEqual(opened.size, [PHONE.w, PHONE.h], "a window of the phone's size, not a desktop tab");
+    const [tab] = await Promise.all([context.waitForEvent("page", { timeout: 15_000 }), button.click()]);
+    await tab.waitForLoadState("domcontentloaded");
+    await tab.waitForFunction(() => /spent|Made for phones/.test(document.body.innerText), null, { timeout: 15_000 });
+    const opened = await shown(tab);
+    assert.equal(await page.evaluate(() => window.__opened), 0, "Open is a plain link, never a script's window");
+    assert.deepEqual(opened.size, [1440, 900], "a tab of the reviewer's browser, not a window of the phone's size");
+    assert.deepEqual(answers, ["progress", "page"], "the progress page first, then the frame's page in the same tab");
     for (const claim of SCREEN.expect) assert.ok(opened.text.includes(claim), `shows "${claim}": ${JSON.stringify(opened.text)}`);
-    assert.ok(new URL(popup.url()).searchParams.has(OPEN_PARAM), popup.url());
-    /* The link itself is unchanged: a new tab by a modifier key, or a copied address, still goes to the same frame. */
+    assert.ok(new URL(tab.url()).searchParams.has(OPEN_PARAM), tab.url());
+    /* The link itself: a new tab, and a copied address still goes to the same frame. */
     assert.equal(await button.getAttribute("target"), "_blank");
     assert.match(await button.getAttribute("href"), new RegExp(`${OPEN_PARAM}=${slug}~${SCREEN.id}`));
   } finally {

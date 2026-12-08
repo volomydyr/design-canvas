@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CanvasAttachment } from "../types";
 
-const { ONLY_PICTURES, PICTURE_TOO_LARGE, WAIT_FOR_SAVE, OptionPictures, PictureRow, SavedPictures, usePictureDraft } = await import("../note-attachments");
+const { ONLY_PICTURES, PICTURE_TOO_LARGE, WAIT_FOR_SAVE, FieldPictures, OptionPictures, PictureWords, SavedPictures, usePictureDraft } = await import("../note-attachments");
 type Draft = ReturnType<typeof usePictureDraft>;
 
 /**
@@ -54,7 +54,12 @@ describe("the pictures of a comment box", { timeout: 60_000 }, () => {
 
   function Writing({ saving = false }: { saving?: boolean }) {
     draft = usePictureDraft("trips", true, undefined, "one", saving);
-    return createElement("div", { "data-canvas-draft-box": "" }, createElement("textarea", { ref: draft.fieldRef }), createElement(PictureRow, { draft }));
+    return createElement(
+      "div",
+      { "data-canvas-draft-box": "" },
+      createElement("div", { "data-canvas-field": "" }, createElement(FieldPictures, { draft }), createElement("textarea", { ref: draft.fieldRef })),
+      createElement(PictureWords, { draft }),
+    );
   }
   const write = (saving = false) => act(() => root.render(createElement(Writing, { saving })));
   const paste = async (files: File[]) => {

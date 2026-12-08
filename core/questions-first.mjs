@@ -10,10 +10,12 @@ export function questionsFirstLines(canvas) {
   const drain = `node <skill>/tool/drain.mjs --canvas ${canvas}`;
   return (
     `Questions first: read every comment above before you change anything. If a fix needs the reviewer's decision, ask all your ` +
-    `questions in one call (${drain} --ask-batch <file>, a JSON list of { "id", "question", "options" }), start the waiter again ` +
-    `in the background, and meanwhile work the comments those questions do not touch. An open question holds only its own ` +
-    `comment: run the round for the others; the one whose box still asks is left unmarked and worked in a later round once its ` +
-    `answer comes. An answer given in the chat counts: record it with ${drain} --ids <id> --from-chat "<what they answered>" ` +
-    `[--pick <n>]; ${drain} --questions --chat prints the questions to paste there.`
+    `questions in one call (${drain} --ask-batch <file>, a JSON list of { "id", "question", "options", "kind", "blocks" }). ` +
+    `Each says its kind. "waits" when the answer changes this round's result, with "blocks", one line on what it holds: the round ` +
+    `stops before anything changes, ask the same question in the chat with AskUserQuestion in the same turn, start the waiter ` +
+    `again in the background and wait; nothing is captured, marked or shown until it is answered. "with-result" when it does ` +
+    `not: it goes out with the round's result beside the fixed comments, and the round goes on. An answer given in the chat ` +
+    `counts: record it with ${drain} --ids <id> --from-chat "<what they answered>" [--pick <n>]; ${drain} --questions --chat ` +
+    `prints the questions to paste there.`
   );
 }

@@ -27,6 +27,8 @@ type Boot = {
   appUrl: string | null;
   apps?: Record<string, { url: string; door: string | null }>;
   device?: boolean;
+  /** The canvases declared and left off this page because none of their rounds passed yet. */
+  waiting?: string[];
   error: string | null;
 };
 
@@ -64,7 +66,7 @@ const AllCanvases = () => (
   </a>
 );
 
-class Boundary extends Component<{ children: ReactNode; slug: string | null }, { error: unknown }> {
+class Boundary extends Component<{ children: ReactNode; slug: string | null; waiting: boolean }, { error: unknown }> {
   state = { error: null as unknown };
   static getDerivedStateFromError(error: unknown) {
     return { error };
@@ -72,6 +74,13 @@ class Boundary extends Component<{ children: ReactNode; slug: string | null }, {
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
+    if (error instanceof CanvasNotFound && this.props.waiting)
+      return (
+        <Notice title="Not ready yet">
+          <p>{`The ${this.props.slug} canvas isn't shown here until a round of it passes`}</p>
+          <AllCanvases />
+        </Notice>
+      );
     if (error instanceof CanvasNotFound)
       return (
         <Notice title="No such canvas">
@@ -169,7 +178,7 @@ function App({ boot, refreshing }: { boot: Boot; refreshing: number | null }) {
   return (
     /* Keyed by the address, so another canvas starts from its own first state. */
     <>
-      <Boundary key={pathname} slug={canvas}>
+      <Boundary key={pathname} slug={canvas} waiting={canvas !== null && (data.waiting ?? []).includes(canvas)}>
         {canvas === null ? (
           <CanvasIndex canvases={data.canvases} />
         ) : (

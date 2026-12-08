@@ -20,11 +20,12 @@ import { FOCUS_RING, LATE_KEYFRAMES, PULSE_LATER_STYLE } from "./core/canvas-mot
 import { SettingsButton } from "./core/canvas-settings";
 import { useCanvasTheme } from "./core/canvas-theme";
 import { SECTION_PANEL, STAGE } from "./core/canvas-surface";
+import { COPIED_MS, COPY_WORDS, copyText } from "./core/canvas-handoff";
 import { CanvasView } from "./core/canvas-view";
-import { loadComments, loadHome, loadSystem, systemShotUrl, waitingOn } from "./core/comments-client";
+import { CANVAS_SHOTS_ENDPOINT, loadComments, loadHome, loadSystem, systemShotUrl, waitingOn } from "./core/comments-client";
 import { cn } from "./core/cn";
 import { layoutKinds } from "./core/graph-layout";
-import { IconComponent, IconHome, IconSearch } from "./core/icons";
+import { IconCheck, IconComponent, IconCopy, IconHome, IconSearch } from "./core/icons";
 import { systemCellKey } from "./core/system";
 import { SYSTEM_SCREEN } from "./core/system-id.mjs";
 import { allScreens, canvasHidden, type CanvasRegistry, restingScreen } from "./core/types";
@@ -372,6 +373,141 @@ function CoverPicture({ slug, facts, theme }: { slug: string; facts?: HomeFacts;
   );
 }
 
+/** A snap run in progress as the server words it (`?run=1` in core/shots-route.ts), the mod's row's own words. */
+type RunProgress = { label: string; done?: number; total?: number; startedAt: string | null };
+
+/** How often the list asks whether a run is under way while it has no canvas to show. */
+const RUN_POLL_MS = 2000;
+/** How long a run that just ended still reads as building, so its canvases arrive before "No canvas yet" could show. */
+const RUN_SETTLE_MS = 6000;
+
+/** What the list knows of the project's runs: the one under way, or none, and whether the last one stopped without being ready. */
+type RunState = { run: RunProgress | null; stopped: boolean; listening: boolean };
+
+/**
+ * The snap run under way while `active`: undefined until the first answer. A run that ends keeps reading as under way for
+ * `RUN_SETTLE_MS`, the time the page's own declaration poll takes to bring the canvases it passed.
+ */
+function useRunProgress(active: boolean): RunState | undefined {
+  const [run, setRun] = useState<RunState | undefined>(undefined);
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    let last: { run: RunProgress; at: number } | null = null;
+    const ask = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const response = await fetch(`${CANVAS_SHOTS_ENDPOINT}?run=1`, { cache: "no-store" });
+        if (!response.ok || !alive) return;
+        const body = (await response.json()) as { run?: RunProgress | null; stopped?: boolean; listening?: boolean };
+        if (!alive) return;
+        const next = body.run ?? null;
+        if (next) last = { run: next, at: Date.now() };
+        const held = next ?? (last && Date.now() - last.at < RUN_SETTLE_MS ? last.run : null);
+        setRun({ run: held, stopped: !held && body.stopped === true, listening: body.listening === true });
+      } catch {
+        /* The server is restarting: the next ask tries again. */
+      }
+    };
+    void ask();
+    const timer = window.setInterval(ask, RUN_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [active]);
+  return run;
+}
+
+/** Minutes and seconds since `from`, as the mod's row reads it: 0:26, 12:05, 1:02:09. */
+function sinceWords(from: string, now: number): string {
+  const total = Math.max(0, Math.floor((now - Date.parse(from)) / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
+}
+
+/** The prompt the empty list copies: the plain ask that puts a product on a canvas. */
+const FIRST_CANVAS_PROMPT = "Put this product on a canvas";
+
+/**
+ * The list with no canvas to show, centered in the empty state's own card (`data-canvas-empty`, as a canvas's empty tab): while
+ * a run builds the canvases, what it does and how far it is, with nothing to press; after a run that stopped, that Claude is fixing
+ * it while a Claude session listens on the project, with nothing to press, or else the prompt that runs it again; otherwise that
+ * there is no canvas yet and the prompt that asks Claude for one. Nothing until the
+ * server has said whether a run is under way, so none of them flashes.
+ */
+function NoCanvasYet({ state }: { state: RunState | undefined }) {
+  const run = state?.run ?? null;
+  const [now, setNow] = useState(() => Date.now());
+  const [copied, setCopied] = useState<"copied" | null>(null);
+  const building = Boolean(run);
+  useEffect(() => {
+    if (!building) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [building]);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(null), COPIED_MS);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  if (state === undefined) return null;
+  const stopped = !run && state.stopped;
+  const copyButton = (
+    <div className="mt-4 flex items-center gap-2">
+      {/* Wide enough for Copied, so the button never changes size. */}
+      <button
+        type="button"
+        onClick={() => void copyText(FIRST_CANVAS_PROMPT).then((done) => setCopied(done ? "copied" : null))}
+        className={`flex h-9 w-[8.5rem] items-center justify-center gap-1.5 rounded-full bg-white px-4 text-[0.8125rem] font-semibold text-[hsl(180_15%_5.5%)] transition-colors hover:bg-[rgb(223_224_225)] ${FOCUS_RING}`}
+        data-canvas-request-copy=""
+      >
+        {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+        {copied ? "Copied" : COPY_WORDS}
+      </button>
+    </div>
+  );
+  if (stopped)
+    return (
+      <div className="flex min-h-[calc(100vh-180px)] items-center justify-center" data-canvas-empty={state.listening ? "stopped" : "stopped-idle"}>
+        <div className={`flex max-w-[30rem] flex-col items-center gap-2 rounded-[36px] px-10 py-10 text-center ${SECTION_PANEL}`}>
+          <p className="m-0 text-[0.8125rem] font-semibold text-white">The last run stopped</p>
+          {state.listening ? (
+            <p className="m-0 text-[0.75rem] text-[rgb(160_164_164)]">Claude is fixing it; your canvases show up here once a run is ready</p>
+          ) : (
+            <>
+              <p className="m-0 text-[0.75rem] text-[rgb(160_164_164)]">Ask Claude to run it again</p>
+              {copyButton}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  const progress = run ? [run.label, run.total ? `${run.done ?? 0} of ${run.total}` : null, run.startedAt ? sinceWords(run.startedAt, now) : null].filter(Boolean).join(" · ") : null;
+  return (
+    <div className="flex min-h-[calc(100vh-180px)] items-center justify-center" data-canvas-empty={run ? "building" : "none"}>
+      <div className={`flex max-w-[30rem] flex-col items-center gap-2 rounded-[36px] px-10 py-10 text-center ${SECTION_PANEL}`}>
+        <p className="m-0 text-[0.8125rem] font-semibold text-white">{run ? "Claude is building your canvases" : "No canvas yet"}</p>
+        {run ? (
+          <>
+            <p className="m-0 text-[0.75rem] tabular-nums text-[rgb(160_164_164)]" role="status" data-canvas-run-progress="">
+              {progress}
+            </p>
+            <p className="m-0 text-[0.75rem] text-[rgb(160_164_164)]">They show up here once the whole run is ready</p>
+          </>
+        ) : (
+          <>
+            <p className="m-0 text-[0.75rem] text-[rgb(160_164_164)]">Claude photographs every screen of your app and puts them here. Copy the prompt and paste it into your chat</p>
+            {copyButton}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** The dot the canvas dropdown puts after a name when something there waits for the reviewer. */
 function WaitDot() {
   return <span aria-label="Waiting for your review" className="ml-2 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-white align-middle" />;
@@ -394,6 +530,8 @@ export function CanvasIndex({ canvases }: { canvases: CanvasRegistry }) {
   const facts = useHomeFacts(canvases);
   const field = useRef<HTMLInputElement | null>(null);
   const [coverOf] = useState(() => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("cover")));
+  /* No feature canvas to show (none passed yet): the list says why, and while a run builds them, how far it is. */
+  const run = useRunProgress(!coverOf && Object.values(canvases).every((one) => one.system));
   if (canvasHidden()) notFound();
   /* The cover page: one canvas in small at the cover's size, for `tool/canvas-cover.mjs` to photograph. */
   if (coverOf && canvases[coverOf])
@@ -427,7 +565,7 @@ export function CanvasIndex({ canvases }: { canvases: CanvasRegistry }) {
   const nothing = names.length > 0 && groups.length === 0 && !showSystem;
   const firstMatch = (showSystem ? system : null) ?? groups[0]?.cards[0]?.slug ?? null;
   const total = pages.length;
-  const search = names.length > 0 ? (
+  const search = total > 0 ? (
     <label className="flex h-9 w-[280px] max-w-[calc(100vw-124px)] items-center gap-2 rounded-full bg-[rgb(38_42_42)] px-4">
       <IconSearch className="shrink-0 text-[rgb(156_163_175)]" />
       <input
@@ -470,11 +608,7 @@ export function CanvasIndex({ canvases }: { canvases: CanvasRegistry }) {
       </button>
     </div>
   ) : null;
-  const notDeclared = names.length === 0 ? (
-    <p className="mt-8 max-w-2xl text-[0.875rem] leading-6 text-[rgb(152_154_154)]">
-      No canvases declared yet. Export a `CANVASES` record from design-canvas/project/flows.ts, then run node design-canvas/capture.mjs
-    </p>
-  ) : null;
+  const noCanvas = total === 0 ? <NoCanvasYet state={run} /> : null;
   /* A card: the picture on its bed inside the card, the name and one line of facts under it, inside the card too. */
   const Card = ({ slug, name, picture, line }: { slug: string; name: string; picture: ReactNode; line: string }) => (
     <a href={`/design-canvas/${slug}`} className={`group flex flex-col rounded-2xl bg-[rgb(40_45_46)] p-2 ring-1 ring-inset ring-[rgb(51_56_56)] transition-colors hover:bg-[rgb(48_54_55)] hover:ring-[rgb(58_64_65)] ${FOCUS_RING}`} data-canvas-home-card={slug}>
@@ -566,7 +700,7 @@ export function CanvasIndex({ canvases }: { canvases: CanvasRegistry }) {
           </div>
         ))}
         {nothingFound}
-        {notDeclared}
+        {noCanvas}
         </div>
       </section>
     </div>,

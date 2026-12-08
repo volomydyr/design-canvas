@@ -719,6 +719,27 @@ export function otherHost(request, origin) {
   return readVerdict(request, { origins: [origin] }).refuse ? "offline" : "load";
 }
 
+/** How long the check waits for a page to hold still before it reads it (`settleSheets`). */
+const SETTLE_MS = 8_000;
+
+/**
+ * A read from another host answered from the run's kept answers: a page's own part (a font, a CDN script or stylesheet, an
+ * image) by `servePart`, data by `serveOutside`, anything else sent on as it is.
+ */
+async function keptOutside(route, origin) {
+  const { isOutsidePart, isOutsideRead } = await import("../network.mjs");
+  const { servePart, serveOutside } = await import("../outside-reads.mjs");
+  const request = route.request();
+  const sendOn = () => route.continue().catch(() => undefined);
+  try {
+    if (isOutsidePart(request, { origins: [origin] })) return await servePart(route);
+    if (isOutsideRead(request, { origins: [origin] })) return await serveOutside(route);
+  } catch {
+    return sendOn();
+  }
+  return sendOn();
+}
+
 /** The page a blank check (an option with no real screen to stand in) opens. */
 const BLANK_ROUTE = "/__design-canvas-blank.html";
 /** The element of the blank page an option is put in. */
@@ -871,7 +892,9 @@ async function openScreen(browser, { root, question, setup, script, address, ste
          a font from a CDN), so the checked page is drawn as the frame is; data from it fails as offline, as on the frame. */
       const how = otherHost(route.request(), setup.origin);
       if (how === "offline") return route.abort("internetdisconnected");
-      if (how === "load") return route.continue();
+      /* Read from another host as the capture reads it: the run's first answer is kept and every later page of the run gets the
+         same one (outside-reads.mjs), so today's page and the option's never differ by what a host sent or how fast. */
+      if (how === "load") return keptOutside(route, setup.origin);
       if (blank && url.pathname === BLANK_ROUTE) return route.fulfill({ status: 200, contentType: "text/html", body: blank });
       return answer(route);
     });
@@ -906,30 +929,50 @@ const STYLE_KEYS = ["display", "visibility", "opacity"];
 /* The page's document as the browser holds it, read through the DevTools protocol (`snapshotOf` and `treeOf` in visual-world.mjs),
    so nothing a page's script does to its own DOM functions can change what is read. */
 
-/* The stylesheet requests each checked page has in flight, read from the browser's side, out of the page's reach. */
+/* The stylesheet requests, and all requests, each checked page has in flight, read from the browser's side, out of the page's reach. */
 const sheetRequests = new WeakMap();
+const allRequests = new WeakMap();
 
-/** Follow a page's stylesheet requests from now on, for `settleSheets`. */
+/** Follow a page's requests from now on, for `settleSheets`: its stylesheets, and every request (a look's late data or icons). */
 export function watchSheets(page) {
   const pending = new Set();
+  const every = new Set();
   sheetRequests.set(page, pending);
+  allRequests.set(page, every);
   page.on("request", (request) => {
     if (request.resourceType() === "stylesheet") pending.add(request);
+    every.add(request);
   });
-  for (const done of ["requestfinished", "requestfailed"]) page.on(done, (request) => pending.delete(request));
+  for (const done of ["requestfinished", "requestfailed"])
+    page.on(done, (request) => {
+      pending.delete(request);
+      every.delete(request);
+    });
 }
 
 /**
- * Wait until the page's stylesheets have arrived, at most `ms`: no stylesheet request of the page in flight (an @import's and a
- * late <link>'s too, on a page `watchSheets` follows), the page's sheets the same over two reads, and the fonts they name
- * loaded. A sheet still on its way when the check reads the page would read as a sheet that changed, on one run and not the next.
+ * Wait until the page has arrived, at most `ms`: no stylesheet request of the page in flight (an @import's and a late <link>'s
+ * too, on a page `watchSheets` follows), the page's sheets the same over two reads, and the fonts they name loaded; and, on a
+ * followed page, no request of any kind in flight, no short timer left to fire and the document unchanged over those reads. A
+ * sheet, an icon set or data still on its way when the check reads the page would read as a change on one run and not the next,
+ * so today's page and the option's are each read once they hold still.
  */
-export async function settleSheets(page, ms = 5000) {
+export async function settleSheets(page, ms = SETTLE_MS) {
   const ends = Date.now() + ms;
   const pending = sheetRequests.get(page);
+  const every = allRequests.get(page);
   const read = () =>
     page
       .evaluate(() => {
+        /* Changes to the document since the first read, counted by an observer kept on the page under a private key. */
+        const key = Symbol.for("design-canvas.check.mutations");
+        if (!window[key]) {
+          const box = { n: 0 };
+          new MutationObserver((records) => (box.n += records.length)).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+          window[key] = box;
+        }
+        const timers = typeof window.__canvasPending === "function" ? window.__canvasPending() : 0;
+        const dom = `${window[key].n}:${timers}`;
         const sheetOf = (sheet) => {
           try {
             return [...sheet.cssRules].map((rule) => (rule instanceof CSSImportRule ? `@${rule.styleSheet ? sheetOf(rule.styleSheet) : "-"}` : "r")).join("");
@@ -938,7 +981,7 @@ export async function settleSheets(page, ms = 5000) {
             return "?";
           }
         };
-        return `${[...document.querySelectorAll('link[rel~="stylesheet"]')].map((link) => (link.sheet ? "s" : "-")).join("")}|${[...document.styleSheets].map(sheetOf).join(",")}`;
+        return `${dom}|${[...document.querySelectorAll('link[rel~="stylesheet"]')].map((link) => (link.sheet ? "s" : "-")).join("")}|${[...document.styleSheets].map(sheetOf).join(",")}`;
       })
       .catch(() => null);
   let last = await read();
@@ -948,8 +991,9 @@ export async function settleSheets(page, ms = 5000) {
     const now = await read();
     quiet = now === last ? quiet + 1 : 0;
     last = now;
-    /* Followed: settled once nothing is in flight and the sheets held still. Not followed: after a few quiet reads. */
-    if (pending ? pending.size === 0 && quiet >= 2 : quiet >= 4) break;
+    /* Followed: settled once nothing is in flight, no short timer is left and the page held still. Not followed: after a few quiet reads. */
+    const idle = !pending || (pending.size === 0 && (every?.size ?? 0) === 0 && /^\d+:0\|/.test(now ?? ""));
+    if (pending ? idle && quiet >= 2 : quiet >= 4) break;
   }
   await page.evaluate((limit) => Promise.race([document.fonts?.ready, new Promise((resolve) => setTimeout(resolve, limit))]), Math.max(0, ends - Date.now())).catch(() => undefined);
 }

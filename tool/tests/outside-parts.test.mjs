@@ -1,7 +1,7 @@
 /**
  * A page's own files from other hosts (outside-reads.mjs `servePart`, routed by `guardWrites` in browser-guards.mjs): a font
  * stylesheet, a font, a CDN script or stylesheet, an image from another host is fetched once per run and every later load gets
- * that copy. A first fetch that has not answered after `PART_CUTOFF_MS` is failed for the page, kept as failed for the run, and
+ * that copy; one that does not change (`lastingPart`) is kept for the project, so later runs get it with no fetch. A first fetch that has not answered after `PART_CUTOFF_MS` is failed for the page, kept as failed for the run, and
  * named once, so no navigation waits on it again. The app's own files are never cut, however slow.
  *
  *   - which requests are page parts from another host, without a browser (`isOutsidePart` in network.mjs)
@@ -133,7 +133,7 @@ async function load(browser, base) {
   }
 }
 
-needsProject("in a real browser, a <head> stylesheet from a host that never answers is cut within the cutoff, once per run; one that answers is fetched once and reused; a new run fetches again", async () => {
+needsProject("in a real browser, a <head> stylesheet from a host that never answers is cut within the cutoff, once per run; one that answers is fetched once and reused, by later runs too (kept for the project); a new run asks the dead host again", async () => {
   const require = createRequire(path.join(PROJECT, "package.json"));
   const { chromium } = require("playwright");
   const net = await servers();
@@ -165,7 +165,7 @@ needsProject("in a real browser, a <head> stylesheet from a host that never answ
 
     process.env.CANVAS_OUTSIDE_RUN = "parts-run-2";
     const { result: fresh } = await printed(() => load(browser, net.base));
-    assert.equal(net.hits.cdn, 2, "a new run fetches the answering host again");
+    assert.equal(net.hits.cdn, 1, "a new run serves the answering host's stylesheet from the project's copy");
     assert.equal(net.hits.dead, 2, "and asks the dead host again");
     assert.equal(fresh.color, "rgb(1, 2, 3)");
     assert.ok(fresh.ms < PART_CUTOFF_MS + 2_000, `${fresh.ms} ms`);

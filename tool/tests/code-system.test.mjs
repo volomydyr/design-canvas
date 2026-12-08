@@ -332,12 +332,15 @@ test("a project with no system file of its own gets the starter, so the generate
   }
 });
 
-test("a web app drawn on the specimen page keeps its Design System current on every run; any other app only when asked", () => {
+test("a web app drawn on the specimen page keeps a Design System it has current on every run; never starts one unasked", () => {
   const canvasDir = path.join(scratch("work"), "design-canvas");
   try {
     mkdirSync(path.join(canvasDir, "project"), { recursive: true });
-    assert.equal(systemWork({ canvasDir, asked: null, fromCode: true }), "asked");
+    assert.equal(systemWork({ canvasDir, asked: null, fromCode: true }), "off");
     assert.equal(systemWork({ canvasDir, asked: null, fromCode: false }), "off");
+    mkdirSync(path.join(canvasDir, "shots", "_system"), { recursive: true });
+    writeFileSync(path.join(canvasDir, "shots", "_system", "manifest.json"), JSON.stringify({ sets: [{ id: "button" }] }));
+    assert.equal(systemWork({ canvasDir, asked: null, fromCode: true }), "asked", "a Design System it already has is kept current");
     writeFileSync(path.join(canvasDir, "project", "system-later.txt"), "on hold\n");
     assert.equal(systemWork({ canvasDir, asked: "all", fromCode: true }), "hold");
     assert.equal(systemFromCode({ kind: "web", system: true }, null, false), true, "Next, with no adapter file");

@@ -1023,6 +1023,11 @@ const partsOf = (route) => {
   const routed = /^!?\//.test(hash) ? hash.replace(/^!/, "").split("?")[0] : "";
   return [...address.split("?")[0].split("/"), ...routed.split("/")].filter(Boolean);
 };
+/** The state a device address sets up (`/?canvas=signed-in` is "signed in"), in words, or null. */
+const stateOfAddress = (route) => {
+  const state = new URLSearchParams(String(route ?? "").split("#")[0].split("?")[1] ?? "").get("canvas");
+  return state ? wordsOf(state).join(" ") || null : null;
+};
 /** A hash route (`/#/settings`): a page of its own in an app that switches pages on the hash, never the app's one page. */
 const hashRouted = (route) => /#!?\/./.test(String(route ?? ""));
 
@@ -1105,6 +1110,18 @@ function pageUnits(explored) {
  * when the run explored exactly one page under a name the person gave.
  */
 export function pageCanvases(explored, { taken = [], single = null } = {}) {
+  /* A canvas named on a rerun that the explored pages already make, as one of a one-page app's places: that canvas, under its own
+     slug and in its own place, as the whole run makes it. Naming it never moves the app's root onto its slug, which would give
+     the place it names another one ("<slug>-2"). */
+  if (single) {
+    const whole = everyCanvas(explored, { taken: taken.filter((one) => one !== single), single: null });
+    const named = whole.filter((one) => one.slug === single);
+    if (whole.length > 1 && named.length === 1) return named;
+  }
+  return everyCanvas(explored, { taken, single });
+}
+
+function everyCanvas(explored, { taken, single }) {
   const byRoute = new Map();
   for (const [key, unit] of pageUnits(explored))
     for (const screen of unit.screens) {
@@ -1134,12 +1151,20 @@ export function pageCanvases(explored, { taken = [], single = null } = {}) {
   /* A one-page app is named after the app; a page on a hash route of that app is named after its route or heading, as a page on
      its own path is. */
   const apps = pages.map((page) => appOf(page.screens));
-  const own = pages.map((page, at) => (hashRouted(page.route) ? null : apps[at]) ?? (page.byPresses && headingOf(page).trim() ? headingOf(page).trim() : pageName(page.route, headingOf(page))));
+  /* A phone or tablet page at the app's start (`/`, any state the address sets up) has no words of its own in its address: the
+     screen the app shows names it, as the explorer read it (its title, or its selected tab). */
+  const deviceStart = (page) => partsOf(page.route).length === 0 && page.screens.length > 0 && page.screens.every((one) => one.device) && headingOf(page).trim();
+  const own = pages.map((page, at) => (hashRouted(page.route) ? null : apps[at]) ?? ((page.byPresses || deviceStart(page)) && headingOf(page).trim() ? headingOf(page).trim() : pageName(page.route, headingOf(page))));
   /* Pages with one name each take the words before it in their address, one more word at a time, until they differ. */
   const names = [...own];
   for (const name of new Set(own)) {
     const twins = own.flatMap((other, index) => (other === name ? [index] : []));
     if (twins.length < 2) continue;
+    /* Device pages at the app's start that show the same screen differ by the state their address sets up ("Records, signed in"). */
+    if (twins.every((index) => deviceStart(pages[index]) && stateOfAddress(pages[index].route))) {
+      for (const index of twins) names[index] = `${name}, ${stateOfAddress(pages[index].route)}`;
+      if (new Set(twins.map((index) => names[index])).size === twins.length) continue;
+    }
     const longest = Math.max(...twins.map((index) => addressName(pages[index].route).before.length));
     for (let words = 1; words <= longest; words += 1) {
       for (const index of twins) {
@@ -1615,8 +1640,21 @@ export function collapseTemplates(screens, edges = []) {
     (plain(a.surface ?? "") === plain(b.surface ?? "") || titlePattern(a.surface ?? "", b.surface ?? "") || (plain(a.surface ?? "") === plain(rep.surface ?? "") && plain(b.surface ?? "") === plain(one.surface ?? ""))) &&
     (overlap(maskedLines(a), maskedLines(b)) >= SAME_TEMPLATE || shapeOf(a) === shapeOf(b) || (Boolean(headOf(a)) && headOf(a) === headOf(b)));
   const gone = new Set();
+  /* What a state's own controls lead to, one press deeper and not a tap on the surface (a card's Raise and Keep): by the press's
+     name, data out. */
+  const childOf = new Map();
+  for (const one of screens) {
+    const steps = one.steps ?? [];
+    if (steps.length === 0 || tapped(one)) continue;
+    const parent = bySteps.get(key(one, steps.slice(0, -1)));
+    if (!parent || parent === one) continue;
+    if (!childOf.has(parent.id)) childOf.set(parent.id, new Set());
+    childOf.get(parent.id).add(dataOut(plain(pressNamed(one))));
+  }
+  const buttonsOf = (one) => [...(childOf.get(one.id) ?? [])].sort().join("\n");
   /* In a story, a card on the way to one the kept story never showed, that the kept one shows too (its first card), is drawn as the
-     kept one's: its presses lead there, and it is not shown twice. */
+     kept one's: its presses lead there, and it is not shown twice. Never a card whose own controls lead elsewhere than the kept
+     one's (a card with Raise and Keep drawn as a card with none): it stays itself, so each press is drawn from the card that holds it. */
   const reused = new Map();
   for (const [one, rep] of dropped) {
     const shown = within(rep);
@@ -1632,7 +1670,7 @@ export function collapseTemplates(screens, edges = []) {
       if (!needed.has(other.id)) gone.add(other.id);
       else if (!fresh.includes(other) && story) {
         const twin = other === one ? rep : shown.find((state) => sameState(state, other, [rep, one]));
-        if (twin) reused.set(other.id, twin.id);
+        if (twin && buttonsOf(twin) === buttonsOf(other)) reused.set(other.id, twin.id);
       }
     }
   }

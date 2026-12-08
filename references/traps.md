@@ -40,6 +40,7 @@ with the cause and the fix in a few lines; a project cannot meet those.
 74. A step on a phone breaks when a row's status changes
 75. A changed screen with no Hold to See Before
 76. A re-explore marks screens as new or gone though nothing changed
+77. Impeccable flags the canvas's own evidence sheets
 
 ---
 
@@ -549,8 +550,22 @@ now decides each press in the app's own order, and writes the pages of a several
 explorations of an unchanged app are identical. A canvas explored before keeps every id; its next exploration adds a few
 states and may change some steps once, and after that it is stable.
 
-**Fix.** Nothing for the explorer itself. When the run's note names states that did not show again from a fresh load, their
-content changes per visit: plant the data in settings `storage`, or fix the clock (`clock`).
+**Fix.** Nothing for the explorer itself. The explorer reaches such a state once more and watches it until it holds still; a
+press the browser does not make is tried again before its turn, the last time with longer waits; every press still not made
+is named in the closing note with its state and why. When the run's note names states that did not show again from a fresh
+load, their content changes per visit: plant the data in settings `storage`, or fix the clock (`clock`).
+
+## 77. Impeccable flags the canvas's own evidence sheets
+
+**Symptom.** An Impeccable audit or critique of the project lists findings on pages under
+`design-canvas/evidence/<slug>/sheets/`, and the install check then names lines in the project's `.impeccable/config.json`
+that point into the canvas folder.
+
+**Why.** Those pages are the canvas's own evidence sheets (references and comparisons the exploration writes), not the
+product. Impeccable reads them because they are HTML in the project.
+
+**Fix.** Skip Impeccable's findings on `design-canvas/evidence/<slug>/sheets/`: they are never the product's to fix. Never
+write an ignore entry for them into a project's config (`.impeccable/config.json` or any other tracked file).
 
 ---
 

@@ -1,14 +1,14 @@
 /**
- * design-canvas — the reviewer's go: nothing of an exploration is built before the reviewer has answered the plan shown in chat.
+ * design-canvas — the go: nothing of an exploration is built from a plan that has not passed every plan check and been printed.
  *
- *   explore-map.mjs --canvas <slug> --print   records that the plan was shown (`recordPrinted`), with what it held
- *   explore-map.mjs --canvas <slug> --go      records the go (`recordGo`); the hook lets this command run only when the person
- *                                             typed a message after the tool call that ran --print (`answeredAfterPrint`)
+ *   explore-map.mjs --canvas <slug> --print   runs every plan check and records the plan it printed (`recordPrinted`)
+ *   explore-map.mjs --canvas <slug> --go      records the go (`recordGo`) right after, in the same turn: no reply is awaited,
+ *                                             since the plans reach the reviewer with the first round's result
  *   the brief (--brief) and the round         refuse without a go that still holds (`goProblem`)
  *
  * What a go covers is each direction's difference and screen, page by page (`planSnapshot`). An edit after the go clears it only
  * when a page or a direction was added, or a direction's `differs` or `screen` was rewritten (`planChanges`): a word or two changed
- * keeps it, so a wording fix never asks the reviewer twice.
+ * keeps it, so a wording fix never needs a new print.
  *
  * The record is `design-canvas/rounds/explore-<slug>.go.json`: `{ printed: { at, snapshot }, go: { at, snapshot } }`.
  *
@@ -53,7 +53,7 @@ export function planSnapshot(map) {
   return out;
 }
 
-/** What changed between two snapshots that needs the reviewer's eyes again, in plain words; empty when nothing did. */
+/** What changed between two snapshots that needs the plan checked and printed again, in plain words; empty when nothing did. */
 export function planChanges(before, after) {
   const changes = [];
   for (const [question, entries] of Object.entries(after ?? {})) {
@@ -101,17 +101,31 @@ export function recordPrinted({ canvasDir, slug, map, now = new Date() }) {
 
 /** The command line that shows the plan, and the one that records the go, as a refusal names them. */
 const steps = (tool, slug) =>
-  `show the directions with ${tool} --canvas ${slug} --print, end your turn and wait for the reviewer's answer, then record it with ${tool} --canvas ${slug} --go ` +
-  `(it works once they have answered after the plan was shown, also when their first message already said to go ahead)`;
+  `check and print the plan with ${tool} --canvas ${slug} --print, then record the go with ${tool} --canvas ${slug} --go at once ` +
+  `(no reply is awaited: the plans go to the reviewer with the first round's result)`;
 
 /** `--go`: `{ ok: true }` once recorded, or `{ problem }` in one plain line. `tool` is how a line names explore-map.mjs. */
 export function recordGo({ canvasDir, slug, map, tool = "explore-map.mjs", now = new Date() }) {
   const record = readGo(canvasDir, slug);
-  if (!record.printed) return { problem: `the plan of ${slug} was never shown, so there is nothing to say go to: ${steps(tool, slug)}` };
+  if (!record.printed) return { problem: `the plan of ${slug} was never checked and printed, so there is nothing to go on: ${steps(tool, slug)}` };
   const changes = planChanges(record.printed.snapshot, planSnapshot(map));
-  if (changes.length > 0) return { problem: `the plan changed since it was shown (${changes.join("; ")}), so the reviewer has not seen it: ${steps(tool, slug)}` };
+  if (changes.length > 0) return { problem: `the plan changed since it was printed (${changes.join("; ")}), so its checks have not run on it: ${steps(tool, slug)}` };
   writeGo(canvasDir, slug, { ...record, go: { at: now.toISOString(), snapshot: planSnapshot(map) } });
   return { ok: true };
+}
+
+/**
+ * Pages of an exploration built in parts join its go once `--next-pages` has checked their plans: the printed plan and the go both
+ * cover them from then on. A map with no go recorded is left as it is. Returns whether the record changed.
+ */
+export function extendGo({ canvasDir, slug, map }) {
+  const record = readGo(canvasDir, slug);
+  if (!record.go) return false;
+  const added = planSnapshot(map);
+  const next = { ...record, go: { ...record.go, snapshot: { ...record.go.snapshot, ...added } } };
+  if (record.printed) next.printed = { ...record.printed, snapshot: { ...record.printed.snapshot, ...added } };
+  writeGo(canvasDir, slug, next);
+  return true;
 }
 
 /**
@@ -122,13 +136,13 @@ export function recordGo({ canvasDir, slug, map, tool = "explore-map.mjs", now =
 export function goProblem({ canvasDir, slug, map, built = false, tool = "explore-map.mjs" }) {
   if (built) return null;
   const record = readGo(canvasDir, slug);
-  if (!record.go) return `nothing is built before the reviewer's go: ${steps(tool, slug)}`;
+  if (!record.go) return `nothing is built before the go: ${steps(tool, slug)}`;
   const changes = planChanges(record.go.snapshot, planSnapshot(map));
   if (changes.length === 0) return null;
   const { go, ...rest } = record;
   void go;
   writeGo(canvasDir, slug, rest);
-  return `the plan changed after the reviewer's go (${changes.join("; ")}), so the go no longer covers it: ${steps(tool, slug)}`;
+  return `the plan changed after the go (${changes.join("; ")}), so the go no longer covers it: ${steps(tool, slug)}`;
 }
 
 /* ------------------------------------------------------------------ the shared base, finished */
@@ -158,7 +172,7 @@ export function readBaseReady(canvasDir, slug) {
   }
 }
 
-/* ------------------------------------------------------------------ the transcript: was the plan answered? */
+/* ------------------------------------------------------------------ the transcript: was a question answered (--ask-references)? */
 
 /* The harness's own wrappers in a typed entry: never the person's words. */
 const WRAPPERS = /<(system-reminder|command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|bash-input|bash-stdout|bash-stderr|task-notification)>[\s\S]*?<\/\1>/g;

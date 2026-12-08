@@ -654,10 +654,12 @@ if (has("live")) {
   const shownAnyway = [];
   const undecided = [];
   const cased = [];
+  /* Frames this run does not touch: a run's notes name only its own frames, so they are counted in one line. */
+  const outside = new Set();
   for (const one of staleFound) {
     if (opened.has(one.screen)) {
       if (!problems.live.some((line) => line.startsWith(`${one.screen}: `) && line.includes(`"${one.claim}"`))) shownAnyway.push(one);
-    } else if (only.length > 0 && !only.includes(one.screen)) notes.push(`outside --only: ${staleClaimLine(one)}`);
+    } else if (only.length > 0 && !only.includes(one.screen)) outside.add(one.screen);
     /* No trace in the project (copy that is gone, or data the app fetches): only a page tells which, so a run that opens none
        says so rather than failing on what may be data. */
     else if (traceless(one)) undecided.push(one);
@@ -665,6 +667,8 @@ if (has("live")) {
     else if (one.caseOnly) cased.push(one);
     else problems.claims.push(staleClaimLine(one));
   }
+  if (outside.size > 0)
+    notes.push(`${outside.size} frame(s) outside --only hold words whose sources changed since their pictures: a run of the whole canvas checks them`);
   if (undecided.length > 0)
     notes.push(
       `${undecided.length} claim(s) of frames whose sources changed are in no file the app ships, so they are copy that is gone or data the app fetches: ` +

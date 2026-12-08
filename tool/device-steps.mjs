@@ -3,7 +3,8 @@
  * (`tool/drivers/`) over the tree it reads, so "the control named Pay" means one thing on every platform and on the web.
  *
  *   { click: "Pay" }                    the one showing control with that exact name (`role`, `within`, `nth` as on the web), tapped
- *   { fill: "Email", with: "a@b.c" }    a field by its label, then its placeholder; its text replaced
+ *   { fill: "Email", with: "a@b.c" }    a field by its label, then its placeholder, then the nameless field its words are
+ *                                       drawn on or beside (a placeholder the app draws as a text of its own); its text replaced
  *   { press: "Enter", on: "Email" }     a key; `on` focuses the field first
  *   { waitText: "Saved" }               until the words are on the open surface (the open stack, else the screen), a label's line
  *                                       breaks read as spaces; `seconds`
@@ -91,6 +92,32 @@ export function inFullView(tree, target, screen) {
   const top = Math.max(-1, scroller ? scroller.box.y - 1 : -1);
   const bottom = Math.min(screen.h + 1, scroller ? scroller.box.y + scroller.box.h + 1 : screen.h + 1);
   return box.y >= top && box.y + box.h <= bottom;
+}
+
+/**
+ * The nameless field a name's words are drawn on or beside, or null: a field whose placeholder the app draws as a text of its own
+ * (a ZStack of a Text and an empty TextField) has neither name nor placeholder in the tree, and the words a person reads on it are
+ * that text's. The words must show as one node's whole label; the field is the showing nameless field of `roles` on the same
+ * surface whose box holds the words' middle, else the nearest one on the same row. Two words nodes, or two fields equally near,
+ * answer null, so a step never types into a guess.
+ */
+export function fieldUnderWords(tree, name, roles = FIELD_ROLES) {
+  if (typeof name !== "string" || !name.trim() || isTagTarget(name) || isNearTarget(name) || isTextTarget(name)) return null;
+  const want = oneLine(name);
+  const nodes = (tree?.nodes ?? []).filter((node) => isShowing(tree, node) && node.box);
+  const words = nodes.filter((node) => oneLine(node.label) === want && !roles.includes(node.role));
+  if (words.length !== 1) return null;
+  const text = words[0];
+  const fields = nodes.filter((node) => roles.includes(node.role) && !oneLine(node.label) && node.surface === text.surface && (node.actions ?? []).includes("setText"));
+  const mid = { x: text.box.x + text.box.w / 2, y: text.box.y + text.box.h / 2 };
+  const holds = fields.filter((node) => mid.x >= node.box.x && mid.x <= node.box.x + node.box.w && mid.y >= node.box.y && mid.y <= node.box.y + node.box.h);
+  if (holds.length === 1) return holds[0];
+  if (holds.length > 1) return null;
+  const row = fields.filter((node) => node.box.y < text.box.y + text.box.h && node.box.y + node.box.h > text.box.y);
+  if (row.length === 0) return null;
+  const far = (node) => Math.abs(node.box.x + node.box.w / 2 - mid.x);
+  const sorted = row.sort((a, b) => far(a) - far(b));
+  return sorted.length > 1 && far(sorted[0]) === far(sorted[1]) ? null : sorted[0];
 }
 
 /** The line a scroll step that moved nothing fails with, on a device and in a browser. */
@@ -192,7 +219,21 @@ export async function runDeviceSteps(driver, steps, { dismissals, clock = realCl
         await act({ node: target, action: "tap" });
       } else if ("fill" in step) {
         const spec = { name: step.fill, kind: "field", roles: step.role ? [step.role] : FIELD_ROLES, within: step.within, label: "field" };
-        const target = await one(spec, appear);
+        /* A field by its name or placeholder first; one whose words are drawn as a text of their own on it is met too, the wait
+           ending as soon as either shows. */
+        const drawnOn = (tree) => (step.within ? null : fieldUnderWords(tree, step.fill, spec.roles));
+        let target = null;
+        for (const limit = clock.now() + appear; ; ) {
+          const tree = await read();
+          if (showingMatches(tree, spec).length > 0) {
+            target = await one(spec, 0);
+            break;
+          }
+          target = drawnOn(tree);
+          if (target || clock.now() >= limit) break;
+          await clock.sleep(POLL_MS);
+        }
+        target ??= await one(spec, 0);
         if (!(target.actions ?? []).includes("setText")) throw new StepError(`${describeNode(target)} takes no typed text`, { kind: "failed" });
         await act({ node: target, action: "setText", text: step.with });
       } else if ("press" in step) {

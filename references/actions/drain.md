@@ -9,9 +9,9 @@ opened; the rest end the round `ROUND CAPTURED`: open what it names, then run th
 Before:
 - Only notes a Hand Off carried: `--ids` refuses any other; `--before-handoff` only when the reviewer asked in chat to look early.
 - A note asking to remove its own frame: `--ids cN --removed` (an explorer frame leaves by it; a hand-written one first), never a move. It closes the note: no approval waits, so say in the chat which screen was taken out.
-- Questions first, only where you would otherwise guess: every question of a send in one `--ask-batch <file>` call (JSON list of
-  { id, question, options }, any number of options each); nothing is marked worked and no round runs until they are answered or you
-  used `--ask-again` once; `--questions [--chat]` shows where they stand; `--chat-answer-file` records an answer given in the chat.
+- Questions first, only where you'd guess: all of a send in one `--ask-batch <file>` ({ id, question, options, kind, blocks }).
+  `waits` + one-line `blocks` if the answer changes the result: ask the same with AskUserQuestion that turn; nothing is captured,
+  marked or shown until answered (`--from-chat` records a chat answer). `with-result` if not: it goes out with the result.
 - The fix is on screen: each `--shown-on` frame was photographed after the note was written. A fix in a hover, an open
   menu or a later step names the frame that shows that state.
 - The fix was looked at: each `--shown-on` frame's new picture, or the round's contact sheet that draws it, was opened with

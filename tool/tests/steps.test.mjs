@@ -514,3 +514,44 @@ test("in a browser: the first step waits up to 25 seconds for a page still arriv
     await browser.close();
   }
 });
+
+/** Rows whose names carry an emoji or live amounts beside the words a step names them by. */
+const NAMED = `<body style="margin:0;font:14px sans-serif">
+  <button class="b" id="coffee">☕ Coffee</button>
+  <button class="b" id="groceries"><span aria-hidden="true">🛒</span> Groceries and household <span>$10</span> <span>$5 left this week of $300 this month and a long tail</span></button>
+  <button class="b" id="save-plain">Save</button><button class="b" id="save-icon">💾 Save</button>
+  <button class="b" id="incomes">Incomes</button>
+  <button class="b" id="tax-a">Taxes paid $350</button><button class="b" id="tax-b">Taxes due $20</button>
+  <div id="out"></div>
+  <script>document.querySelectorAll(".b").forEach((b) => { b.onclick = () => { document.getElementById("out").textContent = b.id; }; });</script></body>`;
+
+test("in a browser: a step's words meet a control whose name adds an emoji or symbol, exact names first, and the start of a name only alone and noted", inBrowser, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(NAMED);
+    const out = () => page.evaluate(() => document.getElementById("out").textContent);
+    const notes = [];
+    const onNote = (line) => notes.push(line);
+    await runSteps(page, parseSteps([{ click: "Coffee" }]), { onNote });
+    assert.equal(await out(), "coffee", "an emoji in front of the words");
+    assert.deepEqual(notes, [], "a name that only adds an emoji is the control's name: no note");
+    await runSteps(page, parseSteps([{ click: "Save" }]), { onNote });
+    assert.equal(await out(), "save-plain", "the exact name is preferred over the same words with an emoji");
+    await runSteps(page, parseSteps([{ click: "Groceries and household" }]), { onNote });
+    assert.equal(await out(), "groceries", "the row whose name begins with the words, its live amounts after them");
+    assert.equal(notes.length, 1, notes.join("\n"));
+    assert.match(notes[0], /^step 1 \(click "Groceries and household"\): no control is named exactly "Groceries and household", so it pressed the one whose name begins with those words: "Groceries and household \$10 \$5 left this week of \$300 this month and a long tail"$/, "the note names the full name it pressed");
+    assert.ok(!notes[0].includes("\n"), "the note is one line");
+    await assert.rejects(runSteps(page, [{ click: "Income" }], { onNote }), (error) => {
+      assert.match(error.message, /^step 1 \(click "Income"\): no visible control named "Income"\. What is showing: .*"Incomes"/, "a longer word is not the words' start");
+      assert.ok(!error.message.includes("\n"), "the failure is one line");
+      assert.match(error.message, /"Groceries and household \$10 \$5 left this week of \$\.\.\."/, "a long name is cut, not dropped, and is the accessible name the step is compared with");
+      assert.ok(!error.message.includes("🛒"), "an emoji hidden from the accessibility tree is not shown as part of a name");
+      return true;
+    });
+    await assert.rejects(runSteps(page, [{ click: "Taxes" }], { onNote }), /no control is named exactly "Taxes", and 2 visible controls have names that begin with those words: add nth/);
+  } finally {
+    await browser.close();
+  }
+});

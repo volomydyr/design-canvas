@@ -56,9 +56,9 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { launchTracked } from "./browser-lifecycle.mjs";
+import { closedUnder, launchTracked } from "./browser-lifecycle.mjs";
 import { toolCommand } from "./project-root.mjs";
-import { isOutsidePart, isOutsideRead, isSessionRefresh, QUIET_CAP_MS, readVerdict, socketWatched, socketWriteVerdict, trackRequests, writesPolicy, writeVerdict } from "./network.mjs";
+import { isOutsidePart, isOutsideRead, isSessionRefresh, QUIET_CAP_MS, readsByName, readVerdict, socketWatched, socketWriteVerdict, trackRequests, writesPolicy, writeVerdict } from "./network.mjs";
 import { runStore, serveOutside, servePart } from "./outside-reads.mjs";
 
 /* Every tool that launches a browser goes through `launchBrowser` below, so every one of them gets the lifecycle (a close in a
@@ -258,8 +258,11 @@ export const CLIPBOARD_PERMISSIONS = ["clipboard-write"];
  * One context per frame: a context's storage (localStorage, sessionStorage, cookies the app sets) is every page's in it, so a
  * frame's steps would change the next frame, or a frame loading beside it. Each frame gets a context of its own from here, holding
  * the saved session and nothing else.
+ *
+ * `reopens: true` is for a tool that opens its browser again when it closes under the run (explore.mjs, capture.mjs): a context that
+ * cannot open because the browser is gone throws, for the tool to handle, instead of ending the run.
  */
-export async function openContext(browser, options, { who, storageState, origin, camera = true, clipboard = true, plant = null }) {
+export async function openContext(browser, options, { who, storageState, origin, camera = true, clipboard = true, plant = null, reopens = false }) {
   /* The session this run's pages are signed in with, for a guard installed on this context later without being told (explore). */
   openedSession = {
     storageState,
@@ -286,6 +289,7 @@ export async function openContext(browser, options, { who, storageState, origin,
       ...(storageState || plant ? { storageState: plantedState(storageState ? sessionFor(storageState, origin) : null, plant) } : {}),
     });
   } catch (error) {
+    if (reopens && (!browser.isConnected?.() || closedUnder(error))) throw error;
     return die(who, `the browser context could not open: ${safeLine(error, storageState)}`);
   }
   /* Data from other hosts is refused whatever the canvas says about writes; writes are refused unless it declares them allowed. */
@@ -297,6 +301,11 @@ export async function openContext(browser, options, { who, storageState, origin,
 
 /** Every write blocked in this process, label to count, across every context a tool opened. */
 const blockedWrites = new Map();
+/** For each blocked label, the word in its name or its first body that says it checks the session (`readsByName`), or null. */
+const blockedReadWords = new Map();
+/** The writes blocked so far in this process, most often first: `{ label, count, word }` (`word` as `readsByName` gives it). */
+export const heldWrites = () =>
+  [...blockedWrites].map(([label, count]) => ({ label, count, word: blockedReadWords.get(label) ?? null })).sort((a, b) => b.count - a.count);
 let summaryHooked = false;
 /** Set when the run stops on a blocked session refresh: its own line names the request, so the count is not printed after it. */
 let stoppedOnRefresh = false;
@@ -490,6 +499,15 @@ export async function guardWrites(
       await route.fallback().catch(() => {});
       return;
     }
+    if (!blockedReadWords.has(verdict.label)) {
+      let body = null;
+      try {
+        body = request.postData();
+      } catch {
+        body = null;
+      }
+      blockedReadWords.set(verdict.label, readsByName(verdict.label, body));
+    }
     blocked(verdict.label);
     await route.abort("blockedbyclient").catch(() => {});
     if (storageState && !stoppedOnRefresh && isSessionRefresh(verdict.label)) {
@@ -620,14 +638,92 @@ export function loginFixMessage({ from, to }, { storageState, appUrl, app = null
   if (!storageState)
     return `${from} redirected to the login route (${to}): the session is missing. Sign in once with "${refresh}", then pass --storage-state ${file} (or set CANVAS_STORAGE_STATE)`;
   if (blocked.length > 0) {
-    const address = blocked.map((label) => /^[A-Z]+ [^/\s]+(\/\S*)/.exec(label)?.[1]).find(Boolean) ?? "<a part of its address>";
-    return (
-      `${from} redirected to the login route (${to}) after the write guard blocked ${blocked.slice(0, 3).join(", ")}. If that request only ` +
-      `reads (a session check), list it in design-canvas/settings.json as "allowWrites": ["${address}"] and run this again; ` +
-      `if it really writes, the saved session in ${storageState} may have expired: refresh it with "${refresh}"`
-    );
+    const suspect = sessionSuspect(blocked.map((one) => (typeof one === "string" ? { label: one, count: blockedWrites.get(one) ?? 1, word: blockedReadWords.get(one) ?? readsByName(one) } : one)));
+    return `${from} redirected to the login route (${to}) after the write guard blocked ${blocked.slice(0, 3).map((one) => (typeof one === "string" ? one : one.label)).join(", ")}. ${heldAdvice(suspect, { file: storageState, refresh, to })}`;
   }
   return `${from} redirected to the login route (${to}): the saved session in ${storageState} has expired. Refresh it with "${refresh}" and run this again`;
+}
+
+/** A held request as a person reads it: its method and path ("POST /api/auth/verify"), or its operation, and the path alone. */
+export function heldRequestOf(label) {
+  const address = /^([A-Z]+) [^/\s]+(\/\S*)$/.exec(String(label ?? ""));
+  return address ? { shown: `${address[1]} ${address[2]}`, path: address[2] } : { shown: String(label ?? ""), path: null };
+}
+
+/**
+ * Of the writes the guard held (`heldWrites`), the one most likely to be the app's session check: one whose name or body says so
+ * first, then the one held most often. A sign-in, sign-up or sign-out is never it. Null when none is left.
+ */
+export function sessionSuspect(held) {
+  /* A dev server's own requests (`/__nextjs_original-stack-frames`, `/_next/...`) are the framework's, never the app's session. */
+  const candidates = (held ?? []).filter((one) => {
+    const address = heldRequestOf(one?.label).path ?? "";
+    return one && !/(?:^|\/)(?:log-?in|sign-?in|log-?out|sign-?out|sign-?up|register)(?:\/|$)/i.test(address) && !/^\/(?:__|_next\/)/.test(address);
+  });
+  return candidates.find((one) => one.word) ?? [...candidates].sort((a, b) => b.count - a.count)[0] ?? null;
+}
+
+/**
+ * What to do about a held request that may be the app's session check, said the same way by every tool. It reads only when its
+ * name or body says so (`readsByName`); otherwise the agent is sent to the app's code first. The run never lets it through on its
+ * own: only "allowWrites" in design-canvas/settings.json does. A GraphQL operation has no address part to list.
+ */
+export function heldAdvice(suspect, { file, refresh, to }) {
+  const expired = `the saved session in ${file} may have expired: refresh it with "${refresh}"`;
+  if (!suspect) return `If ${to} still opens, ${expired}`;
+  const { shown, path: address } = heldRequestOf(suspect.label);
+  if (!address)
+    return (
+      `${shown} is a GraphQL operation, and "allowWrites" names parts of an address, so it cannot let that one through alone: read the app's code for how it checks the session. ` +
+      `If nothing there writes, ${expired}`
+    );
+  const setting = `"allowWrites": ["${address}"]`;
+  return suspect.word
+    ? `Its name says it checks the session (${suspect.word}), so it only reads: let it through with ${setting} in design-canvas/settings.json and run this again. If ${to} still opens after that, ${expired}`
+    : `Nothing in its name or body says it only reads: read the app's code for what ${shown} does, and only if it changes nothing, add ${setting} to design-canvas/settings.json and run this again. If it does write, ${expired}`;
+}
+
+/** Most of a list, by how often each appears. */
+const mostOf = (list) => [...list.reduce((counts, one) => counts.set(one, (counts.get(one) ?? 0) + 1), new Map())].sort((a, b) => b[1] - a[1])[0]?.[0];
+
+/**
+ * The explorer's closing line for a run signed out against its will: a saved session is set (`storageState`), and every page it
+ * visited went to the sign-in page, or the app's start page did, while any page that stayed was a sign-in page itself. Each of
+ * `visits` is a desktop visit, `{ route, redirect, states }` (`redirect` the address it landed on, `states` how many it kept).
+ * With a held write (`held`, `heldWrites` in this process), the line names it by method and path and the setting that lets it
+ * through (`heldAdvice`); with none, the session expired. Null when the run was not signed out, or no session is set (a signed-out
+ * app's sign-in page is then what there is to photograph). It starts "signed out: ", the words snap's closing list reads it by.
+ */
+export function signedOutLine({ visits, storageState, appUrl, loginRoute = null, held = heldWrites(), root = null }) {
+  if (!storageState) return null;
+  const isSignIn = (route) => {
+    try {
+      return onSignInRoute(new URL(route, appUrl).href, loginRoute);
+    } catch {
+      return false;
+    }
+  };
+  const sent = (visits ?? []).filter((one) => one?.redirect && isSignIn(one.redirect) && !isSignIn(one.route));
+  if (sent.length === 0) return null;
+  const stayed = (visits ?? []).filter((one) => one && !one.redirect && !isSignIn(one.route) && (one.states ?? 0) > 0);
+  const startSent = sent.some((one) => one.route === "/");
+  if (stayed.length > 0 && !startSent) return null;
+  const to = mostOf(sent.map((one) => one.redirect));
+  const file = root && path.isAbsolute(storageState) ? path.relative(root, storageState) || storageState : storageState;
+  let signIn = appUrl;
+  try {
+    signIn = new URL(to, appUrl).href;
+  } catch {
+    signIn = appUrl;
+  }
+  const refresh = signInCommand({ file, url: signIn });
+  const where =
+    stayed.length === 0
+      ? `every page went to the sign-in page (${to}${sent.length > 1 ? `, ${sent.length} pages` : ""})`
+      : `the app's start page (/) went to the sign-in page (${to})`;
+  const suspect = sessionSuspect(held);
+  if (!suspect) return `signed out: ${where} although a saved session is set (${file}), and the write guard held nothing: the saved session has expired. Refresh it with "${refresh}" and run this again`;
+  return `signed out: ${where} although a saved session is set (${file}), and the write guard held ${heldRequestOf(suspect.label).shown} (x${suspect.count}) while they loaded: an app that confirms its session with it treats the visitor as signed out. ${heldAdvice(suspect, { file, refresh, to })}`;
 }
 
 /**

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { highestIdInText, migrateLayout } from "../../scripts/migrate-layout.mjs";
+import { highestIdInText, migrateLayout, olderCoreWithoutVisits } from "../../scripts/migrate-layout.mjs";
 
 const scratchDirs = [];
 const scratch = () => {
@@ -23,6 +23,10 @@ after(() => {
   for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true });
 });
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
+const mkdirFor = (dir, sub) => {
+  mkdirSync(path.join(dir, sub), { recursive: true });
+  return path.join(dir, sub);
+};
 const write = (file, value) => {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, typeof value === "string" ? value : `${JSON.stringify(value, null, 2)}\n`);
@@ -164,6 +168,30 @@ test("an install whose core already records visits is left alone: an unvisited c
   write(path.join(dir, "comments", "main.json"), { comments: [], maxId: 1 });
   assert.deepEqual(migrateLayout(dir), []);
   assert.equal(json(path.join(dir, "comments", "main.json")).viewedAt, undefined);
+});
+
+test("a current install, its core only the kit the app compiles, leaves an unsigned review file unvisited", () => {
+  const dir = path.join(scratch(), "design-canvas");
+  for (const name of ["types.ts", "system.ts", "system-specimen.tsx"]) writeFileSync(path.join(mkdirFor(dir, "core"), name), "export {};\n");
+  write(path.join(dir, "comments", "first-run.json"), { comments: [], waiting: {}, maxId: 0 });
+  const said = migrateLayout(dir);
+  assert.ok(!said.some((line) => /marked as visited/.test(line)), said.join("\n"));
+  assert.equal(json(path.join(dir, "comments", "first-run.json")).viewedAt, undefined, "nobody opened it, so its first visit still empties the queue");
+  assert.equal(olderCoreWithoutVisits(dir), false);
+  /* With no core folder at all (a first install), the same. */
+  assert.equal(olderCoreWithoutVisits(path.join(scratch(), "design-canvas")), false);
+});
+
+test("an older install is told by the whole core it copied, with or without the file writer", () => {
+  const dir = path.join(scratch(), "design-canvas");
+  writeFileSync(path.join(mkdirFor(dir, "core"), "types.ts"), "export {};\n");
+  writeFileSync(path.join(mkdirFor(dir, "core"), "comments-route.ts"), "export const GET = () => null;\n");
+  write(path.join(dir, "comments", "main.json"), { comments: [], waiting: { a: "new" }, maxId: 1 });
+  assert.equal(olderCoreWithoutVisits(dir), true);
+  migrateLayout(dir);
+  assert.match(json(path.join(dir, "comments", "main.json")).viewedAt, /^\d{4}-/);
+  writeFileSync(path.join(dir, "core", "comments-route.ts"), "/* firstVisit sets viewedAt */\n");
+  assert.equal(olderCoreWithoutVisits(dir), false);
 });
 
 test("highestIdInText reads only the id shape a review file writes", () => {

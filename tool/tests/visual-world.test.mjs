@@ -183,3 +183,47 @@ test("a page with two accents shares the accent with a page whose main accent is
   const violet = worldOf(page("rgb(124, 58, 237)", "rgb(124, 58, 237)"));
   assert.ok(!sameWorld(violet, now).some((one) => one.aspect === "accent"));
 });
+
+test("a direction drawn in the app's slot is judged on the icons inside its region, never on the app's own frame around it", () => {
+  const read = (regionIcons) => ({
+    width: 1280,
+    background: "#ffffff",
+    blocks: [{ text: "Websites", size: 24, family: "Inter", color: "#111111", region: true }],
+    boxes: [],
+    faults: [],
+    icons: [
+      { sig: "svg:sidebar-home", size: 20, region: false },
+      { sig: "svg:sidebar-settings", size: 20, region: false },
+      { sig: "svg:sidebar-teams", size: 20, region: false },
+      ...regionIcons.map((sig) => ({ sig, size: 16, region: true })),
+    ],
+  });
+  const today = worldOf(read(["svg:today-plus"]));
+  const option = worldOf(read(["svg:phosphor-plus", "svg:phosphor-globe"]));
+  assert.deepEqual(option.icons, ["svg:phosphor-plus", "svg:phosphor-globe"], "the sidebar's icons are not the direction's");
+  assert.ok(!sameWorld(option, today).some((one) => one.aspect === "icons"));
+});
+
+test("words and fills in lab(), oklch() or color() are read as their sRGB colors; words in a color that cannot be read are left to the pixels", () => {
+  const read = readPage(
+    tree(
+      el(
+        "body",
+        [0, 0, WIDTH, 900],
+        { "background-color": "lab(98.26 0 0)" },
+        el("p", [16, 16, 200, 24], { color: "lab(7.78201 -0.0000149012 0)" }, "Total visitors"),
+        el("a", [16, 60, 200, 24], { color: "oklch(0.546 0.245 262.881)" }, "View all"),
+        el("div", [16, 100, 300, 60], { "background-color": "color(srgb 0.0824 0.3647 0.9882)", color: "color(display-p3 1 1 1)" }, "Add website"),
+        el("span", [16, 200, 200, 24], { color: "var(--ink)" }, "Unknown ink"),
+      ),
+    ),
+  );
+  const byText = Object.fromEntries(read.blocks.map((one) => [one.text, one]));
+  assert.equal(byText["Total visitors"].color, "#171717");
+  assert.equal(byText["Total visitors"].ground, "#fafafa");
+  assert.equal(byText["View all"].color, "#155dfc");
+  assert.equal(byText["Add website"].ground, "#155dfc");
+  assert.equal(byText["Add website"].color, "#ffffff");
+  const unseen = read.faults.filter((one) => one.kind === "unseen");
+  assert.deepEqual(unseen.map((one) => [one.text, one.suspect]), [["Unknown ink", true]], "only the unreadable ink waits for the pixels, as a suspect");
+});

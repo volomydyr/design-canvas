@@ -3,7 +3,7 @@
 /**
  * design-canvas core: the review row at the bottom, one bar in one fixed arrangement: the switch between the canvas and review
  * mode, the three kinds (comments, changed screens, new screens) with what is left of each, Previous and Next around one counter
- * over the whole review, and the mass action for the item's kind; and the undo bar that stands in for it after Approve All. On
+ * over the whole review, and the mass action for the item's kind when it can do something (else the bar ends at the counter); and the undo bar that stands in for it after Approve All. On
  * the Design System canvas the new and changed kinds hold parts, so the words say parts.
  */
 
@@ -105,7 +105,7 @@ export function ReviewRow({
   show: boolean;
   /** The kind of the item the bar stands on: the bar's color, the marked kind and the mass action. */
   onKind: ReviewKind;
-  /** Review mode's closing step: the counter says Done, no kind is marked, the mass action's place is empty. */
+  /** Review mode's closing step: the counter says Done, no kind is marked, the mass action and its divider are absent. */
   done?: boolean;
   /** Per kind, the items still waiting for the reviewer: what the kinds' numbers say. */
   waiting: Record<ReviewKind, number>;
@@ -118,7 +118,7 @@ export function ReviewRow({
   onPrev: () => void;
   onCurrent: () => void;
   onNext: () => void;
-  /** Approve All on a comment, Mark All Seen on a screen; null when there is nothing it could do: its place stays, empty. */
+  /** Approve All on a comment, Mark All Seen on a screen; null when there is nothing it could do: its place and divider go. */
   onMass: (() => void) | null;
   /** Where review mode is switched on: whether it is open now. Null leaves the switch out. */
   mode?: { open: boolean } | null;
@@ -263,25 +263,40 @@ export function ReviewRow({
             <IconRight />
           </button>
         </div>
-        {divider}
-        {/* The mass action for the item's kind, in a place as wide as the longer of its two words, empty when it can do nothing. */}
-        <div className="grid shrink-0" data-canvas-review-mass={massLabel ? kind : ""}>
-          {MASS_WORDS.map((one) => (
-            <Widest key={one} text={one} className={cn("px-2.5", LABEL_TYPE)} />
-          ))}
-          {massLabel && onMass ? (
-            /* Keyed by what it does, so a press never leaves its look or its focus on a button that now does something else. */
-            <button
-              key={`mass-${kind}`}
-              type="button"
-              className={cn(BAR_ITEM, "col-start-1 row-start-1 justify-center px-2.5", words, tone.hover, "hover:text-white")}
-              onClick={onMass}
-            >
-              {massLabel}
-            </button>
-          ) : null}
-        </div>
+        {/* The mass action for the item's kind, in a place as wide as the longer of its two words; absent with its divider when it
+            can do nothing (the closing step, or comments that each wait for an answer), so the bar never holds an empty place. */}
+        {massLabel && onMass ? (
+          <>
+            {divider}
+            <div className="grid shrink-0" data-canvas-review-mass={kind}>
+              {MASS_WORDS.map((one) => (
+                <Widest key={one} text={one} className={cn("px-2.5", LABEL_TYPE)} />
+              ))}
+              {/* Keyed by what it does, so a press never leaves its look or its focus on a button that now does something else. */}
+              <button
+                key={`mass-${kind}`}
+                type="button"
+                className={cn(BAR_ITEM, "col-start-1 row-start-1 justify-center px-2.5", words, tone.hover, "hover:text-white")}
+                onClick={onMass}
+              >
+                {massLabel}
+              </button>
+            </div>
+          </>
+        ) : null}
       </div>
+      {/* Without the mass action, its room stays beside the bar, empty and unseen: the row is centered as if it were there, so the
+          bar's left edge, and the arrows, hold still while its right end shortens. */}
+      {massLabel && onMass ? null : (
+        <div aria-hidden="true" className="invisible flex shrink-0 items-center" data-canvas-review-room="">
+          {divider}
+          <div className="grid shrink-0">
+            {MASS_WORDS.map((one) => (
+              <Widest key={one} text={one} className={cn("px-2.5", LABEL_TYPE)} />
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

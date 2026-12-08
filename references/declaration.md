@@ -60,7 +60,7 @@ element's own state, and a canvas or a picture that ignores the pointer is decor
 or not. Words beside or below the window count as seen.
 
 **Full length or one screen.** A frame's picture is its full length when it asks (`fullPage`), no dialog, sheet or menu is
-open, the page is taller than its window by a tenth, and it has content below one screen (`wholePageOf` in steps.mjs, the
+open, the page is taller than its window by a tenth, and it has content below one screen (any visible element more than 8 px past the window's bottom) (`wholePageOf` in steps.mjs, the
 one rule the capture photographs by and the preflight and the check read claims by). On a full-length picture, laid out at
 its full height, a bar along the window's bottom (a phone's action bar: fixed itself, a strip at the end of a fixed clear
 wrapper, or sticky at the end of a scroller, always in the window's lower half) and the cut of a scroller that ends above a
@@ -622,7 +622,9 @@ data, not by a route, and an app that prints dates draws a different picture eve
   `{ file: "<path>" }`: a file inside the project whose contents are the text, for a value too long to write in the
   declaration. It is planted before any of the app's scripts run, on a fresh context, so no frame sees another's.
   Such files live in `design-canvas/seeds/`; `design-canvas/project/` holds only the adapter files, and the start check refuses
-  anything else there. Data the app's own stored state needs (a saved exchange rate, a last-sync time) goes into the seed, so
+  anything else there. The project-wide sample is written by `tool/sample.mjs` (SKILL.md, the sample data), never by hand: the
+  start check refuses a file in `design-canvas/seeds/` planted from `settings.json` that the tool did not build, or that was
+  edited after it, unless the value is `{ "file": "<path>", "theirs": true }`, data the reviewer gave, planted as given. Data the app's own stored state needs (a saved exchange rate, a last-sync time) goes into the seed, so
   the page does not fetch it from another service on every load.
 - **`clock`** is an ISO date or time (`"2026-10-31"`, `"2026-10-31T09:41:00"`, with a zone if it matters). The page believes it
   is that time while the picture is taken.
@@ -1082,7 +1084,7 @@ and a mock device can be made to fail); a tooltip gets a hover frame.
 **One frame, one state.** Two frames of a journey with one picture fail the end-of-round check: one picture twice means a
 step did nothing or a state was never reached, whatever the labels and claims say. Keep one, or reach the state each label
 names. A frame shown again on purpose (a flow that comes back to a screen it left) names the frame it repeats with
-`repeats: "<id>"`, and the pair passes. Options in one exploration section are judged by the look-alike rule instead.
+`repeats: "<id>"`, and the pair passes. Options in one exploration section are judged by the look-alike rule instead. A loading, empty or failed frame the explorer made itself (its `dataState`) is not held to this: when its picture is its page's or another data state's, it is dropped with a note, as it is when its page does not show its words. One whose page shows no words of its own is still made with no claim (an empty one with no `expectMissing` either, which the empty-state rule allows for the explorer's own frames) and is proved by its picture against the page at rest.
 
 ## Pinning states
 

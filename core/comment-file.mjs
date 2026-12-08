@@ -573,8 +573,10 @@ async function openHistory(dir) {
     } catch {
       await run("git", ["-C", dir, "init", "--quiet"]);
       /* A local identity, so the log does not depend on, or sign with, whoever is configured globally. */
-      await run("git", ["-C", dir, "config", "user.email", "design-canvas@localhost"]);
-      await run("git", ["-C", dir, "config", "user.name", "design canvas"]);
+      /* Written into the history folder's own repository only: `-C` with a failed init would reach the repository around it. */
+      await fs.access(path.join(dir, ".git"));
+      await run("git", ["--git-dir", path.join(dir, ".git"), "config", "user.email", "design-canvas@localhost"]);
+      await run("git", ["--git-dir", path.join(dir, ".git"), "config", "user.name", "design canvas"]);
     }
     return true;
   } catch {

@@ -68,7 +68,7 @@ export const PAGE_MARK =
 export const ACTION_STYLES = `  .mark { width: 28px; height: 28px; color: var(--look-mark); display: block; }
   .actions { margin-top: 20px; display: flex; gap: 8px; }
   .actions[hidden] { display: none; }
-  button { font: 500 14px/1 inherit; font-family: inherit; height: 36px; padding: 0 16px; border: 0; border-radius: 999px; cursor: pointer;
+  button { font-family: inherit; font-size: 14px; font-weight: 500; line-height: 1; height: 36px; padding: 0 16px; border: 0; border-radius: 999px; cursor: pointer;
     background: var(--look-button); color: var(--look-button-ink); transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1); }
   button:hover { background: var(--look-button-hover); }
   button:focus-visible { outline: 2px solid var(--look-ink); outline-offset: 2px; }`;

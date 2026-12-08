@@ -30,7 +30,7 @@ import { declStamp, fromOtherApp, pictureStamp } from "./recapture.mjs";
 import { storageFiles, STATES_FILE } from "./runtime-bundle.mjs";
 import { optionOf } from "./runtime/canvas-runtime.js";
 import { brokenImagesVerdict, brokenShot, textLength } from "./shot-guard.mjs";
-import { cssLocator, isCssTarget, keepsPointer, LONG_PAGE_SLACK, markerClaim, markersIn, measurePage, PLACEHOLDERS, pointerAway, readClaims, unseenWhy, wholePageOf } from "./steps.mjs";
+import { contentBelow, cssLocator, isCssTarget, keepsPointer, LONG_PAGE_SLACK, markerClaim, markersIn, measurePage, PLACEHOLDERS, pointerAway, readClaims, unseenWhy, wholePageOf } from "./steps.mjs";
 import { CONTROLS, motionBoxes, motionOnPage, WORDS } from "./visual-delta.mjs";
 import { isWebKitPage, webkitShot } from "./webkit-shot.mjs";
 
@@ -101,18 +101,47 @@ export const EAGER = () => {
 export async function settle(page, quiet = SETTLE_QUIET_MS) {
   const until = Date.now() + SETTLE_CAP_MS;
   const frames = page.frames();
+  /* The page's time runs again while it settles (`FREEZE_TIME`), so what a press started can finish. */
+  await freezeTime(page, false);
   for (const frame of frames) await frame.evaluate(() => (window.__canvasSettleFrom = performance.now())).catch(() => undefined);
+  let quietAll = true;
   for (const frame of frames) {
     const left = until - Date.now();
-    if (left <= 0) return;
-    await frame
+    if (left <= 0) {
+      await armHold(page);
+      return;
+    }
+    const went = await frame
       .waitForFunction(
         (ms) => performance.now() - Math.max(window.__canvasChangedAt ?? 0, window.__canvasSettleFrom ?? 0) >= ms,
         quiet,
         { timeout: left, polling: 50 },
       )
-      .catch(() => undefined);
+      .then(
+        () => true,
+        () => false,
+      );
+    quietAll &&= went;
   }
+  /* Settled for real: its time stands still until the next press. A page still changing at the cap keeps its time running, so
+     motion is never stopped halfway and a frame that never holds still is still reported as moving. */
+  if (quietAll) await freezeTime(page, true);
+  await armHold(page);
+}
+
+/** From now on the page's slow timers are held (`HOLD_SLOW_TIMERS` given `fromSettle`): the page has loaded and settled. */
+export async function armHold(page) {
+  for (const frame of page.frames()) await frame.evaluate(() => window.__canvasArmHold?.()).catch(() => undefined);
+}
+
+/** Stops (`on`) or restarts the page's time in every document of the page that has `FREEZE_TIME`. */
+/* Stopping the page's clock is off: while it stood still, a page's own waits (a timer it measures by the clock, work timed with
+   performance.now) and the capture's measure of a still page went wrong, and slow timers held (`HOLD_SLOW_TIMERS`) already keep
+   timer-driven motion where the presses left it. Letting time run again is always allowed. */
+export const FREEZE_PAGE_TIME = false;
+export async function freezeTime(page, on) {
+  if (on && !FREEZE_PAGE_TIME) return;
+  for (const frame of page.frames()) await frame.evaluate((stop) => window.__canvasFreezeTime?.(stop), on).catch(() => undefined);
 }
 
 /**
@@ -582,16 +611,48 @@ async function originOnPage(page, spec) {
     .catch(() => ({ count: 0 }));
 }
 
+/** How long an origin that measured outside the picture is read again until two readings agree, and how often. */
+export const ORIGIN_REST_CAP_MS = 2000;
+export const ORIGIN_REST_GAP_MS = 200;
+
 /**
  * Step 5b, the interaction origins, measured: each wanted origin (`{ to, origin }`) resolves on the settled page to exactly one
  * visible control, in picture pixels, inside the picture. Returns `{ origins, misses }`, a miss being the claim it fails.
- * Main frame only (an iframe has its own coordinates).
+ * Main frame only (an iframe has its own coordinates). A reading with a miss is taken again until two readings agree (at most
+ * ORIGIN_REST_CAP_MS), so a control still sliding into place is judged where it comes to rest; one still moving at the cap says so.
  */
-export async function measureOrigins(page, wanted, { view, width, height, wholePage }) {
+export async function measureOrigins(page, wanted, { view, width, height, wholePage }, { capMs = ORIGIN_REST_CAP_MS, gapMs = ORIGIN_REST_GAP_MS } = {}) {
+  const read = async () => {
+    const found = [];
+    for (const one of wanted ?? []) found.push(await originOnPage(page, one.origin));
+    return found;
+  };
+  let reading = await read();
+  let judged = judgeOrigins(wanted, reading, { view, width, height, wholePage });
+  if (judged.misses.length === 0) return judged;
+  const start = Date.now();
+  let resting = false;
+  while (Date.now() - start < capMs) {
+    await page.waitForTimeout(gapMs);
+    const next = await read();
+    resting = JSON.stringify(next) === JSON.stringify(reading);
+    reading = next;
+    if (resting) break;
+  }
+  judged = judgeOrigins(wanted, reading, { view, width, height, wholePage });
+  if (!resting) {
+    const moving = ` (its position was still changing after ${((Date.now() - start) / 1000).toFixed(1)} s)`;
+    judged.misses = judged.misses.map((one) => ({ ...one, claim: `${one.claim}${moving}` }));
+  }
+  return judged;
+}
+
+/** One reading of the origins (`originOnPage` each, in `wanted`'s order) judged against the picture: `{ origins, misses }`. */
+export function judgeOrigins(wanted, reading, { view, width, height, wholePage }) {
   const origins = [];
   const misses = [];
-  for (const one of wanted ?? []) {
-    const found = await originOnPage(page, one.origin);
+  (wanted ?? []).forEach((one, at) => {
+    const found = { ...(reading[at] ?? { count: 0 }) };
     /* Measured on the page; recorded from where the window stands, which is where the picture starts when it is not full length. */
     if (found.count === 1 && (view.x !== 0 || view.y !== 0)) {
       found.x -= Math.round(view.x);
@@ -599,7 +660,7 @@ export async function measureOrigins(page, wanted, { view, width, height, wholeP
     }
     if (found.count !== 1) {
       misses.push({ claim: `origin "${one.origin}" (edge to ${one.to}) resolves to exactly one visible place, and it resolved to ${found.count}`, met: false });
-      continue;
+      return;
     }
     /* A few pixels of overhang is rounding at the crop line and is clamped in; more is a control the picture does not show. */
     const SLACK = 8;
@@ -614,10 +675,10 @@ export async function measureOrigins(page, wanted, { view, width, height, wholeP
           : `origin "${one.origin}" (edge to ${one.to}) sits inside the captured picture, and it measured at ${found.x},${found.y} ${found.w}x${found.h} on a ${width}x${height} shot`,
         met: false,
       });
-      continue;
+      return;
     }
     origins.push({ to: one.to, origin: one.origin, x: Math.min(Math.max(found.x, 0), width - found.w), y: Math.min(Math.max(found.y, 0), height - found.h), w: found.w, h: found.h });
-  }
+  });
   return { origins, misses };
 }
 
@@ -745,7 +806,7 @@ export async function shootFrame(page, own, screen, ctx) {
         return bottom;
       })
       .catch(() => shotH);
-    if (contentBottom <= shotViewport.h * LONG_PAGE_SLACK) {
+    if (!contentBelow(contentBottom, shotViewport.h)) {
       wholePage = false;
       grown = false;
       shotH = shotViewport.h;
@@ -1017,67 +1078,107 @@ export async function shootFrame(page, own, screen, ctx) {
   const cdp = webkit ? null : await own.newCDPSession(page);
   /* The shutter's own session carries the viewport: a clipped `Page.captureScreenshot` from a second session makes installed
      Chrome drop Playwright's emulation and lay the page out at its window's height (trap 45). */
-  const laidOut = page.viewportSize() ?? { width: shotViewport.w, height: shotViewport.h };
-  if (cdp)
-    await cdp.send("Emulation.setDeviceMetricsOverride", {
-      width: laidOut.width,
-      height: laidOut.height,
-      deviceScaleFactor: scale,
-      /* A frame taken by touch keeps its phone's viewport rules under the shutter. */
-      mobile: Boolean(mobile),
-    });
-  const shoot = async (at = 1) => {
-    const clip = { x: pictureAt.x, y: pictureAt.y, width: pictureSize.w, height: pictureSize.h };
-    if (webkit) return webkitShot(page, { clip, fullPage: wholePage && !grown, at, quality: QUALITY });
-    const { data } = await cdp.send("Page.captureScreenshot", {
-      format: "webp",
-      quality: QUALITY,
-      /* Beyond the viewport only when the WINDOW is what scrolls; a grown window already shows the whole page. The clip is
-         this screen's width and the recorded height, so the manifest and the file cannot disagree. */
-      captureBeyondViewport: wholePage && !grown,
-      clip: { ...clip, scale: at },
-    });
-    return Buffer.from(data, "base64");
-  };
-  /* An `animated` surface cannot produce the same bytes twice, so its last shot is accepted as one instant of it; the loop
-     still runs in full, because the retries are also the page's settling time. */
-  /* The explorer's page has already held still for its reads: one full picture between two small copies, which must come out
-     identical (`quick.probe`), proves the same as two identical full pictures at a third of the encoding. */
-  let probed = null;
-  if (quick?.probe) {
-    /* The first picture after the shutter's viewport is set can still differ (the page answers the new metrics): one small copy
-       is taken and dropped first. A probe that differs falls back to the capture's own two full pictures. */
-    await shoot(SMALL_SCALE).catch(() => null);
-    const first = await shoot(SMALL_SCALE).catch(() => null);
-    const full = await shoot();
-    await page.waitForTimeout(quick.gapMs ?? 120);
-    const last = await shoot(SMALL_SCALE).catch(() => null);
-    if (first && last && first.equals(last)) probed = { image: full, stable: true, tries: 2, takes: null, small: last };
-  }
-  /* Without a probe that held, the capture's own proof, at the capture's own pace: what moves for a while (a chart drawing itself)
-     gets the capture's time to stop. */
-  const { image, stable, tries, takes } = probed ?? (await stableShot(page, () => shoot(), { before: finishAll }));
-  /* A loading mark drawn in the picture, read the moment it was taken: the words alone can hold a line the picture does not show. */
-  const declaredLoading = loadingState(screen, control);
-  const loading = declaredLoading || screen.sparse ? null : await page.evaluate(VISIBLE_LOADING, { selector: LOADING_MARKS, area: { x: pictureAt.x, y: pictureAt.y, w: pictureSize.w, h: pictureSize.h } }).catch(() => null);
-  /* What moves on its own, measured while the page is still open: where an `animated` frame's shots differ. */
-  let motion = null;
-  if (screen.animated && !stable && takes?.length > 1) {
-    try {
-      motion = await motionOnPage(page, await motionBoxes(own, takes, scale), { origin: pictureAt, picture: pictureSize });
-    } catch {
-      motion = null;
+  let laidOut, probed, image, stable, tries, takes, loading, motion, small, flat, shotAt, declaredLoading;
+  for (let attempt = 0; ; attempt += 1) {
+    laidOut = page.viewportSize() ?? { width: shotViewport.w, height: shotViewport.h };
+    if (cdp)
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: laidOut.width,
+        height: laidOut.height,
+        deviceScaleFactor: scale,
+        /* A frame taken by touch keeps its phone's viewport rules under the shutter. */
+        mobile: Boolean(mobile),
+      });
+    const shoot = async (at = 1) => {
+      const clip = { x: pictureAt.x, y: pictureAt.y, width: pictureSize.w, height: pictureSize.h };
+      if (webkit) return webkitShot(page, { clip, fullPage: wholePage && !grown, at, quality: QUALITY });
+      const { data } = await cdp.send("Page.captureScreenshot", {
+        format: "webp",
+        quality: QUALITY,
+        /* Beyond the viewport only when the WINDOW is what scrolls; a grown window already shows the whole page. The clip is
+           this screen's width and the recorded height, so the manifest and the file cannot disagree. */
+        captureBeyondViewport: wholePage && !grown,
+        clip: { ...clip, scale: at },
+      });
+      return Buffer.from(data, "base64");
+    };
+    /* An `animated` surface cannot produce the same bytes twice, so its last shot is accepted as one instant of it; the loop
+       still runs in full, because the retries are also the page's settling time. */
+    /* The explorer's page has already held still for its reads: one full picture between two small copies, which must come out
+       identical (`quick.probe`), proves the same as two identical full pictures at a third of the encoding. */
+    probed = null;
+    if (quick?.probe) {
+      /* The first picture after the shutter's viewport is set can still differ (the page answers the new metrics): one small copy
+         is taken and dropped first. A probe that differs falls back to the capture's own two full pictures. */
+      await shoot(SMALL_SCALE).catch(() => null);
+      const first = await shoot(SMALL_SCALE).catch(() => null);
+      const full = await shoot();
+      await page.waitForTimeout(quick.gapMs ?? 120);
+      const last = await shoot(SMALL_SCALE).catch(() => null);
+      if (first && last && first.equals(last)) probed = { image: full, stable: true, tries: 2, takes: null, small: last };
     }
+    /* Without a probe that held, the capture's own proof, at the capture's own pace: what moves for a while (a chart drawing itself)
+       gets the capture's time to stop. */
+    ({ image, stable, tries, takes } = probed ?? (await stableShot(page, () => shoot(), { before: finishAll })));
+    /* Still different after the capture's own pace: a page that redraws itself on every animation frame (a canvas turntable, a
+       transform loop) never holds still by itself. Its animation-frame callbacks are held for one more run of shots and let go
+       after the small copy, so the loop shows one frame; its clock runs on, and a page whose content changes by a timer or by
+       CSS is still caught as moving. Motion that ends had the first run to end in, so it is never held halfway. An `animated`
+       frame keeps its moving shots, which measure what moves. */
+    let heldFrames = false;
+    try {
+      if (!stable && !screen.animated) {
+        heldFrames = true;
+        await inEveryFrame((on) => window.__canvasHoldFrames?.(on), true);
+        const again = await stableShot(page, () => shoot(), { before: finishAll });
+        if (again.stable) {
+          ({ image, stable, takes } = again);
+          tries += again.tries;
+        }
+      }
+      /* A loading mark drawn in the picture, read the moment it was taken: the words alone can hold a line the picture does not show. */
+      declaredLoading = loadingState(screen, control);
+      loading = declaredLoading || screen.sparse ? null : await page.evaluate(VISIBLE_LOADING, { selector: LOADING_MARKS, area: { x: pictureAt.x, y: pictureAt.y, w: pictureSize.w, h: pictureSize.h } }).catch(() => null);
+      /* What moves on its own, measured while the page is still open: where an `animated` frame's shots differ. */
+      motion = null;
+      if (screen.animated && !stable && takes?.length > 1) {
+        try {
+          motion = await motionOnPage(page, await motionBoxes(own, takes, scale), { origin: pictureAt, picture: pictureSize });
+        } catch {
+          motion = null;
+        }
+      }
+      /* Optional: a frame without its small copy is drawn from the full picture. */
+      small = probed ? probed.small : await shoot(SMALL_SCALE).catch(() => null);
+    } finally {
+      if (heldFrames) await inEveryFrame((on) => window.__canvasHoldFrames?.(on), false);
+    }
+    /* How flat the picture is (`FLAT_SHARE`), read from the full picture (a small copy blurs a short line into a wider patch): the
+       capture and the check compare it with the frame's words and the other frames of its page (`nearlyEmpty`). */
+    flat = await page.evaluate(FLAT_SHARE, image.toString("base64")).catch(() => null);
+    lap("shots");
+    /* The page was still the height its picture claims when the shutter closed. */
+    const windowNow = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight, content: document.documentElement.scrollWidth })).catch(() => ({ w: laidOut.width, h: laidOut.height, content: laidOut.width }));
+    shotAt = windowNow.h;
+    if (shotAt === laidOut.height) break;
+    /* A phone page wider than its screen: the phone browser widens its window to the page and every side grows by the same
+       factor, with the emulation in place. The picture is drawn at the page's own scale, so it stands; the overflow is said. */
+    const zoom = windowNow.w / laidOut.width;
+    if (mobile && windowNow.w > laidOut.width && windowNow.content >= windowNow.w && Math.abs(shotAt - laidOut.height * zoom) <= 2) {
+      notes.push(`${screen.id}: the page is ${windowNow.w - laidOut.width}px wider than its ${laidOut.width}px screen, so a phone shows it zoomed out; the picture shows its first ${laidOut.width}px`);
+      break;
+    }
+    /* Otherwise the window's height moved under the shutter: taken again once in the same run, a grown window sized to the
+       height the page now measures, so a frame that holds still at its new size is kept. */
+    if (attempt > 0 || !grown || crop) throw new Error(`laid out ${shotAt}px tall during the shots but its viewport is ${laidOut.height}px, so the browser dropped the viewport under the shutter`);
+    shotH = Math.min(shotAt, MAX_PAGE_H);
+    view.h = shotH;
+    pictureSize.h = shotH;
+    await page.setViewportSize({ width: shotViewport.w, height: shotH });
+    await settle(page, quiet);
+    await ready(wholePage, 15_000);
+    notes.push(`${screen.id}: its window measured ${shotAt}px tall during the shots instead of ${laidOut.height}px, so it was taken again at that height in this run`);
   }
-  /* Optional: a frame without its small copy is drawn from the full picture. */
-  const small = probed ? probed.small : await shoot(SMALL_SCALE).catch(() => null);
-  /* How flat the picture is (`FLAT_SHARE`), read from the full picture (a small copy blurs a short line into a wider patch): the
-     capture and the check compare it with the frame's words and the other frames of its page (`nearlyEmpty`). */
-  const flat = await page.evaluate(FLAT_SHARE, image.toString("base64")).catch(() => null);
-  lap("shots");
-  /* The page was still the height its picture claims when the shutter closed. */
-  const shotAt = await page.evaluate(() => window.innerHeight).catch(() => laidOut.height);
-  if (shotAt !== laidOut.height) throw new Error(`laid out ${shotAt}px tall during the shots but its viewport is ${laidOut.height}px, so the browser dropped the viewport under the shutter`);
 
   const measured = await measureOrigins(page, screen.origins, { view, width: shotViewport.w, height: shotH, wholePage });
   claims.push(...measured.misses);
@@ -1336,12 +1437,23 @@ export function writeHandOverIndex(canvasDir, slug, index) {
 }
 
 /**
- * A one-page app's timers of `minMs` or more are held: they never fire, so content that turns on its own (a story's next card,
- * a carousel) stays as it first shows, and the count of held timers (`__canvasSlowHeld`) tells a press that started one.
- * Shorter timers (an animation's end, a sheet's closing) run as usual.
+ * A page's timers of `minMs` or more are held: they never fire, so content that turns on its own (a story's next card, a
+ * carousel) stays as it first shows, and the count of held timers (`__canvasSlowHeld`) tells a press that started one. Shorter
+ * timers (an animation's end, a sheet's closing) run as usual. Given a number, every slow timer is held (a one-page app). Given
+ * `{ minMs, fromSettle: true }`, the slow timers the page sets while it loads still fire (a splash that shows the content after
+ * a few seconds), and only those set once the page has settled (`armHold`) or a person pressed are held. Self-contained.
  */
-export const HOLD_SLOW_TIMERS = (minMs) => {
+export const HOLD_SLOW_TIMERS = (options) => {
   if (window.__canvasSlowHeld !== undefined) return;
+  const minMs = typeof options === "number" ? options : options.minMs;
+  const fromSettle = typeof options === "object" && options !== null && Boolean(options.fromSettle);
+  let armed = !fromSettle;
+  window.__canvasArmHold = () => {
+    armed = true;
+  };
+  if (fromSettle)
+    for (const type of ["pointerdown", "mousedown", "touchstart", "keydown"])
+      window.addEventListener(type, (event) => event.isTrusted && (armed = true), { capture: true });
   window.__canvasSlowHeld = 0;
   /* The page's own timeout, kept for the canvas's own waits in the page (the shutter's wait for a video's first frame). */
   window.__canvasRealTimeout = window.setTimeout.bind(window);
@@ -1366,6 +1478,8 @@ export const HOLD_SLOW_TIMERS = (minMs) => {
         pending.add(id);
         return id;
       }
+      /* Set while the page was still loading: it fires, as it would for a visitor. */
+      if (!armed) return real(handler, ms, ...rest);
       window.__canvasSlowHeld += 1;
       return real(() => undefined, 2_147_483_647);
     };
@@ -1373,6 +1487,78 @@ export const HOLD_SLOW_TIMERS = (minMs) => {
 };
 /* A toast's own timer (two and a half seconds is common) is held too, so a toast is photographed as it shows. */
 export const SLOW_TIMER_MS = 2000;
+/**
+ * The page's time, made stoppable: `__canvasFreezeTime(true)` stops `Date` (a new date, `Date.now()`), `performance.now()` and
+ * the time an animation frame is given, and `__canvasFreezeTime(false)` lets them run on. A person's input (a press, a key, a
+ * scroll) starts them again, and so does every new document. Content that moves on by the time that has passed (a story's
+ * progress read from the clock, a countdown) stays where it was while it is read and photographed. Installed after
+ * Playwright's clock, so it stops that clock's time too. Self-contained.
+ */
+export const FREEZE_TIME = () => {
+  if (window.__canvasFreezeTime) return;
+  const RealDate = window.Date;
+  const realNow = performance.now.bind(performance);
+  /* The canvas's own waits (how long the page has been still) keep reading the real clock while the page's stands still. */
+  window.__canvasRealDateNow = RealDate.now.bind(RealDate);
+  const realFrame = window.requestAnimationFrame?.bind(window);
+  /* While stopped, `at` holds the moment it stopped; the time spent stopped is left out once it runs again (`lost`), so the
+     page's time goes on from where it stood, never with a jump that would move a story card on at the next press. */
+  let at = null;
+  let lost = 0;
+  const now = () => (at ? at.perf : realNow() - lost);
+  const run = () => {
+    if (at) lost += realNow() - at.real;
+    at = null;
+  };
+  window.__canvasFreezeTime = (on) => {
+    if (!on) return run();
+    if (!at) at = { perf: realNow() - lost, real: realNow() };
+  };
+  for (const type of ["pointerdown", "mousedown", "touchstart", "keydown", "wheel"])
+    window.addEventListener(type, (event) => event.isTrusted && run(), { capture: true });
+  const dateNow = () => RealDate.now() - (realNow() - lost - now()) - lost;
+  function StoppedDate(...args) {
+    if (!new.target) return new RealDate(dateNow()).toString();
+    return Reflect.construct(RealDate, args.length === 0 ? [dateNow()] : args, new.target);
+  }
+  Object.setPrototypeOf(StoppedDate, RealDate);
+  StoppedDate.prototype = RealDate.prototype;
+  StoppedDate.now = dateNow;
+  window.Date = StoppedDate;
+  performance.now = now;
+  if (!realFrame) return;
+  /* The page's animation frames, made holdable apart from its clock: while `__canvasHoldFrames(true)` holds them, a callback that
+     comes due is parked instead of run, so a loop that redraws on every frame (a canvas, a transform) shows one frame; let go,
+     the parked callbacks run on the next frame, handed the page's time as usual. `Date` and `performance.now()` run on. */
+  let holding = false;
+  const parked = new Map();
+  const flush = () => {
+    if (holding) return;
+    const due = [...parked.values()];
+    parked.clear();
+    const time = now();
+    for (const callback of due) {
+      try {
+        callback(time);
+      } catch (error) {
+        window.reportError?.(error);
+      }
+    }
+  };
+  window.__canvasHoldFrames = (on) => {
+    holding = Boolean(on);
+    if (!holding && parked.size > 0) realFrame(flush);
+  };
+  window.requestAnimationFrame = (callback) => {
+    const id = realFrame(() => (holding ? parked.set(id, callback) : callback(now())));
+    return id;
+  };
+  const realCancel = window.cancelAnimationFrame.bind(window);
+  window.cancelAnimationFrame = (id) => {
+    parked.delete(id);
+    return realCancel(id);
+  };
+};
 /**
  * A one-page app's motion, done at once: transitions and animations take a millisecond and run once, so a sheet is open the
  * moment it is pressed and nothing waits for a slide; their events still fire and every look ends where the app put it. The

@@ -6,11 +6,13 @@
  *
  *   - the directions (`design-canvas/project/explore/<slug>/directions.json`), an option file (`explore/<slug>/<page>/<file>`), a
  *     direction's look files (a file outside the canvas folder whose name, up to its first dot, is a direction's `lookName`), and,
- *     after the reviewer's go, any app file a subagent writes, are refused until the agent making the call has called the design
- *     skill with the Skill tool in its own session;
+ *     after the go, any app file a subagent writes, are refused until the agent making the call has called the design
+ *     skill with the Skill tool in its own session (or, for one installed during the session, read its SKILL.md);
  *   - an option or look file, or a subagent's app file after the go, of an exploration that keeps reference pictures is refused
  *     until that agent has opened one of its direction's reference pictures (any of the exploration's when the direction is not
- *     known from the file).
+ *     known from the file);
+ *   - a builder's files of a direction that passed its look, once the round was handed to the reviewer (`lookLocked`): before the
+ *     hand-over any direction may still be fixed.
  *
  * Whose session: Claude Code gives a subagent's or a fork's tool call to the hook with `agent_id`, and keeps that agent's own calls
  * in `<transcript folder>/<session id>/subagents/agent-<agent_id>.jsonl`; a fork's file starts with a reference to the
@@ -83,13 +85,20 @@ function readText(file) {
   }
 }
 
-/** The skill names a transcript's own Skill tool calls (and slash commands typed into it) loaded, last segment, lower case. */
+/**
+ * The skill names a transcript's own Skill tool calls (and slash commands typed into it) loaded, last segment, lower case. A skill
+ * installed during the session may be loaded by reading its SKILL.md with the Read tool, which counts as loading it too.
+ */
 export function skillsCalled(text) {
   const out = new Set();
   if (typeof text !== "string") return out;
   const call = /"name"\s*:\s*"Skill"\s*,\s*"input"\s*:\s*\{[^{}]*?"skill"\s*:\s*"([^"]+)"/g;
   for (const hit of text.matchAll(call)) out.add(hit[1].split(":").at(-1).toLowerCase());
   for (const hit of text.matchAll(/<command-name>\/([\w:-]+)<\/command-name>/g)) out.add(hit[1].split(":").at(-1).toLowerCase());
+  for (const file of filesRead(text)) {
+    const parts = String(file).split(/[\\/]/);
+    if (parts.at(-1) === "SKILL.md" && parts.length > 1) out.add(parts.at(-2).toLowerCase());
+  }
   return out;
 }
 
@@ -131,7 +140,7 @@ function explorations(canvasDir) {
   });
 }
 
-/** Whether the reviewer's go is recorded for the exploration (`explore-go.mjs`, rounds/explore-<slug>.go.json). */
+/** Whether the go is recorded for the exploration (`explore-go.mjs`, rounds/explore-<slug>.go.json). */
 const goAt = (canvasDir, slug) => readJson(path.join(canvasDir, "rounds", `explore-${slug}.go.json`))?.go?.at ?? null;
 const goRecorded = (canvasDir, slug) => Boolean(goAt(canvasDir, slug));
 
@@ -143,8 +152,8 @@ export function recordLookPass({ canvasDir, slug, id, at = new Date().toISOStrin
   try {
     const file = passedFile(canvasDir, slug);
     const held = readJson(file) ?? {};
-    if (held[id]?.go && held[id].go === goAt(canvasDir, slug)) return;
-    held[id] = { at, go: goAt(canvasDir, slug) };
+    /* A pass again under the same go keeps the first pass's go (the lock's time) and records the latest pass. */
+    held[id] = { ...(held[id]?.go && held[id].go === goAt(canvasDir, slug) ? held[id] : {}), at, go: goAt(canvasDir, slug) };
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, `${JSON.stringify(held, null, 2)}\n`);
   } catch {
@@ -156,6 +165,38 @@ export function recordLookPass({ canvasDir, slug, id, at = new Date().toISOStrin
 export function lookPassed(canvasDir, slug, id) {
   const entry = readJson(passedFile(canvasDir, slug))?.[id];
   return Boolean(entry?.go) && entry.go === goAt(canvasDir, slug);
+}
+
+/** The record of the round's hand-over to the reviewer (rounds/explore-<slug>.handed.json, `{ at }`). */
+export const handedFile = (canvasDir, slug) => path.join(canvasDir, "rounds", `explore-${slug}.handed.json`);
+
+/** Records that the exploration's round was handed to the reviewer (a round ready for review: explore-map.mjs `acceptSeen`). */
+export function recordHandOver({ canvasDir, slug, at = new Date().toISOString() }) {
+  try {
+    mkdirSync(path.join(canvasDir, "rounds"), { recursive: true });
+    writeFileSync(handedFile(canvasDir, slug), `${JSON.stringify({ at }, null, 2)}\n`);
+  } catch {
+    /* Without the record the direction stays open, which never blocks work. */
+  }
+}
+
+/** When the round was last handed to the reviewer: the hand-over record, or the round's link (rounds/<slug>/round-link.json). */
+function handedAt(canvasDir, slug) {
+  const times = [readJson(handedFile(canvasDir, slug))?.at, readJson(path.join(canvasDir, "rounds", slug, "round-link.json"))?.at]
+    .map((one) => (typeof one === "string" ? Date.parse(one) : NaN))
+    .filter(Number.isFinite);
+  return times.length ? Math.max(...times) : null;
+}
+
+/**
+ * Whether a direction is closed to its builder: it passed its look under the current go and the round was handed to the reviewer
+ * after that pass. Before the hand-over any direction may still be fixed, and its look run again.
+ */
+export function lookLocked(canvasDir, slug, id) {
+  if (!lookPassed(canvasDir, slug, id)) return false;
+  const passedAt = Date.parse(readJson(passedFile(canvasDir, slug))?.[id]?.at ?? "");
+  const handed = handedAt(canvasDir, slug);
+  return handed !== null && (!Number.isFinite(passedAt) || handed >= passedAt);
 }
 
 /** The direction a builder was started for, read from its own record: its one-line prompt or the --brief it ran. */
@@ -277,15 +318,16 @@ export function designSkillVerdict({ input, root, canvasDir, files, home = homed
       : null;
   }
   const who = agent ? "this agent" : "this session";
-  /* A builder's work ends at its direction's first LOOK PASS for this round; the designer is never held by it. */
+  /* A builder's work ends once its direction passed its look and the round was handed to the reviewer; until the hand-over a
+     fix to any direction is still welcome. The designer is never held by it. */
   if (agent) {
     const mine = builderDirection(text);
     for (const one of targets) {
       const id = one.direction?.id ?? (one.kind === "app" || one.kind === "look" ? mine : null);
-      if (id && (!mine || mine === id) && lookPassed(canvasDir, one.slug, id))
+      if (id && (!mine || mine === id) && lookLocked(canvasDir, one.slug, id))
         return {
           refuse:
-            `design-canvas: refused, the direction ${id} passed its look for this round, so its work is done: report back now and change nothing more. ` +
+            `design-canvas: refused, the direction ${id} passed its look and this round is with the reviewer, so its work is done: report back now and change nothing more. ` +
             `The reviewer's comments on the canvas reopen it in the next round`,
         };
     }

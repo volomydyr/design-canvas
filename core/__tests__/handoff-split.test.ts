@@ -87,7 +87,7 @@ describe("Send to Agent's two parts and its menu", () => {
     expect(posts(fetch)).toHaveLength(1);
     await act(async () => answer());
     await act(async () => vi.advanceTimersByTime(50));
-    expect(words()).toBe("Sent");
+    expect(words()).toMatch(/^Sent to Claude\d*$/);
     expect(document.activeElement).toBe(more());
     expect(main().querySelector("svg")).not.toBeNull();
     expect(main().getAttribute("role")).toBe("status");

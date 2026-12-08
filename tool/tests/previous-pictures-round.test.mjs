@@ -76,3 +76,47 @@ test("a Design System card's record names when its cells last changed, so its ho
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("only a picture the reviewer was shown becomes an earlier picture: a refused or retaken round's pictures never do", async () => {
+  const { readPassed, recordPassed } = await import("../passed-state.mjs");
+  const root = mkdtempSync(path.join(tmpdir(), "previous-shown-"));
+  const canvasDir = path.join(root, "design-canvas");
+  const shots = path.join(canvasDir, "shots", "tasks");
+  const put = (id, bytes) => {
+    mkdirSync(shots, { recursive: true });
+    writeFileSync(path.join(shots, `${id}.webp`), bytes);
+  };
+  /* One capture run over the canvas as it is on disk, judged against its last passed round. */
+  const capture = (frames) => {
+    run(canvasDir, frames, { measured: frames.map(([id]) => ({ id, status: "changed" })), passed: readPassed(canvasDir, "tasks") });
+    for (const [id, , after] of frames) put(id, after);
+  };
+  try {
+    /* The canvas passed once with the original screen; the first exploration's option is not on it yet. */
+    put("list", A);
+    recordPassed(canvasDir, "tasks");
+    /* The option's first round: taken, refused, retaken. Its first picture never reached the canvas. */
+    put("home", B);
+    capture([["home", B, C]]);
+    assert.equal(readPrevious(canvasDir, "tasks").frames.home, undefined, "a refused round's picture is no before");
+    recordPassed(canvasDir, "tasks");
+
+    /* The next round changes the option the reviewer has seen: that picture is the before. */
+    const D = Buffer.from("picture D");
+    capture([["home", C, D]]);
+    assert.equal(readPrevious(canvasDir, "tasks").frames.home.hash, hashOf(C));
+    /* A retake inside that round keeps the shown picture as the before and moves it on to the newest one. */
+    const E = Buffer.from("picture E");
+    capture([["home", D, E]]);
+    assert.equal(readPrevious(canvasDir, "tasks").frames.home.hash, hashOf(C));
+    assert.equal(readPrevious(canvasDir, "tasks").frames.home.current, hashOf(E));
+
+    /* A canvas never passed showed nothing, so nothing is kept. */
+    rmSync(path.join(canvasDir, "rounds"), { recursive: true, force: true });
+    rmSync(previousDir(canvasDir, "tasks"), { recursive: true, force: true });
+    capture([["list", A, B]]);
+    assert.equal(readPrevious(canvasDir, "tasks").frames.list, undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -65,40 +65,57 @@ export const TITLE_LINK_GAP = 13;
 export const TITLE_LINK_SIZE = 106;
 
 /**
- * The name above a reference picture (two lines of `REFERENCE_NAME_SIZE` at `REFERENCE_NAME_LINE`, since a product and screen
- * rarely fit a phone picture's width on one), the gap between two references side by side, and the air before the caption.
+ * The name above a reference picture, in the type of the frame titles beside it (canvas-frame.tsx: `NAME_SIZE`, and
+ * `PHONE_NAME_SIZE` on a phone frame, at a line height of 1.15) and on as many lines as those titles take: one on a desktop frame,
+ * where a long name is cut, and two on a phone frame, where it wraps on the picture's width. The same gap to its picture as a frame
+ * title has to its frame (`CAPTION_GAP` there), and the name's room never shorter than a frame's caption room (`CAPTION_SPACE`), so
+ * a name sits as high above its picture as a frame title does. Pictures side by side keep the frames' gap (`KIND_GAP`), and under
+ * the row comes a frame's foot room (`FOOT_SPACE`) before the option's caption, as between two rows of frames.
  */
-export const REFERENCE_NAME_SIZE = 24;
-export const REFERENCE_NAME_LINE = 30;
-export const REFERENCE_LABEL = REFERENCE_NAME_LINE * 2 + 12;
-export const REFERENCE_GAP = 40;
-export const REFERENCE_AFTER = 56;
-
-/** A reference picture placed above its frame, relative to the frame's top-left corner (so its `y` is negative). */
-export type PlacedReference = { x: number; y: number; w: number; h: number; reference: CanvasReference };
+export const REFERENCE_NAME_SIZE = 42;
+export const REFERENCE_PHONE_NAME_SIZE = 34;
+export const REFERENCE_NAME_GAP = 26;
+export const referenceNameSize = (device: CanvasScreen["device"]) => ((device ?? "desktop") === "phone" ? REFERENCE_PHONE_NAME_SIZE : REFERENCE_NAME_SIZE);
+export const referenceNameLine = (size: number) => Math.round(size * 1.15);
+/** The lines a reference's name may take: two at the phone size, one at the desktop size. */
+export const referenceNameLines = (size: number) => (size === REFERENCE_PHONE_NAME_SIZE ? 2 : 1);
+export const referenceLabel = (size: number) => Math.max(CAPTION_SPACE, referenceNameLine(size) * referenceNameLines(size) + REFERENCE_NAME_GAP);
+export const REFERENCE_GAP = KIND_GAP;
+export const REFERENCE_AFTER = FOOT_SPACE;
 
 /**
- * The reference pictures above one option frame, side by side, each under its one-line name: at their true size, in the same
- * world units per picture pixel as every frame (`frameScale`), never scaled up. `h` is the whole block's height with the air
+ * A reference picture placed above its frame, relative to the frame's top-left corner (so its `y` is negative), with the size of
+ * the name drawn above it.
+ */
+export type PlacedReference = { x: number; y: number; w: number; h: number; nameSize: number; reference: CanvasReference };
+
+/**
+ * The reference pictures above one option frame, side by side, each under its name: in the same world units per picture pixel as
+ * every frame (`frameScale`), never scaled up, and never wider than the frame they sit above (`frameW`, world units), so a picture
+ * kept at a phone's full pixel density reads at the size of the option beside it. `h` is the whole block's height with the air
  * before the frame's caption; `tiles` are relative to the block's top-left corner. Nothing for a frame with none.
  */
 export function referenceBlock(
-  screen: Pick<CanvasScreen, "references">,
+  screen: Pick<CanvasScreen, "references" | "device">,
   scale: number,
+  frameW = Number.POSITIVE_INFINITY,
 ): { w: number; h: number; tiles: PlacedReference[] } {
   const tiles: PlacedReference[] = [];
+  const nameSize = referenceNameSize(screen.device);
+  const label = referenceLabel(nameSize);
   let x = 0;
   let tallest = 0;
   for (const reference of screen.references ?? []) {
     if (!(reference.w > 0 && reference.h > 0)) continue;
-    const w = Math.round(reference.w * scale);
-    const h = Math.round(reference.h * scale);
-    tiles.push({ x, y: REFERENCE_LABEL, w, h, reference });
+    const fit = Math.min(scale, frameW > 0 ? frameW / reference.w : scale);
+    const w = Math.round(reference.w * fit);
+    const h = Math.round(reference.h * fit);
+    tiles.push({ x, y: label, w, h, nameSize, reference });
     x += w + REFERENCE_GAP;
     tallest = Math.max(tallest, h);
   }
   if (tiles.length === 0) return { w: 0, h: 0, tiles };
-  return { w: x - REFERENCE_GAP, h: REFERENCE_LABEL + tallest + REFERENCE_AFTER, tiles };
+  return { w: x - REFERENCE_GAP, h: label + tallest + REFERENCE_AFTER, tiles };
 }
 
 /**
@@ -1116,12 +1133,16 @@ export function layoutExplorations(
           let x = 0;
           let rowH = 0;
           /* Each frame's reference pictures stand above its caption, so a line drops by its tallest block. */
-          const blocks = line.map((screen) => referenceBlock(screen, declaration.frameScale));
+          const blocks = line.map((screen) => referenceBlock(screen, declaration.frameScale, frameSize(screen, declaration, captured).w));
           const room = Math.max(0, ...blocks.map((block) => block.h));
+          /* The line's frames follow at the frame gap, never pushed right by pictures above them; a frame's pictures start at the
+             frame, or past the pictures before them, at the pictures' gap, where those reach further. */
+          let picturesEnd = Number.NEGATIVE_INFINITY;
           line.forEach((screen, step) => {
             const size = frameSize(screen, declaration, captured);
             const first = lineIndex === 0 && step === 0;
             const block = blocks[step];
+            const shift = block.tiles.length ? Math.max(0, picturesEnd + REFERENCE_GAP - x) : 0;
             const caption = screen.byOption ? withoutHeading(screen.label, screen.byOption.label) : screen.label;
             nodes.push({
               screen,
@@ -1134,13 +1155,14 @@ export function layoutExplorations(
               option: first && !screen.context ? rowNumber : undefined,
               supporting: !first || screen.context || undefined,
               today: screen.redesigns ?? undefined,
-              ...(block.tiles.length ? { references: block.tiles.map((tile) => ({ ...tile, y: tile.y - captionSpace - room })) } : {}),
+              ...(block.tiles.length ? { references: block.tiles.map((tile) => ({ ...tile, x: tile.x + shift, y: tile.y - captionSpace - room })) } : {}),
               ...(caption !== screen.label ? { caption } : {}),
             });
-            x += Math.max(Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h), block.w) + KIND_GAP;
+            if (block.tiles.length) picturesEnd = x + shift + block.w;
+            x += Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h) + KIND_GAP;
             rowH = Math.max(rowH, size.h);
           });
-          sectionW = Math.max(sectionW, x - KIND_GAP);
+          sectionW = Math.max(sectionW, x - KIND_GAP, picturesEnd);
           rowY += room + rowH + FOOT_SPACE + captionSpace;
         });
       }
@@ -1230,7 +1252,7 @@ export function layoutExplorations(
     const rows = mains.map((main) => [main, ...stepsOf(main.id)]);
     const multiScreen = rows.some((row) => row.length > 1);
     /* One row of options: each option's reference pictures stand above its caption, so the row drops by the tallest block. */
-    const rowRoom = multiScreen ? 0 : Math.max(0, ...rows.map((row) => referenceBlock(row[0], declaration.frameScale).h));
+    const rowRoom = multiScreen ? 0 : Math.max(0, ...rows.map((row) => referenceBlock(row[0], declaration.frameScale, frameSize(row[0], declaration, captured).w).h));
     const top = originY + TITLE_SPACE + captionSpace + rowRoom;
     const nodes: LaidOutNode[] = [];
     let optionNumber = 0;
@@ -1244,7 +1266,7 @@ export function layoutExplorations(
       rows.forEach((rowScreens, index) => {
         const screen = rowScreens[0];
         const size = frameSize(screen, declaration, captured);
-        const block = referenceBlock(screen, declaration.frameScale);
+        const block = referenceBlock(screen, declaration.frameScale, size.w);
         nodes.push({
           screen,
           group: { id: exploration.id, title: exploration.title },
@@ -1288,14 +1310,18 @@ export function layoutExplorations(
         const start = rowIndex === 0 ? lead.length : 0;
         const placed: LaidOutNode[] = [];
         /* The option's reference pictures stand above its first frame's caption, so the row drops by their block. */
-        const block = rowScreens[start] && !rowScreens[start].context ? referenceBlock(rowScreens[start], declaration.frameScale) : referenceBlock({}, 1);
+        const block =
+          rowScreens[start] && !rowScreens[start].context
+            ? referenceBlock(rowScreens[start], declaration.frameScale, frameSize(rowScreens[start], declaration, captured).w)
+            : referenceBlock({}, 1);
+        /* The pictures stand in a band of their own above the whole row, so they never move the option's later frames: those
+           follow at the frame gap, and only the section's width makes room for pictures that reach past them. */
+        let picturesEnd = 0;
         rowScreens.forEach((screen, step) => {
           const size = frameSize(screen, declaration, captured);
+          if (step === start) picturesEnd = x + block.w;
           /* The frame, its chrome, and its remarks' room (remarks-layout.ts). */
-          const columnW = Math.max(
-            Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h),
-            step === start ? block.w : 0,
-          );
+          const columnW = Math.max(size.w, chromeWidth(screen, declaration, captured)) + remarkRoom(screen, size.w, size.h);
           placed.push({
             screen,
             group: { id: exploration.id, title: exploration.title },
@@ -1315,7 +1341,7 @@ export function layoutExplorations(
         });
         nodes.push(...placed);
         const rowBottom = y + block.h + rowH;
-        panelW = Math.max(panelW, x - KIND_GAP);
+        panelW = Math.max(panelW, x - KIND_GAP, picturesEnd);
         y = rowBottom + FOOT_SPACE + captionSpace;
       });
       panelH = y - FOOT_SPACE - captionSpace - top;

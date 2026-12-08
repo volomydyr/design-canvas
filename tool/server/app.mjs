@@ -60,7 +60,7 @@ import { watchDeclaration } from "./declaration.mjs";
 import { declaredTooLarge, send, toRequest } from "./node-http.mjs";
 import { page } from "./page.mjs";
 import { linkFor, openPage, simulatorIcon } from "./simulator.mjs";
-import { createOpenProgress, OPEN_PROGRESS_PATH, overlayData, progressAsked, WORDS as OPEN_WORDS } from "./open-progress.mjs";
+import { createOpenProgress, OPEN_PROGRESS_PATH, overlayData, progressAsked, withoutPressMark, WORDS as OPEN_WORDS } from "./open-progress.mjs";
 import { loginRedirect, SIGN_IN_PATH } from "../browser-guards.mjs";
 import { statusFor } from "../agent-status.mjs";
 import { passedReader, wantsPassed } from "../passed-state.mjs";
@@ -356,7 +356,7 @@ export async function canvasApp({ projectRoot, onDeclaration = () => {}, deviceT
     const device = deviceCanvasOf() !== null;
     /* A device canvas tells its page so, and its Open buttons then link to the frame by its id (setOpenThrough in main.tsx). */
     const stamp = `${doorsKey ? `${state.stamp}|${doorsKey}` : state.stamp}${device ? "|device" : ""}`;
-    return { ...state, stamp, appUrl: appUrlOf(canvasDir), apps, ...(device ? { device: true } : {}) };
+    return { ...state, stamp, appUrl: appUrlOf(canvasDir), apps, ...(device ? { device: true } : {}), ...(asPassed ? { waiting: passed.waiting(declaration.current().canvases) } : {}) };
   };
 
   /**
@@ -494,7 +494,10 @@ export async function canvasApp({ projectRoot, onDeclaration = () => {}, deviceT
    * presses run, a save that carries its mark is answered here and never reaches the app (`heldSave`); a fresh Open whose frame
    * presses sets that mark (`markReplay`), and its replay clears it when it hands the page over.
    */
-  const throughTo = async (request, app, name) => {
+  const throughTo = async (pressed, app, name) => {
+    /* Whether this load is a person's press on Open is read before the press's mark is taken off: the app never sees it. */
+    const asked = progressAsked(pressed);
+    const request = withoutPressMark(pressed);
     /* The page a progress page fetched, to that tab's next load of the same address. */
     const handed = progress.handOff(request);
     if (handed) return handed;
@@ -516,7 +519,7 @@ export async function canvasApp({ projectRoot, onDeclaration = () => {}, deviceT
     const cookies = signIn ? sessionCookies({ canvasDir, settings, appUrl: app, pathname: new URL(request.url).pathname }) : [];
     /* A person's press on Open: the progress page at once, the same request on to the app behind it, and the frame's card drawn
        over the app's page while its presses replay. Every other load is passed through as it comes. */
-    if (fresh && progressAsked(request)) {
+    if (fresh && asked) {
       const label = frame.screen.label ?? frame.screen.id;
       /* The card goes over the page only while presses run: a frame with none is the app's page as soon as it arrives. */
       const withCard =

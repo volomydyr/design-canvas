@@ -42,12 +42,12 @@
  * its builder uses and invents none of (`foundationProblems`, checked here with no browser when one is given; `foundationCss`, the
  * ready block the brief hands the builder; `foundationOf`, the values a later check compares the built screens with).
  *
- * After the reviewer's go, `--go` writes every option file from the directions (`optionFilePlan`, `writeOptionFiles`): on a plain
+ * At the go, `--go` writes every option file from the directions (`optionFilePlan`, `writeOptionFiles`): on a plain
  * app each file only switches the direction's look on, so nothing in it is a design decision.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { contrastRatio, fixColor, hexOf } from "./craft-check.mjs";
@@ -137,10 +137,28 @@ export function overusedFont(text) {
 }
 
 /**
- * Every reason a direction's look cannot say where its assets come from: `look.sources` holds one `{ what, found }` per asset it
- * names, `found` the http(s) address of the page it was found on; an overused typeface needs `"asked": true` on its entry.
+ * Whether `found` is a file or folder inside the project at `root` (relative to it, or absolute under it), where the product's own
+ * icons or fonts live. The project folder itself, and anything outside it (through `..` or a link), is not.
  */
-export function sourceProblems(direction) {
+export function projectPathFound(found, root) {
+  if (!root || typeof found !== "string" || !found.trim()) return false;
+  try {
+    const top = realpathSync(root);
+    const at = path.resolve(top, found.trim());
+    if (!existsSync(at)) return false;
+    const inside = path.relative(top, realpathSync(at));
+    return inside !== "" && !inside.startsWith("..") && !path.isAbsolute(inside);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every reason a direction's look cannot say where its assets come from: `look.sources` holds one `{ what, found }` per asset it
+ * names, `found` the http(s) address of the page it was found on, or, for the product's own assets, their file or folder inside
+ * the project at `root` (`projectPathFound`); an overused typeface needs `"asked": true` on its entry.
+ */
+export function sourceProblems(direction, { root = null } = {}) {
   const who = `direction ${direction?.id ?? "?"}`;
   const look = direction?.look;
   if (!look || typeof look !== "object" || Array.isArray(look)) return [];
@@ -153,7 +171,11 @@ export function sourceProblems(direction) {
   }
   for (const [at, one] of sources.entries()) {
     if (!one || typeof one !== "object" || typeof one.what !== "string" || !one.what.trim()) out.push(`${who}: look.sources entry ${at + 1} is { "what": "<the name>", "found": "<URL>" }`);
-    else if (typeof one.found !== "string" || !HTTP.test(one.found.trim())) out.push(`${who}: look.sources "${one.what}" has "found" ${JSON.stringify(one.found ?? null)}: give the http(s) address of the page where it was found`);
+    else if (typeof one.found !== "string" || !(HTTP.test(one.found.trim()) || projectPathFound(one.found, root)))
+      out.push(
+        `${who}: look.sources "${one.what}" has "found" ${JSON.stringify(one.found ?? null)}: give the http(s) address of the page where it was found, ` +
+          `or, for the product's own asset, the path of its file or folder inside the project`,
+      );
   }
   for (const key of assets) if (!sources.some((one) => typeof one?.what === "string" && shares(one.what, look[key]))) out.push(`${who}: look.sources names nothing for its ${key} ("${look[key]}"): add { "what": "<its name>", "found": "<URL>" }`);
   /* A direction inside the product's own look keeps the product's typeface, whichever it is: the overused list applies to a new look. */
@@ -413,12 +435,17 @@ export function foundationCss(direction, { selector } = {}) {
 /**
  * The plan entries the directions make, by question id, in the directions' number order, and the problems found on the way, each
  * named by direction and part. `map` is the question map the entries go into. `touch` holds the foundations to a phone's or
- * tablet's floors; left out, it is read from the map's devices and sizes.
+ * tablet's floors; left out, it is read from the map's devices and sizes. `only` names the pages planned now; left out, every page.
+ * `root` is the project, where a look's own assets may be found (`sourceProblems`).
  */
-export function plansFromDirections(directions, map, { slug, touch } = {}) {
+export function plansFromDirections(directions, map, { slug, touch, only = null, root = null } = {}) {
   const problems = [];
   const questions = (Array.isArray(map?.questions) ? map.questions : []).filter((one) => one && typeof one.id === "string");
   const ids = questions.map((one) => one.id);
+  /* `only`: the page ids planned now (an exploration built in parts plans each later page when it is added). Every page of the map
+     stays a known page, so a page planned ahead is no error and is left for its turn. */
+  const now = Array.isArray(only) ? new Set(only) : null;
+  const plannedNow = (page) => ids.includes(page) && (!now || now.has(page));
   const say = (who, line) => problems.push(`${who}: ${line}`);
   const seen = new Set();
   const looks = new Set();
@@ -451,7 +478,7 @@ export function plansFromDirections(directions, map, { slug, touch } = {}) {
       for (const page of pages) if (!Object.hasOwn(one.pages, page)) say(who, `reference "${ref?.ref ?? "?"}" names the page "${page}", which this direction does not plan`);
     }
     for (const [page, own] of Object.entries(one.pages)) {
-      if (!ids.includes(page)) continue;
+      if (!plannedNow(page)) continue;
       const where = `${who}, page ${page}`;
       if (!own || typeof own !== "object" || Array.isArray(own)) {
         say(where, `is { "answers": "<one line>", "screen": [{ "part", "does" }], "states": { "<state id>": "<how it shows>" } }`);
@@ -463,7 +490,7 @@ export function plansFromDirections(directions, map, { slug, touch } = {}) {
     valid.push(one);
   }
   /* Every direction plans the same pages: a page one direction has and another lacks would leave a section without it. */
-  const planned = [...new Set(valid.flatMap((one) => (one.pages && typeof one.pages === "object" ? Object.keys(one.pages).filter((page) => ids.includes(page)) : [])))];
+  const planned = [...new Set(valid.flatMap((one) => (one.pages && typeof one.pages === "object" ? Object.keys(one.pages).filter(plannedNow) : [])))];
   for (const one of valid)
     for (const page of planned)
       if (one.pages && typeof one.pages === "object" && !Object.hasOwn(one.pages, page)) say(`direction ${one.id}`, `has no plan for the page "${page}", which the other directions plan: every direction covers the same pages`);
@@ -471,7 +498,7 @@ export function plansFromDirections(directions, map, { slug, touch } = {}) {
   const onTouch = typeof touch === "boolean" ? touch : touchExploration(map, planned.length ? planned : null);
   const sheets = new Map();
   for (const one of valid) {
-    problems.push(...sourceProblems(one));
+    problems.push(...sourceProblems(one, { root }));
     if (one.foundation === undefined || one.foundation === null) continue;
     problems.push(...foundationProblems(one, { touch: onTouch }));
     if (!one.foundation || typeof one.foundation !== "object") continue;

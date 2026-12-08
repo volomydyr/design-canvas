@@ -108,10 +108,13 @@ describe("the review row's one arrangement", () => {
         render(kind, { mode: { open } });
         expect(shape()).toEqual(expected);
       }
+    /* Where the mass action can do nothing (the closing step, or comments that each wait for an answer), it and its divider are
+       absent: the bar ends at the stepper. */
+    const withoutMass = ["switch", "kinds", "divider", "stepper"];
     render("comments", { mode: { open: true }, done: true, waiting: { comments: 0, changed: 0, new: 0 } });
-    expect(shape()).toEqual(expected);
+    expect(shape()).toEqual(withoutMass);
     render("comments", { mass: false });
-    expect(shape()).toEqual(expected);
+    expect(shape()).toEqual(withoutMass);
   });
 
   it("leaves the switch out where review mode is not switched on", () => {
@@ -140,16 +143,27 @@ describe("the review row's one arrangement", () => {
     expect(host.querySelector("[data-canvas-review-kind='comments']")?.className).toContain("tabular-nums");
   });
 
-  it("the mass action is Approve All on a comment and Mark All Seen on a screen or part; its place stays, empty, when it can do nothing", () => {
+  it("the mass action is Approve All on a comment and Mark All Seen on a screen or part; when it can do nothing it is absent with its divider, its room kept unseen beside the bar so the bar's left edge holds still", () => {
     render("comments");
     expect(mass()).toBe("Approve All");
+    expect(host.querySelector("[data-canvas-review-room]")).toBeNull();
+    const dividers = () => host.querySelectorAll("[data-canvas-review] > span[aria-hidden='true']").length;
+    const withMass = dividers();
     render("changed");
     expect(mass()).toBe("Mark All Seen");
     render("new", { parts: true });
     expect(mass()).toBe("Mark All Seen");
     render("comments", { mass: false });
     expect(mass()).toBeNull();
-    expect(host.querySelector("[data-canvas-review-mass]")).not.toBeNull();
+    /* No place and no divider in the bar: the bar ends at the counter. */
+    expect(host.querySelector("[data-canvas-review-mass]")).toBeNull();
+    expect(dividers()).toBe(withMass - 1);
+    /* The room stands outside the bar, hidden from sight and from assistive technology. */
+    const room = host.querySelector("[data-canvas-review-room]");
+    expect(room).not.toBeNull();
+    expect(room?.closest("[data-canvas-review]")).toBeNull();
+    expect(room?.getAttribute("aria-hidden")).toBe("true");
+    expect(room?.className).toContain("invisible");
   });
 
   it("the closing step: Done between the arrows, no kind marked, no mass action, the comments' color", () => {

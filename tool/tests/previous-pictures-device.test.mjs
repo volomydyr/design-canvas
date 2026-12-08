@@ -79,9 +79,14 @@ const index = (canvasDir) => {
   }
 };
 
-/** The reviewer opens the canvas for the first time, as the canvas's comments route records it (`viewedAt`). */
+/**
+ * The reviewer opens the canvas for the first time, as the canvas's comments route records it (`viewedAt`), on the round that
+ * passed: what the reviewer's page is served (`recordPassed`), so its pictures are ones they were shown.
+ */
 async function firstVisit(canvasDir, slug = "main") {
   const { commentPaths, readCommentFile, writeCommentFile } = await import("../../core/comment-file.mjs");
+  const { recordPassed } = await import("../passed-state.mjs");
+  recordPassed(canvasDir, slug);
   const paths = commentPaths(canvasDir, slug);
   const file = await readCommentFile(paths);
   await writeCommentFile(paths, { ...file, viewedAt: new Date().toISOString(), waiting: {} }, "first visit");
@@ -105,6 +110,8 @@ test("a phone frame retaken after its code changed keeps the picture it replaced
   assert.deepEqual(index(canvasDir), {});
   const second = readFileSync(path.join(canvasDir, "shots", "main", "home.webp"));
   assert.ok(!second.equals(firstPicture));
+  /* That round passes: its picture is the one the reviewer is shown. */
+  (await import("../passed-state.mjs")).recordPassed(canvasDir, "main");
 
   /* The frame's code changed: the picture it replaced is kept, under the picture it came before. */
   write(root, "design-canvas/project/flows.ts", flows(["Home", "Welcome back"]));

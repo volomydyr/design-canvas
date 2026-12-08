@@ -1,0 +1,950 @@
+{
+ "note": "Explorer output of a one-page budget app with four finished-period stories (July, August, September, Q3 wrapped), trimmed to the Trends tab and its stories, phone only.",
+ "flows": [
+  {
+   "id": "trends-stories",
+   "title": "Trends stories",
+   "screens": [
+    {
+     "id": "home--phone",
+     "label": "Piggy",
+     "note": "The page at /",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "page",
+     "expect": [
+      "Piggy",
+      "Tuesday, 20 October, 12 days left"
+     ],
+     "steps": [],
+     "fullPage": true,
+     "appName": "Piggy",
+     "tab": "Budget",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone",
+     "twin": "home"
+    },
+    {
+     "id": "home-trends--phone",
+     "label": "Trends",
+     "note": "After pressing Trends",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "tab",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      }
+     ],
+     "expect": [
+      "All your money",
+      "$0"
+     ],
+     "fullPage": true,
+     "tab": "Trends",
+     "frame": true,
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-review-3--phone",
+     "label": "Review",
+     "note": "After pressing July wrapped, not watched yet",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "July wrapped, not watched yet",
+       "role": "button"
+      }
+     ],
+     "expect": [
+      "July went over the plan",
+      "$4"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-review-2--phone",
+     "label": "Review",
+     "note": "After pressing August wrapped, not watched yet",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "August wrapped, not watched yet",
+       "role": "button"
+      }
+     ],
+     "expect": [
+      "August went over the plan",
+      "$59"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-review-5--phone",
+     "label": "Review",
+     "note": "After pressing September wrapped, not watched yet",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "September wrapped, not watched yet",
+       "role": "button"
+      }
+     ],
+     "expect": [
+      "September went over the plan",
+      "$2"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-review-4--phone",
+     "label": "Review",
+     "note": "After pressing Q3 wrapped, not watched yet",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "Q3 wrapped, not watched yet",
+       "role": "button"
+      }
+     ],
+     "expect": [
+      "Jul \u2013 Sept went over the plan",
+      "$65"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-nothing-went-to-apartment-2--phone",
+     "label": "Nothing went to Apartment",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "July wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "Nothing went to Apartment",
+      "+$0"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-you-saved-1-892-for-apartment--phone",
+     "label": "You saved $1,892 for Apartment",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "August wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "You saved $1,892 for Apartment",
+      "+$1,892"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-you-saved-1-638-for-apartment--phone",
+     "label": "You saved $1,638 for Apartment",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "September wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "You saved $1,638 for Apartment",
+      "+$1,638"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-these-keep-going-over--phone",
+     "label": "These keep going over",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "Q3 wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "These keep going over",
+      "Over in 2 of 3 months, by about $13"
+     ],
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-a-few-things-about-july--phone",
+     "label": "A few things about July",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "July wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "A few things about July",
+      "5"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-a-few-things-about-august--phone",
+     "label": "A few things about August",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "August wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "A few things about August",
+      "5"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-a-few-things-about-september--phone",
+     "label": "A few things about September",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "September wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "A few things about September",
+      "5"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-raise-to-45-a-month--phone",
+     "label": "Raise to $45 a month",
+     "note": "After pressing Raise to $45 a month",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "Q3 wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "css=button:has-text(\"Raise to\")",
+       "within": "#story",
+       "nth": 0
+      }
+     ],
+     "expect": [
+      "Raised to $45 a month from your next income"
+     ],
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-keep-35--phone",
+     "label": "Keep $35",
+     "note": "After pressing Keep $35",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "Q3 wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "css=button:has-text(\"Keep\")",
+       "within": "#story",
+       "nth": 0
+      }
+     ],
+     "expect": [
+      "Kept at $35 a month"
+     ],
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-piggy-control--phone",
+     "label": "Piggy Control",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "Q3 wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "Raised to $305 a month from your next income"
+     ],
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-july-in-short--phone",
+     "label": "July, in short",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "July wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "July, in short",
+      "Income"
+     ],
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-august-in-short--phone",
+     "label": "August, in short",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "August wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "August, in short",
+      "Income"
+     ],
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-september-in-short--phone",
+     "label": "September, in short",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "September wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "September, in short",
+      "Income"
+     ],
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-piggy-control-2--phone",
+     "label": "Piggy Control",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "Q3 wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "css=button:has-text(\"Raise to\")",
+       "within": "#story",
+       "nth": 0
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "Raised to $305 a month from your next income"
+     ],
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-you-saved-3-530-for-apartment--phone",
+     "label": "You saved $3,530 for Apartment",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "Q3 wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "You saved $3,530 for Apartment",
+      "+$3,530"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-a-few-things-about-jul--phone",
+     "label": "A few things about Jul \u2013",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "Q3 wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "A few things about Jul \u2013 Sept",
+      "15"
+     ],
+     "fleeting": true,
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    },
+    {
+     "id": "home-jul-sept-in-short--phone",
+     "label": "Jul \u2013 Sept, in short",
+     "note": "After pressing Review",
+     "route": "/",
+     "kind": "Piggy",
+     "stateKind": "dialog",
+     "surface": "Review",
+     "steps": [
+      {
+       "click": "Trends",
+       "role": "tab"
+      },
+      {
+       "click": "Q3 wrapped, not watched yet",
+       "role": "button"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      },
+      {
+       "click": "Review",
+       "role": "dialog"
+      }
+     ],
+     "expect": [
+      "Jul \u2013 Sept, in short",
+      "Income"
+     ],
+     "tab": "Trends",
+     "source": [
+      "public/index.html"
+     ],
+     "device": "phone"
+    }
+   ],
+   "edges": [
+    {
+     "from": "home--phone",
+     "to": "home-trends--phone",
+     "label": "Opens Trends",
+     "origin": "Trends"
+    },
+    {
+     "from": "home-trends--phone",
+     "to": "home-review-3--phone",
+     "label": "Presses July wrapped, not watched yet",
+     "origin": "css=button[aria-label=\"July wrapped, not watched yet\"]"
+    },
+    {
+     "from": "home-trends--phone",
+     "to": "home-review-2--phone",
+     "label": "Presses August wrapped, not watched yet",
+     "origin": "css=button[aria-label=\"August wrapped, not watched yet\"]"
+    },
+    {
+     "from": "home-trends--phone",
+     "to": "home-review-5--phone",
+     "label": "Presses September wrapped, not watched yet",
+     "origin": "css=button[aria-label=\"September wrapped, not watched yet\"]"
+    },
+    {
+     "from": "home-trends--phone",
+     "to": "home-review-4--phone",
+     "label": "Presses Q3 wrapped, not watched yet",
+     "origin": "css=#insights > button:nth-of-type(4)"
+    },
+    {
+     "from": "home-review-3--phone",
+     "to": "home-nothing-went-to-apartment-2--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-review-2--phone",
+     "to": "home-you-saved-1-892-for-apartment--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-review-5--phone",
+     "to": "home-you-saved-1-638-for-apartment--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-review-4--phone",
+     "to": "home-these-keep-going-over--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-nothing-went-to-apartment-2--phone",
+     "to": "home-a-few-things-about-july--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-you-saved-1-892-for-apartment--phone",
+     "to": "home-a-few-things-about-august--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-you-saved-1-638-for-apartment--phone",
+     "to": "home-a-few-things-about-september--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-these-keep-going-over--phone",
+     "to": "home-raise-to-45-a-month--phone",
+     "label": "Presses Raise to $45 a month",
+     "origin": "css=#story > div > div:nth-of-type(2) > div > div > div:nth-of-type(1) > div:nth-of-type(2) > button:nth-of-type(1)"
+    },
+    {
+     "from": "home-these-keep-going-over--phone",
+     "to": "home-keep-35--phone",
+     "label": "Presses Keep $35",
+     "origin": "css=#story > div > div:nth-of-type(2) > div > div > div:nth-of-type(1) > div:nth-of-type(2) > button:nth-of-type(2)"
+    },
+    {
+     "from": "home-these-keep-going-over--phone",
+     "to": "home-piggy-control--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-a-few-things-about-july--phone",
+     "to": "home-july-in-short--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-a-few-things-about-august--phone",
+     "to": "home-august-in-short--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-a-few-things-about-september--phone",
+     "to": "home-september-in-short--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-raise-to-45-a-month--phone",
+     "to": "home-piggy-control-2--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-piggy-control--phone",
+     "to": "home-you-saved-3-530-for-apartment--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-you-saved-3-530-for-apartment--phone",
+     "to": "home-a-few-things-about-jul--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    },
+    {
+     "from": "home-a-few-things-about-jul--phone",
+     "to": "home-jul-sept-in-short--phone",
+     "label": "Presses Review",
+     "origin": "css=#story"
+    }
+   ]
+  }
+ ]
+}

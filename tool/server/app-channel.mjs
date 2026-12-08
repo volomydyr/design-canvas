@@ -2,16 +2,21 @@
  * design-canvas: the app channel, a line between the canvas server and the canvas's part inside an app on a phone or tablet.
  *
  *   ws  /api/design-canvas/app-channel     the app connects here (a WebSocket) and says hello
- *   POST /api/design-canvas/app-channel    a tool sends one command: `{ command, params?, timeoutMs? }`
+ *   POST /api/design-canvas/app-channel    a tool sends one command: `{ command, params?, timeoutMs?, device? }`
  *                                          -> 200 `{ ok: true, reply }`, or `{ ok: false, why }` with 400 (no command), 502 (the
  *                                             app refused it or left), 503 (no app connected), 504 (no answer in time)
  *   GET  /api/design-canvas/app-channel    `{ connected, hello }`: whether an app is connected, and the hello it sent
  *   GET  ...?wait=<ms>&after=<n>           the same, with `generation`, once an app that connected after hello number `n` says
  *                                          hello, or once `ms` (at most 60 s) have passed: how a tool that started or reloaded
  *                                          the app waits for it
+ *   ...&device=<id>                        on any of them: the app on that device (the `device` its hello names)
  *
- * Generic on purpose: the server relays, the app and the tool agree on what the commands mean. One app at a time: an app that
- * connects again (a reload) takes the place of the one before it, and the commands still waiting on the old one fail at once.
+ * Generic on purpose: the server relays, the app and the tool agree on what the commands mean. One app per device: an app that
+ * connects again from the same device (a reload) takes the place of the one before it, and the commands still waiting on the
+ * old one fail at once. An app on another device (the same app open on a second simulator) never closes this device's line, so
+ * the two never take the line from each other in turn. A tool that names a device talks to the app on it; one that names none
+ * talks to the app that said hello last, as before. An app whose hello names no device counts as one device of its own kind,
+ * and is the one a tool naming a device reaches when no app names that device.
  *
  * Given a `token` (a React Native project's: the run's token in the port file the app's bundle imports, `readChannelToken`), a
  * client is the app only once its hello carries that token: until then it receives no command and takes no one's place, and a
@@ -133,8 +138,17 @@ export function createAppChannel({ log = () => {}, token = null } = {}) {
     const other = Buffer.from(wanted);
     return one.length === other.length && timingSafeEqual(one, other);
   };
-  /* The app connected now: `{ socket, hello, generation, pending }`, or null. */
+  /* Every app connected now, the latest last: `{ socket, hello, generation, pending, device }`, `device` the upper-case id its
+     hello names, or null. `app` is the latest, the one a tool that names no device talks to. */
+  let apps = [];
   let app = null;
+  const deviceOf = (hello) => (typeof hello?.device === "string" && hello.device.trim() ? hello.device.trim().toUpperCase() : null);
+  /** The app a tool reaches: the one on `device`, else (no app names it) the latest that names no device; with no device, `app`. */
+  const appFor = (device) => {
+    const wanted = typeof device === "string" && device.trim() ? device.trim().toUpperCase() : null;
+    if (!wanted) return app;
+    return apps.findLast((one) => one.device === wanted) ?? apps.findLast((one) => one.device === null && one.hello) ?? null;
+  };
   let nextId = 1;
   /* Every hello heard, counted: a tool that started or reloaded the app waits for one numbered after the last it saw. */
   let hellos = 0;
@@ -149,7 +163,8 @@ export function createAppChannel({ log = () => {}, token = null } = {}) {
     if (!one) return;
     for (const [, waiting] of one.pending) waiting.fail(why);
     one.pending.clear();
-    if (app === one) app = null;
+    apps = apps.filter((other) => other !== one);
+    if (app === one) app = apps.at(-1) ?? null;
   };
 
   function accept(req, socket, head) {
@@ -162,18 +177,19 @@ export function createAppChannel({ log = () => {}, token = null } = {}) {
     const accepted = createHash("sha1").update(key + ACCEPT_KEY).digest("base64");
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accepted}\r\n\r\n`);
     socket.setNoDelay(true);
-    const one = { socket, hello: null, generation: 0, pending: new Map(), closing: false };
-    /* One app at a time: a reload connects again, and the earlier line is closed. With a token, only once the new one proved it. */
+    const one = { socket, hello: null, generation: 0, pending: new Map(), closing: false, device: null };
+    /* One app per device: a reload connects again from the same device, and that device's earlier line is closed. With a
+       token, only once the new one proved it. An app on another device keeps its line. */
     const become = () => {
-      if (app && app !== one) {
-        const before = app;
-        app = null;
+      for (const before of apps.filter((other) => other !== one && other.device === one.device)) {
         before.closing = true;
         before.socket.end(frame(OP.close, Buffer.from([0x03, 0xe8])));
         drop(before, "the app connected again before it answered");
       }
+      const known = apps.includes(one);
+      apps = [...apps.filter((other) => other !== one), one];
       app = one;
-      log("an app connected on the app channel");
+      if (!known) log("an app connected on the app channel");
     };
     if (!required()) become();
     const read = frameReader({
@@ -194,15 +210,16 @@ export function createAppChannel({ log = () => {}, token = null } = {}) {
             drop(one, "the connection was not the app's");
             return;
           }
-          if (app !== one) become();
           const { token: _token, ...said } = message;
+          one.device = deviceOf(said);
+          become();
           one.hello = said;
           hellos += 1;
           one.generation = hellos;
           heard();
           return;
         }
-        if (app !== one) return;
+        if (!apps.includes(one)) return;
         const waiting = one.pending.get(message.id);
         if (!waiting) return;
         one.pending.delete(message.id);
@@ -230,12 +247,12 @@ export function createAppChannel({ log = () => {}, token = null } = {}) {
     });
     /* The app's side closed without a close frame: the server's side closes too (the HTTP server leaves sockets half open). */
     socket.on("end", () => {
-      if (app === one) log("the app left the app channel");
+      if (apps.includes(one)) log("the app left the app channel");
       drop(one, "the app left before it answered");
       socket.end();
     });
     socket.on("close", () => {
-      if (app === one) log("the app left the app channel");
+      if (apps.includes(one)) log("the app left the app channel");
       drop(one, "the app left before it answered");
     });
     socket.on("error", () => {
@@ -249,9 +266,14 @@ export function createAppChannel({ log = () => {}, token = null } = {}) {
    * One command to the app and its one reply: `{ ok: true, reply }` or `{ ok: false, why, code }`, `code` one of "none", "timeout",
    * "refused", "left".
    */
-  function send(command, params = {}, { timeoutMs = REPLY_MS } = {}) {
-    const one = app;
-    if (!one) return Promise.resolve({ ok: false, code: "none", why: "no app is connected to the canvas server: start the app with the canvas's part in it" });
+  function send(command, params = {}, { timeoutMs = REPLY_MS, device = null } = {}) {
+    const one = appFor(device);
+    if (!one)
+      return Promise.resolve({
+        ok: false,
+        code: "none",
+        why: device ? `no app on ${device} is connected to the canvas server: start the app there with the canvas's part in it` : "no app is connected to the canvas server: start the app with the canvas's part in it",
+      });
     const id = nextId++;
     const ms = Math.min(Math.max(1, Math.round(timeoutMs)), MAX_REPLY_MS);
     return new Promise((resolve) => {
@@ -272,24 +294,34 @@ export function createAppChannel({ log = () => {}, token = null } = {}) {
     });
   }
 
-  const status = () => ({ connected: app !== null, hello: app?.hello ?? null });
+  /** `{ connected, hello }` of the app a tool naming `device` reaches (`appFor`). */
+  const status = (device = null) => {
+    const one = appFor(device);
+    return { connected: one !== null, hello: one?.hello ?? null };
+  };
 
   /** The status with the number of the app's hello: the app's own once it said hello, else the last one heard. */
-  const numbered = () => ({ ...status(), generation: app?.hello ? app.generation : hellos });
+  const numbered = (device = null) => {
+    const one = appFor(device);
+    return { ...status(device), generation: one?.hello ? one.generation : hellos };
+  };
 
   /**
-   * `{ connected, hello, generation }` as soon as the connected app's hello is numbered after `after`, else once `timeoutMs` have
-   * passed (at most MAX_WAIT_MS), with whatever is there then. `timeoutMs` 0 answers at once.
+   * `{ connected, hello, generation }` as soon as the hello of the app `device` reaches (`appFor`) is numbered after `after`, else
+   * once `timeoutMs` have passed (at most MAX_WAIT_MS), with whatever is there then. `timeoutMs` 0 answers at once.
    */
-  function waitForHello({ after = 0, timeoutMs = 0 } = {}) {
-    const ready = () => Boolean(app?.hello) && app.generation > after;
+  function waitForHello({ after = 0, timeoutMs = 0, device = null } = {}) {
+    const ready = () => {
+      const one = appFor(device);
+      return Boolean(one?.hello) && one.generation > after;
+    };
     const ms = Math.min(Math.max(0, Math.round(Number(timeoutMs) || 0)), MAX_WAIT_MS);
-    if (ready() || ms === 0) return Promise.resolve(numbered());
+    if (ready() || ms === 0) return Promise.resolve(numbered(device));
     return new Promise((resolve) => {
       const finish = () => {
         clearTimeout(timer);
         helloWaiters.delete(wake);
-        resolve(numbered());
+        resolve(numbered(device));
       };
       const wake = (force) => {
         if (force || ready()) finish();
@@ -303,9 +335,10 @@ export function createAppChannel({ log = () => {}, token = null } = {}) {
   async function answer(request) {
     if (request.method === "GET") {
       const query = new URL(request.url).searchParams;
-      if (!query.has("wait")) return json(200, status());
+      const device = query.get("device") || null;
+      if (!query.has("wait")) return json(200, status(device));
       const after = Number(query.get("after") ?? 0);
-      return json(200, await waitForHello({ after: Number.isFinite(after) ? after : 0, timeoutMs: Number(query.get("wait")) }));
+      return json(200, await waitForHello({ after: Number.isFinite(after) ? after : 0, timeoutMs: Number(query.get("wait")), device }));
     }
     if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { allow: "GET, POST" } });
     let body;
@@ -317,17 +350,18 @@ export function createAppChannel({ log = () => {}, token = null } = {}) {
     if (!body || typeof body.command !== "string" || !/^[A-Za-z][\w.-]{0,63}$/.test(body.command))
       return json(400, { ok: false, why: "name the command: { command, params?, timeoutMs? }" });
     const timeoutMs = Number.isFinite(body.timeoutMs) && body.timeoutMs > 0 ? body.timeoutMs : REPLY_MS;
-    const result = await send(body.command, body.params ?? {}, { timeoutMs });
+    const device = typeof body.device === "string" && /^[\w-]{1,64}$/.test(body.device) ? body.device : null;
+    const result = await send(body.command, body.params ?? {}, { timeoutMs, device });
     if (result.ok) return json(200, { ok: true, reply: result.reply });
     return json({ none: 503, timeout: 504 }[result.code] ?? 502, { ok: false, why: result.why });
   }
 
   const close = () => {
     heard(true);
-    const one = app;
-    if (!one) return;
-    drop(one, "the canvas server stopped before the app answered");
-    one.socket.end(frame(OP.close, Buffer.from([0x03, 0xe9])));
+    for (const one of [...apps]) {
+      drop(one, "the canvas server stopped before the app answered");
+      one.socket.end(frame(OP.close, Buffer.from([0x03, 0xe9])));
+    }
   };
 
   return { accept, answer, send, status, waitForHello, close };
@@ -421,27 +455,28 @@ export function canvasServerUrl(root) {
 /**
  * The channel as a tool outside the server reaches it, over HTTP at `url` (the canvas server's address):
  *
- *   send(command, params, { timeoutMs }) -> { ok: true, reply } | { ok: false, code, why }
+ *   send(command, params, { timeoutMs, device }) -> { ok: true, reply } | { ok: false, code, why }
  *                                          code "none" (no app), "timeout", "refused" (the app said no, or left), "server"
  *                                          (no canvas server answered, or it refused the request)
- *   waitForHello({ after, timeoutMs }) -> { connected, hello, generation }, or that with `ok: false` and `why` when no server
+ *   waitForHello({ after, timeoutMs, device }) -> { connected, hello, generation }, or that with `ok: false` and `why` when no server
  *                                          answered; a wait longer than one request may take is asked again until it is over
  *
+ * `device` (on a call, else the client's own) names the device whose app is meant (`appFor` in the server).
  * `fetch` is the one to use (a test passes its own).
  */
-export function channelClient({ url, fetch: fetching = globalThis.fetch } = {}) {
+export function channelClient({ url, fetch: fetching = globalThis.fetch, device: ownDevice = null } = {}) {
   if (!url) throw new Error("the app channel's client needs the canvas server's address");
   const base = String(url).replace(/\/+$/, "");
   const at = `${base}${APP_CHANNEL_PATH}`;
   const unreachable = (error) => `no canvas server answers at ${base} (${String(error?.cause?.code ?? error?.message ?? error).split("\n")[0]})`;
 
-  async function send(command, params = {}, { timeoutMs = REPLY_MS } = {}) {
+  async function send(command, params = {}, { timeoutMs = REPLY_MS, device = ownDevice } = {}) {
     let response;
     try {
       response = await fetching(at, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ command, params, timeoutMs }),
+        body: JSON.stringify({ command, params, timeoutMs, ...(device ? { device } : {}) }),
         signal: AbortSignal.timeout(timeoutMs + 10_000),
       });
     } catch (error) {
@@ -453,14 +488,14 @@ export function channelClient({ url, fetch: fetching = globalThis.fetch } = {}) 
     return { ok: false, code, why: body?.why ?? `the canvas server answered ${response.status} to "${command}"` };
   }
 
-  async function waitForHello({ after = 0, timeoutMs = 0, now = () => Date.now() } = {}) {
+  async function waitForHello({ after = 0, timeoutMs = 0, now = () => Date.now(), device = ownDevice } = {}) {
     const end = now() + Math.max(0, timeoutMs);
     for (;;) {
       const left = Math.max(0, end - now());
       const wait = Math.min(left, MAX_WAIT_MS);
       let response;
       try {
-        response = await fetching(`${at}?wait=${Math.round(wait)}&after=${after}`, { signal: AbortSignal.timeout(wait + 10_000) });
+        response = await fetching(`${at}?wait=${Math.round(wait)}&after=${after}${device ? `&device=${encodeURIComponent(device)}` : ""}`, { signal: AbortSignal.timeout(wait + 10_000) });
       } catch (error) {
         return { ok: false, connected: false, hello: null, generation: 0, why: unreachable(error) };
       }
@@ -471,5 +506,5 @@ export function channelClient({ url, fetch: fetching = globalThis.fetch } = {}) 
     }
   }
 
-  return { url: base, send, waitForHello };
+  return { url: base, device: ownDevice, send, waitForHello };
 }

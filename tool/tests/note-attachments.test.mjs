@@ -1,6 +1,6 @@
 /**
  * Pictures attached to a comment, in a real browser, on the lab canvas (lab-canvas.mjs) served by the canvas's own server:
- *   - a picture pasted into a new comment's field shows as a thumbnail under it, is saved with the comment as its own file (bytes as
+ *   - a picture pasted into a new comment's field shows as a thumbnail inside it, at its top over the words, is saved with the comment as its own file (bytes as
  *     given), shows under the words after a reload, and opens large in the canvas's lightbox (Escape closes the lightbox only);
  *   - Dismiss with a second picture: the first stays with round 1 (folded), the second is round 2's; both files are on disk, and the
  *     hand-off prompt and the drain listing name both by path after the comment's own picture;
@@ -358,11 +358,17 @@ test("drag over and drop on the box, refusals, a drop elsewhere held, and no fil
   });
 });
 
-/** The line's geometry in a box: its box, the line's, every thumbnail's, and where it is scrolled. */
+/**
+ * The line's geometry in a box: what holds it (the text field for pictures being written with, which sit inside it at its top; else
+ * the box), the line's, every thumbnail's, and where it is scrolled.
+ */
 const lineOf = (page, scope) =>
   page.evaluate((scope) => {
-    const surface = document.querySelector(`${scope} [data-canvas-note-surface]`) ?? document.querySelector(scope)?.closest("[data-canvas-note-surface]");
     const line = document.querySelector(`${scope} [data-canvas-picture-line]`);
+    const surface =
+      line?.closest("[data-canvas-field]") ??
+      document.querySelector(`${scope} [data-canvas-note-surface]`) ??
+      document.querySelector(scope)?.closest("[data-canvas-note-surface]");
     const rect = (el) => {
       const r = el.getBoundingClientRect();
       return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height };
@@ -402,12 +408,19 @@ test("many pictures: one line that scrolls, the box never grows, checking and re
     const twelve = await lineOf(page, draft);
     for (const [label, seen] of [["1", one], ["4", four], ["12", twelve]]) {
       assert.equal(seen.rows, 1, `${label} pictures sit on one line`);
-      assert.equal(Math.round(seen.surface.height), Math.round(one.surface.height), `the box is as tall with ${label} pictures as with one`);
+      assert.equal(Math.round(seen.surface.height), Math.round(one.surface.height), `the field is as tall with ${label} pictures as with one`);
     }
-    /* The line reaches the box's edges; with 12 it overflows, is scrolled to the newest, and the first shown is cut by the box's edge. */
-    assert.ok(Math.abs(twelve.line.right - twelve.surface.right) <= 1.5 && Math.abs(twelve.line.left - twelve.surface.left) <= 1.5, "the line reaches the box's edges");
+    /* The line sits inside the field at its top, over the words, and reaches the field's edges; with 12 it overflows, is scrolled to the
+       newest, and the first shown is cut by the field's edge. */
+    const field = await page.evaluate((scope) => {
+      const r = (el) => el.getBoundingClientRect();
+      const shell = document.querySelector(`${scope} [data-canvas-field]`);
+      return { line: r(shell.querySelector("[data-canvas-picture-line]")).bottom, words: r(shell.querySelector("textarea")).top };
+    }, draft);
+    assert.ok(field.line <= field.words + 0.5, `the pictures sit above the words, inside the field: ${JSON.stringify(field)}`);
+    assert.ok(Math.abs(twelve.line.right - twelve.surface.right) <= 1.5 && Math.abs(twelve.line.left - twelve.surface.left) <= 1.5, "the line reaches the field's edges");
     assert.ok(twelve.maxScroll > 0 && twelve.scrollLeft >= twelve.maxScroll - 2, "adding scrolled the line to the newest");
-    assert.ok(twelve.tiles.some((tile) => tile.left < twelve.surface.left && tile.right > twelve.surface.left), "a thumbnail is cut by the box's left edge");
+    assert.ok(twelve.tiles.some((tile) => tile.left < twelve.surface.left && tile.right > twelve.surface.left), "a thumbnail is cut by the field's left edge");
     assert.equal(four.maxScroll, 0, "four fit");
 
     /* Scrolling: a sideways trackpad swipe and shift with the wheel scroll the line, never the canvas. */
@@ -432,7 +445,7 @@ test("many pictures: one line that scrolls, the box never grows, checking and re
     await page.waitForTimeout(300);
     const before = await lineOf(page, draft);
     const cut = before.tiles.findIndex((tile) => tile.left < before.surface.right && tile.right > before.surface.right);
-    assert.ok(cut > 0, "a thumbnail is cut by the box's right edge");
+    assert.ok(cut > 0, "a thumbnail is cut by the field's right edge");
     /* Over its visible part only, so nothing but the line's own move brings it in. */
     await page.mouse.move((before.tiles[cut].left + Math.min(before.tiles[cut].right, before.surface.right)) / 2, (before.tiles[cut].top + before.tiles[cut].bottom) / 2);
     for (let wait = 0; wait < 20; wait += 1) {
@@ -614,8 +627,9 @@ test("many pictures: one line that scrolls, the box never grows, checking and re
     await second.waitForSelector(`${draft} [data-canvas-picture='50'] img`);
     const fifty = await lineOf(second, draft);
     assert.equal(fifty.rows, 1);
-    assert.equal(Math.round(fifty.surface.height), Math.round(one.surface.height), "fifty: the box is as tall as with one");
-    assert.ok(fifty.surface.height > empty);
+    assert.equal(Math.round(fifty.surface.height), Math.round(one.surface.height), "fifty: the field is as tall as with one");
+    const grown = await second.evaluate((scope) => document.querySelector(`${scope} [data-canvas-note-surface]`).getBoundingClientRect().height, draft);
+    assert.ok(grown > empty, "the box grew by the line once, for the first picture");
     await second.locator(draft).getByRole("button", { name: /^Save/ }).click();
     await second.waitForSelector(draft, { state: "detached", timeout: 60_000 });
     const big = review(out).comments.at(-1);

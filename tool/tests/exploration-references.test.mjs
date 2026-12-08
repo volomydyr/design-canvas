@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { attachReferences, pictureSize } from "../../core/reference-pictures.mjs";
+import { attachReferences, pictureSize, screenName } from "../../core/reference-pictures.mjs";
 
 const png = (w, h) => {
   const bytes = Buffer.alloc(33);
@@ -110,7 +110,31 @@ test("a direction's page pattern decides which references sit above that page's 
     ["spend-1-one", { question: "spend", option: "1-one", state: "default" }],
   ]);
   const { skipped } = attachReferences({ map, explorations, frameOf, evidenceDir: dir, directions });
-  assert.deepEqual(explorations[0].screens[0].references.map((one) => one.of), ["App, detail"], "the pattern's own sources");
-  assert.deepEqual(explorations[1].screens[0].references.map((one) => one.of), ["App, keypad"], "no pattern: the references marked for the page");
+  assert.deepEqual(explorations[0].screens[0].references.map((one) => one.of), ["Detail"], "the pattern's own sources");
+  assert.deepEqual(explorations[1].screens[0].references.map((one) => one.of), ["Keypad"], "no pattern: the references marked for the page");
   assert.deepEqual(skipped, []);
+});
+
+test("a reference's name says only which screen it is when the option already names the product", () => {
+  const context = ["Phantom", "Dark sections and top tabs, after Phantom"];
+  assert.equal(screenName("Phantom, its home", context), "Home");
+  assert.equal(screenName("Phantom, Add Cash", context), "Add Cash");
+  assert.equal(screenName("Phantom, home with sheet", ["Stacked cards, after Phantom"]), "Home with sheet", "named by the frame alone");
+  assert.equal(screenName("Cash App, money tab", ["Cash App"]), "Money tab", "a product of two words");
+  assert.equal(screenName("its home", []), "Home");
+  assert.equal(screenName("Sumeria, its home", context), "Sumeria, its home", "a product nothing on the canvas names stays");
+  assert.equal(screenName("Phantom", context), "Phantom", "nothing left: kept as written");
+  assert.equal(screenName("Phantoms, home", context), "Phantoms, home", "a whole word only");
+});
+
+test("the round writes screen names when the direction names the product", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "dc-refs-"));
+  mkdirSync(path.join(dir, "references"), { recursive: true });
+  writeFileSync(path.join(dir, "references", "home.webp"), webpX(1179, 2676));
+  const references = [{ ref: "references/home.webp", of: "Aave, its home", page: "budget" }];
+  const map = { questions: [{ id: "budget", plan: [{ option: "3-aave", references }] }] };
+  const explorations = [{ id: "budget", screens: [{ id: "budget-3-aave", label: "One centered number, after Aave" }] }];
+  const frameOf = new Map([["budget-3-aave", { question: "budget", option: "3-aave", state: "default" }]]);
+  attachReferences({ map, explorations, frameOf, evidenceDir: dir, directions: [{ id: "3-aave", app: "Aave", references }] });
+  assert.deepEqual(explorations[0].screens[0].references, [{ file: "references/home.webp", w: 1179, h: 2676, of: "Home" }]);
 });

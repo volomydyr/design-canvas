@@ -690,7 +690,7 @@ test("the hook refuses a shell write into an option, never into an app file, and
   assert.ok(!denied(bash("python3 - <<'EOF'\np='components/ui/card.tsx'\nopen(p,'w').write('x')\nEOF")), "a write through a variable is judged by the variable's value: an app file");
   assert.ok(!denied(bash("cp /tmp/x.tsx components/ui/card.tsx")), "a copy onto a component passes");
   assert.ok(!denied(bash("echo x 1>components/ui/card.tsx")), "so does a numbered redirect");
-  const snap =`node ${path.join(TOOL, "snap.mjs")} --explore tasks`;
+  const snap =`node ${path.join(TOOL, "snap.mjs")} --explore tasks > /dev/null 2>&1 &`;
   const refused = bash(snap);
   assert.ok(denied(refused), JSON.stringify(refused));
   assert.match(refused.hookSpecificOutput.permissionDecisionReason, /has not been loaded/);

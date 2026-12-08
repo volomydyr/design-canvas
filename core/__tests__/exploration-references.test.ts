@@ -1,6 +1,21 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
-import { layoutExplorations, REFERENCE_AFTER, REFERENCE_GAP, REFERENCE_LABEL, referenceBlock, withoutHeading } from "../graph-layout";
+import {
+  layoutExplorations,
+  REFERENCE_AFTER,
+  REFERENCE_GAP,
+  REFERENCE_NAME_SIZE,
+  REFERENCE_PHONE_NAME_SIZE,
+  referenceBlock,
+  referenceLabel,
+  withoutHeading,
+} from "../graph-layout";
+
+/* The test frames are phones, so their references carry a phone frame's title type. */
+const REFERENCE_LABEL = referenceLabel(REFERENCE_PHONE_NAME_SIZE);
 import type { CanvasDeclaration, CanvasExploration, CanvasReference, CanvasScreen } from "../types";
 
 const ref = (file: string, w = 300, h = 650): CanvasReference => ({ file, w, h, of: `Product, ${file}` });
@@ -25,13 +40,33 @@ const page = (id: string, screens: CanvasScreen[]) => ({ id, surface: id, title:
 
 describe("reference pictures above an option's frames", () => {
   it("are drawn at their true size in frame units, side by side, never scaled up", () => {
-    const block = referenceBlock({ references: [ref("a", 300, 600), ref("b", 200, 500)] }, 0.8);
+    const block = referenceBlock({ references: [ref("a", 300, 600), ref("b", 200, 500)], device: "phone" }, 0.8);
     expect(block.tiles.map((tile) => [tile.x, tile.w, tile.h])).toEqual([
       [0, 240, 480],
       [240 + REFERENCE_GAP, 160, 400],
     ]);
     expect(block.w).toBe(240 + REFERENCE_GAP + 160);
     expect(block.h).toBe(REFERENCE_LABEL + 480 + REFERENCE_AFTER);
+  });
+
+  it("are never wider than the frame they sit above: a picture kept at a phone's pixel density reads at the option's size", () => {
+    /* A 390 point phone frame at 0.8 is 312 wide; a 1179 pixel reference of a phone screen is drawn at that width, not 943. */
+    const block = referenceBlock({ references: [ref("dense", 1179, 2676), ref("plain", 299, 678)], device: "phone" }, 0.8, 312);
+    expect(block.tiles.map((tile) => [tile.w, tile.h])).toEqual([
+      [312, Math.round(2676 * (312 / 1179))],
+      [Math.round(299 * 0.8), Math.round(678 * 0.8)],
+    ]);
+    expect(block.tiles[1].w).toBeLessThan(312);
+  });
+
+  it("name each picture in the type of the frame titles beside it", () => {
+    expect(referenceBlock({ references: [ref("a")], device: "phone" }, 1).tiles[0].nameSize).toBe(REFERENCE_PHONE_NAME_SIZE);
+    expect(referenceBlock({ references: [ref("a")], device: "desktop" }, 1).tiles[0].nameSize).toBe(REFERENCE_NAME_SIZE);
+    expect(referenceBlock({ references: [ref("a")] }, 1).tiles[0].y).toBe(referenceLabel(REFERENCE_NAME_SIZE));
+    /* The frame titles' own sizes, as canvas-frame.tsx draws them. */
+    const frameSource = readFileSync(fileURLToPath(new URL("../canvas-frame.tsx", import.meta.url)), "utf8");
+    expect(frameSource).toContain(`const NAME_SIZE = ${REFERENCE_NAME_SIZE};`);
+    expect(frameSource).toContain(`const PHONE_NAME_SIZE = ${REFERENCE_PHONE_NAME_SIZE};`);
   });
 
   it("leave nothing for a frame with none, or a picture with no size", () => {
@@ -84,7 +119,7 @@ describe("reference pictures above an option's frames", () => {
     const [a, b] = layout.groups[0].nodes;
     expect(a.y).toBe(b.y);
     expect(a.references?.length).toBe(1);
-    expect(layout.groups[0].box.y).toBeLessThan(a.y + a.references![0].y - REFERENCE_LABEL + 1);
+    expect(layout.groups[0].box.y).toBeLessThan(a.y + a.references![0].y - referenceLabel(REFERENCE_NAME_SIZE) + 1);
   });
 });
 

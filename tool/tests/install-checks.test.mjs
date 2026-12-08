@@ -136,13 +136,13 @@ test("the entries are merged into an existing settings.local.json, keeping every
   assert.deepEqual(after.hooks.PostToolUse[0], before.hooks.PostToolUse[0], "the unrelated after-hook is first and unchanged");
   assert.equal(entriesOf(after, "PostToolUse").length, 1, "and the canvas's own after-hook is beside it: git commands and edits");
   assert.deepEqual(after.hooks.PreToolUse[0], before.hooks.PreToolUse[0], "the unrelated hook is first and unchanged");
-  assert.deepEqual(both(after), [2, 1]);
-  assert.deepEqual(entriesOf(after, "PreToolUse").map((entry) => [entry.matcher, entry.hooks[0].timeout]), [["Bash", 60], ["Write|Edit|MultiEdit", 10]]);
+  assert.deepEqual(both(after), [3, 1]);
+  assert.deepEqual(entriesOf(after, "PreToolUse").map((entry) => [entry.matcher, entry.hooks[0].timeout]), [["Bash", 60], ["Write|Edit|MultiEdit", 10], ["Read|Agent|Task", 10]]);
   assert.deepEqual(entriesOf(after, "PostToolUse").map((entry) => entry.matcher), ["Bash|Write|Edit|MultiEdit|Read"], "after a git command, after an edit and after a picture is opened");
   assert.equal(after.hooks.Stop, undefined, "nothing at the end of a turn");
   for (const entry of [...entriesOf(after, "PreToolUse"), ...entriesOf(after, "PostToolUse")])
     assert.equal(hookFileOf(entry.hooks[0].command), path.join(SKILL, "tool", "hook.mjs"), "every entry runs the skill's own hook, by its path on this machine");
-  assert.deepEqual(both(readLocal((install(s, repo), repo))), [2, 1], "a second run adds nothing");
+  assert.deepEqual(both(readLocal((install(s, repo), repo))), [3, 1], "a second run adds nothing");
 });
 
 test("the installer writes design-canvas/settings.json only when there is none, with the dev script's port", () => {
@@ -206,7 +206,7 @@ test("a reinstall takes out the earlier version's end-of-turn entry and its pict
     assert.deepEqual(after.hooks.Stop, [own], "the project's own end-of-turn hook stays, alone");
     assert.deepEqual(entriesOf(after, "PostToolUse").map((entry) => entry.matcher), ["Bash|Write|Edit|MultiEdit|Read"], "no separate picture-opened entry: the hook itself records a Read");
     assert.ok(!JSON.stringify(after.hooks).includes("opened.mjs"), JSON.stringify(after.hooks));
-    assert.deepEqual(both(after), [2, 1]);
+    assert.deepEqual(both(after), [3, 1]);
   }
   {
     const repo = project(s, "canvas-stop-only");
@@ -215,7 +215,7 @@ test("a reinstall takes out the earlier version's end-of-turn entry and its pict
     const after = readLocal(repo);
     assert.equal(after.hooks.Stop, undefined, "an end-of-turn list that held only the canvas's entry is gone");
     assert.ok(!JSON.stringify(after.hooks).includes("opened.mjs"), JSON.stringify(after.hooks));
-    assert.deepEqual(both(after), [2, 1]);
+    assert.deepEqual(both(after), [3, 1]);
   }
 });
 
@@ -232,7 +232,7 @@ test("the exclude rule is written when git does not ignore the file, and .gitign
   assert.equal(lines.length, 1, "the rule is in the exclude list exactly once");
   assert.equal(readFileSync(path.join(repo, ".gitignore"), "utf8"), gitignore, ".gitignore is byte for byte what it was");
   assert.match(out.stdout, /\.git\/info\/exclude/);
-  assert.deepEqual(both(readLocal(repo)), [2, 1], "and the entries are in");
+  assert.deepEqual(both(readLocal(repo)), [3, 1], "and the entries are in");
   assert.equal(install(s, repo).status, 0);
   assert.equal(readFileSync(excludeFile(repo), "utf8").split("\n").filter((line) => line.trim() === ".claude/settings.local.json").length, 1, "once");
 });
@@ -249,7 +249,7 @@ test("an empty, a whitespace-only and a BOM-prefixed settings.local.json are rea
     const out = install(s, repo);
     assert.equal(out.status, 0, `${name}: ${out.stdout}${out.stderr}`);
     const settings = readLocal(repo);
-    assert.deepEqual(both(settings), [2, 1], name);
+    assert.deepEqual(both(settings), [3, 1], name);
     for (const key of expectedKeys) assert.ok(key in settings, `${name} kept ${key}`);
   }
 });
@@ -289,7 +289,7 @@ test("a project that is not a git checkout needs no ignore rule: the entries go 
   const repo = project(s, "plain", { git: false });
   const out = install(s, repo);
   assert.equal(out.status, 0, out.stdout + out.stderr);
-  assert.deepEqual(both(readLocal(repo)), [2, 1]);
+  assert.deepEqual(both(readLocal(repo)), [3, 1]);
 });
 
 /* ------------------------------------------------------------------ worktrees and subfolders */
@@ -305,7 +305,7 @@ test("a new linked worktree gets the entries on its own install", () => {
   assert.ok(!existsSync(localFile(wt)), "a new worktree has no local settings file");
   const out = install(s, wt);
   assert.equal(out.status, 0, out.stdout + out.stderr);
-  assert.deepEqual(both(readLocal(wt)), [2, 1], "the worktree has the entries now");
+  assert.deepEqual(both(readLocal(wt)), [3, 1], "the worktree has the entries now");
 });
 
 test("in an unignored linked worktree the rule goes in the repository's exclude list, beside the canvas's lines, and the entries go in", () => {
@@ -321,7 +321,7 @@ test("in an unignored linked worktree the rule goes in the repository's exclude 
   assert.ok(after.split("\n").includes(".claude/settings.local.json"), "the rule is in the repository's list, the one git reads");
   assert.ok(after.includes("/design-canvas/\n"), "beside the canvas's own lines");
   assert.equal(ignored(s, wt), true);
-  assert.deepEqual(both(readLocal(wt)), [2, 1]);
+  assert.deepEqual(both(readLocal(wt)), [3, 1]);
   assert.equal(git(wt, s.answers, "status", "--short").includes(".claude"), false, "git sees no new .claude path");
 });
 
@@ -339,7 +339,7 @@ test("a project in a subfolder of a repo gets the rule anchored at its folder in
   assert.ok(after.split("\n").includes("web/.claude/settings.local.json"), after);
   assert.ok(after.includes("/web/design-canvas/\n"), "the canvas lines are anchored at the project's folder");
   assert.equal(ignored(s, sub), true);
-  assert.deepEqual(both(readLocal(sub)), [2, 1]);
+  assert.deepEqual(both(readLocal(sub)), [3, 1]);
 });
 
 /* ------------------------------------------------------------------ check-install */

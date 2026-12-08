@@ -50,7 +50,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { deviceKindOf } from "../device/index.mjs";
+import { deviceFor, deviceKindOf } from "../device/index.mjs";
 import { RAW_CONTROLS } from "../lang/raw-controls.mjs";
 import { canvasServerUrl, channelClient, serverPortText } from "../server/app-channel.mjs";
 import { platformOf } from "../stack.mjs";
@@ -519,6 +519,14 @@ async function prepare(ctx = {}) {
     parts.push(`Metro is running on port ${port}`);
   } else parts.push(`Metro is reached at ${host}, which is not checked from here`);
   parts.push(runtime.why.replace(/ \(.*$/, ""));
+  /* The project's own iOS Simulator, when the settings ask for one (`simulator.own`), made on the first run before the explorer
+     and the capture open anything; without the setting nothing is made. */
+  if (platform === "ios" && ctx.canvasDir) {
+    const { ownOrShared } = await import("../device/own-simulator.mjs");
+    const appIds = [runtime.appId, ...Object.values(settings.phoneApps ?? {}).map((app) => app?.simulator?.bundleId)].filter(Boolean);
+    const own = await ownOrShared({ root: ctx.root, canvasDir: ctx.canvasDir, settings, device: ctx.device ?? deviceFor(settings, "ios"), appIds });
+    if (own.line) parts.push(own.line);
+  }
   if (drivenByProbe(settings)) {
     const url = canvasServerUrl(ctx.root);
     const status = url ? await channelClient({ url, fetch: fetching }).waitForHello({ timeoutMs: 0 }) : null;

@@ -43,7 +43,7 @@ function project() {
   return root;
 }
 
-const SNAP = `node ${path.join(TOOL, "snap.mjs")} --explore tasks`;
+const SNAP = `node ${path.join(TOOL, "snap.mjs")} --explore tasks > /dev/null 2>&1 &`;
 function hook(root, transcript) {
   const input = { hook_event_name: "PreToolUse", tool_name: "Bash", transcript_path: transcript, session_id: "s1", tool_input: { command: SNAP } };
   const run = spawnSync(process.execPath, [path.join(TOOL, "hook.mjs"), "--project", root], { input: JSON.stringify(input), encoding: "utf8" });

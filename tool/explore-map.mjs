@@ -15,8 +15,11 @@
  *                                     reviewer asks to see it (n is its number or its option file's name)
  *   node <skill>/tool/explore-map.mjs --canvas <slug> --from-directions       each page's plan entries written into the map from
  *                                     project/explore/<slug>/directions.json, one plan per direction (directions.mjs), then --check
- *   node <skill>/tool/explore-map.mjs --canvas <slug> --go                    the reviewer's go to the plan --print showed, recorded;
- *                                     the hook lets it run only after a message of theirs that follows the --print (explore-go.mjs)
+ *   node <skill>/tool/explore-map.mjs --canvas <slug> --go                    the go to the plan --print checked and printed, recorded
+ *                                     right after it in the same turn, with no reply awaited (explore-go.mjs); it writes the option
+ *                                     files (a plain app's look switches; on a React stack a starter per direction and page that
+ *                                     passes the save check, explore-brief.mjs `starterFiles`), and on a React stack it is refused
+ *                                     while no saved font draws a character the product shows that a new look's font has not
  *   node <skill>/tool/explore-map.mjs --canvas <slug> --brief <direction>     the whole prompt for the helper that builds one
  *                                     direction (explore-brief.mjs), once the go is recorded
  *   node <skill>/tool/explore-map.mjs --canvas <slug> --ask-references    prints the question for the reviewer and records it was asked
@@ -34,6 +37,9 @@
  *   node <skill>/tool/explore-map.mjs --canvas <slug> --remove-frame <frame>[,<frame>]   exploration frames the reviewer's words
  *                                     remove: recorded, and the notes and likes on them listed (they leave with the frames at the
  *                                     next capture once the frames are out of the declaration)
+ *   node <skill>/tool/explore-map.mjs --canvas <slug> --ask-join <canvas> [--join-project <root>]   an existing canvas named to
+ *                                     the reviewer: prints the question and records it was asked; --join <canvas> records their yes
+ *                                     (only after a message they typed). Without that yes an exploration keeps its own canvas
  *   node <skill>/tool/explore-map.mjs --canvas <slug> --done                  the steps that fold the liked designs into the app and
  *                                     retire the exploration
  *   node <skill>/tool/explore-map.mjs --canvas <slug> --retire [--remove-canvas]   a decided exploration: its options, map and
@@ -57,15 +63,16 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { directionKind, kindProblems } from "./direction-kind.mjs";
+import { recordHandOver } from "./design-skill-guard.mjs";
 import { byDirection, directionsFile, lookOptionText, mapWithPlans, optionFilePlan, plansFromDirections, readDirections, writeOptionFiles } from "./directions.mjs";
-import { assetsBriefText, baseFile, baseText, briefText, cardText, copyReferences, deviceLine, holdsFill, impeccableFolder, referenceProducts, referencePictures, sheetGroups, writeSheets } from "./explore-brief.mjs";
-import { clockLine, goProblem, NO_REFERENCES_REFUSAL, noneRefusal, recordAsked, recordBaseReady, recordClockStart, recordGo, recordPrinted, referencesFolder, REFERENCES_QUESTION } from "./explore-go.mjs";
+import { assetsBriefText, baseFile, baseText, briefText, cardText, copyReferences, deviceLine, holdsFill, impeccableFolder, pictureUse, referenceKindProblems, referenceProducts, referenceSeenProblems, referencePictures, sheetGroups, starterFiles, starterLooks, startsOptions, writeSheets } from "./explore-brief.mjs";
+import { clockLine, extendGo, goProblem, NO_REFERENCES_REFUSAL, noneRefusal, recordAsked, recordBaseReady, recordClockStart, recordGo, recordPrinted, referencesFolder, REFERENCES_QUESTION } from "./explore-go.mjs";
 import { DEVICE_VIEWPORTS } from "./explore-pages.mjs";
 import { networkKey, parseNetwork } from "./network.mjs";
 import { coreFile, projectFrom, toolCommand } from "./project-root.mjs";
 import { APP_NAME, readSettingsSafe } from "./project-settings.mjs";
 import { platformOf } from "./stack.mjs";
-import { parseSteps } from "./steps.mjs";
+import { describeStep, parseSteps } from "./steps.mjs";
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -327,16 +334,31 @@ export function seenProblems({ canvasDir, slug, state }) {
     siblings.push({ label: one.label, line });
     byScreen.set(one.screen, siblings);
   }
+  /* Every reference an option cites gets its own line: where on the option's picture what it lends shows. */
+  problems.push(...referenceSeenProblems({ canvasDir, slug, state, lines }));
   return { problems, accepted };
 }
 
 /** Keep the accepted lines with the picture each was written for. */
-export function acceptSeen({ canvasDir, slug, state }) {
+export function acceptSeen({ canvasDir, slug, state, map = null }) {
   const lines = readJsonOr(seenFile(canvasDir, slug), {});
   const record = {};
   for (const one of state?.options ?? []) if (lines[one.key]) record[one.key] = { picture: one.picture, first: lines[one.key].first, differs: lines[one.key].differs };
   mkdirSync(path.dirname(seenRecordFile(canvasDir, slug)), { recursive: true });
   writeFileSync(seenRecordFile(canvasDir, slug), `${JSON.stringify(record, null, 2)}\n`);
+  /* A round ready for review is handed to the reviewer: from here on a direction that passed its look is closed to its builder. */
+  if (state?.passed) {
+    recordHandOver({ canvasDir, slug });
+    /* The one link the hand-over gives and the mod's Open goes to; a part of an exploration built in parts names its place and
+       the pages it drew, so the mod's row offers it while the next part builds. */
+    try {
+      const stage = map ? partOf(map) : null;
+      mkdirSync(path.dirname(roundLinkFile(canvasDir, slug)), { recursive: true });
+      writeFileSync(roundLinkFile(canvasDir, slug), `${JSON.stringify({ at: new Date().toISOString(), hash: state.hash ?? null, ...(stage ? { part: stage.part, of: stage.of, pages: (map.questions ?? []).map((one) => one.id) } : {}) })}\n`);
+    } catch {
+      /* Open then goes to the canvas itself. */
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ the lines the map names, kept as they were */
@@ -531,6 +553,8 @@ export function mapProblems(map, { root, slug, apps, devices = {}, adapter, sett
   if (map.canvas !== slug) say(`"canvas" is ${JSON.stringify(map.canvas)}, but this map is the one for "${slug}"`);
   for (const line of missing(map.title, "the map's title")) say(line);
   for (const line of missing(map.note, "the map's note")) say(line);
+  if (map.rounds !== undefined && !ROUNDS.includes(map.rounds))
+    say(`"rounds" is ${JSON.stringify(map.rounds)}: it is "all" (every confirmed page before one hand-over) or "parts" (the main page first, then the rest), the reviewer's pick`);
   if (map.verdictsFrom !== undefined) {
     const link = map.verdictsFrom;
     if (!link || typeof link.project !== "string" || !link.project.trim() || !ID.test(link.canvas ?? ""))
@@ -706,6 +730,7 @@ export function mapProblems(map, { root, slug, apps, devices = {}, adapter, sett
        beside `slot`, which stays the source line. Whether it matches exactly one element there is read from the capture's DOM
        (`atProblems`). */
     const slotted = slottedIn(question, { slot: canSlot });
+    if (slotted) for (const line of positionalStepProblems(question, where, { native })) say(line);
     if (question.at !== undefined) {
       if (typeof question.at !== "string" || !/^css=\S/.test(question.at))
         say(`${where}: "at" is "css=<selector>", the element of the running page the options take the place of`);
@@ -788,6 +813,51 @@ export function mapProblems(map, { root, slug, apps, devices = {}, adapter, sett
             `"group" each, one panel per group under the question's heading, or split the question`,
         );
   }
+  return problems;
+}
+
+/* Selector parts that pick an element by where it sits among others, not by what it is. */
+const PLACE_PSEUDO = /:(nth-child|nth-last-child|nth-of-type|nth-last-of-type|nth-match|first-child|last-child|first-of-type|last-of-type|only-child|only-of-type)\b/i;
+
+/**
+ * Why a step picks its control by its position (`nth`, a selector by place, a sibling combinator, a phone's `after=`/`before=`),
+ * or null when it names the control. Used on the steps an option's frames press: a direction may rearrange the page, so a
+ * positional step lands on another control, or on none, in that direction.
+ */
+export function positionalStep(step, { native = false } = {}) {
+  if (!step || typeof step !== "object" || "waitText" in step || "closeWelcome" in step) return null;
+  if (step.nth !== undefined) return `"nth": ${JSON.stringify(step.nth)} picks one control of several by its place`;
+  const targets = [step.click, step.hover, step.scroll, step.fill, step.waitFor, step.on, step.within].filter((one) => typeof one === "string");
+  for (const target of targets) {
+    if (/^(after|before)=/.test(target)) return `"${target}" picks the control by what sits next to it`;
+    /* On the web `within` is a selector of its own; on a phone it is a name. */
+    const css = target.startsWith("css=") ? target.slice(4) : target === step.within && !native ? target : null;
+    if (css === null) continue;
+    /* Quoted text and attribute brackets may hold any character; only the selector's own syntax is read. */
+    const bare = css.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""').replace(/\[[^\]]*\]/g, "[]");
+    const pseudo = PLACE_PSEUDO.exec(bare);
+    if (pseudo) return `"${target}" picks by place (:${pseudo[1]})`;
+    const sibling = /[+~]/.exec(bare.replace(/\([^)]*\)/g, "()"));
+    if (sibling) return `"${target}" picks by place (the sibling combinator "${sibling[0]}")`;
+  }
+  return null;
+}
+
+/**
+ * The steps an option's frames press (today's, replayed on every option of a question drawn inside the real screen), refused
+ * when one picks its control by position: one line each, with the reason.
+ */
+export function positionalStepProblems(question, where, { native = false } = {}) {
+  const steps = Array.isArray(question?.today?.steps) ? question.today.steps : [];
+  const problems = [];
+  steps.forEach((step, at) => {
+    const why = positionalStep(step, { native });
+    if (why)
+      problems.push(
+        `${where}: today step ${at + 1} (${describeStep(step)}) presses by position: ${why}, and every option's frame presses it on a page a direction may rearrange, where it misses. ` +
+          `Press by name: the control's words ({ "click": "<its words>" }) or a test id every direction keeps ("css=[data-testid=<id>]", "tag=<id>" on a phone)`,
+      );
+  });
   return problems;
 }
 
@@ -1095,16 +1165,26 @@ const DATA_PART = /^[0-9a-f-]{12,}$|^\d{4,}$|^[A-Za-z0-9_-]{20,}$/i;
 const pageParts = (route) => String(route ?? "").split(/[?#]/)[0].split("/").filter(Boolean);
 const samePage = (a, b) => a.length === b.length && a.every((part, at) => part === b[at] || (DATA_PART.test(part) && DATA_PART.test(b[at])));
 
-/** Each canvas of a loaded declaration with the pages of its own screens: an exploration's frames and befores (`reference`
-    flows) are not its screens, nor is a frame taken from another app. */
+/** Each canvas of a loaded declaration with its own screens, each as the surface it shows (`surfaceOf`): an exploration's frames
+    and befores (`reference` flows) are not its screens, nor is a frame taken from another app. */
 const canvasPages = async (loaded) => {
   const { declarationFor, slugsOf } = await import("./declarations.mjs");
   return slugsOf(loaded).map((other) => {
     const flows = declarationFor(loaded, other).declaration?.flows ?? [];
-    const routes = flows.filter((flow) => !flow.reference && !flow.app).flatMap((flow) => (flow.screens ?? []).filter((screen) => screen.route && !screen.app).map((screen) => pageParts(screen.route)));
-    return { other, routes };
+    const surfaces = flows.filter((flow) => !flow.reference && !flow.app).flatMap((flow) => (flow.screens ?? []).filter((screen) => screen.route && !screen.app).map(surfaceOf));
+    return { other, surfaces };
   });
 };
+
+/* A surface is a page and what is done on it: its path, its query, its steps and its pinned state. Two are the same only when all
+   four agree; a part reached by presses on a page another canvas shows at rest is a different surface. */
+const queryOf = (route) => {
+  const at = String(route ?? "").split("#")[0].indexOf("?");
+  if (at === -1) return "";
+  return [...new URLSearchParams(String(route).split("#")[0].slice(at + 1)).entries()].map(([key, value]) => `${key}=${value}`).sort().join("&");
+};
+const surfaceOf = (one) => ({ parts: pageParts(one?.route), query: queryOf(one?.route), steps: (one?.steps ?? []).map(describeStep).join(", "), state: String(one?.state ?? "") });
+const sameSurface = (a, b) => samePage(a.parts, b.parts) && a.query === b.query && a.steps === b.steps && a.state === b.state;
 
 /* The projects with a canvas on this machine, by root: the list the canvas server keeps (tool/serve.mjs, `portsFile`), which
    CANVAS_PORTS_FILE replaces as it does there. */
@@ -1159,97 +1239,140 @@ const appCanvases = async (canvasDir, url) => {
   return found;
 };
 
+/* ------------------------------------------------------------------ joining a canvas that exists: only on the reviewer's yes */
+
 /**
- * An exploration of a page that already has a canvas joins that canvas (SKILL.md, "An exploration of a feature that already has a
- * canvas takes that canvas's slug"): a map whose canvas is new, while today's page of one of its questions is a screen of another
- * canvas of this project, is refused with that canvas and how to join it. A screen there is one of its own flows: an exploration's
- * frames and befores (`reference` flows) are not, nor is a frame taken from another app. Today's page on another app
- * (`today.app`) is looked up on that app's canvases instead (`appOriginalProblems`). Not asked of options photographed on another
- * project's canvas (`verdictsFrom`) or of a new screen (`today: null`). Empty when the canvas exists, or the declaration cannot be
- * read (the round says why).
+ * An exploration gets a canvas of its own. It goes onto a canvas that exists (one of this project it did not make, or another
+ * project's through `verdictsFrom`) only after the agent named that canvas to the reviewer (`--ask-join <canvas>`) and the reviewer
+ * said yes (`--join <canvas>`, which the hook lets run only after a message the person typed after the question). The record is
+ * `design-canvas/rounds/join-<canvas>.json`: `{ asked: { at, from, project? }, approved?: { at, from, project? } }`.
  */
-export async function joinProblems({ canvasDir, slug, map }) {
-  if (hostLink(canvasDir, map)) return [];
-  const withToday = (map?.questions ?? []).filter((question) => typeof question?.today?.route === "string");
-  if (withToday.length === 0 || existsSync(path.join(canvasDir, "project", "canvases", `${slug}.ts`))) return [];
-  const todays = withToday.filter((question) => !question.today.app);
-  const elsewhere = withToday.filter((question) => question.today.app);
-  return [...(todays.length ? await ownPageProblems({ canvasDir, slug, todays }) : []), ...(elsewhere.length ? await appOriginalProblems({ canvasDir, slug, questions: elsewhere }) : [])];
+export const joinFile = (canvasDir, canvas) => path.join(canvasDir, "rounds", `join-${canvas}.json`);
+export function readJoin(canvasDir, canvas) {
+  try {
+    const record = JSON.parse(readFileSync(joinFile(canvasDir, canvas), "utf8"));
+    return record && typeof record === "object" && !Array.isArray(record) ? record : {};
+  } catch {
+    return {};
+  }
+}
+const writeJoin = (canvasDir, canvas, record) => {
+  mkdirSync(path.dirname(joinFile(canvasDir, canvas)), { recursive: true });
+  writeFileSync(joinFile(canvasDir, canvas), `${JSON.stringify(record, null, 2)}\n`);
+};
+/** Whether the reviewer approved putting work on `canvas` (of `project`, another project's root, when given) after being asked. */
+export function joinApproved(canvasDir, canvas, project = null) {
+  const { asked, approved } = readJoin(canvasDir, canvas);
+  if (!asked || !approved || String(approved.at) < String(asked.at)) return false;
+  return project ? path.resolve(String(approved.project ?? "")) === path.resolve(project) : !approved.project;
+}
+/** The question shown to the reviewer, naming the canvas. */
+export const joinQuestion = (canvas, project = null) =>
+  `This exploration would go on the existing ${canvas} canvas${project ? ` of ${project}` : ""}, beside its screens, and that canvas's ` +
+  `declaration and pictures would change. Put it there, or keep it on a canvas of its own?`;
+/** `--ask-join <canvas>`: the question asked, now; any approval given before it no longer counts. */
+export function recordJoinAsked({ canvasDir, canvas, from, project = null, now = new Date() }) {
+  writeJoin(canvasDir, canvas, { asked: { at: now.toISOString(), from, ...(project ? { project } : {}) } });
+  return joinFile(canvasDir, canvas);
+}
+/** `--join <canvas>`: `{ ok: true }` once the approval is recorded, or `{ problem }` when the question was never asked. */
+export function recordJoinApproved({ canvasDir, canvas, from, project = null, now = new Date() }) {
+  const record = readJoin(canvasDir, canvas);
+  if (!record.asked) return { problem: `the reviewer was never asked about the ${canvas} canvas: ask with --ask-join ${canvas}, end the turn and wait for their answer` };
+  const askedFor = record.asked.project ? path.resolve(String(record.asked.project)) : null;
+  if ((askedFor ?? null) !== (project ? path.resolve(project) : null))
+    return { problem: `the question asked was about the ${canvas} canvas${askedFor ? ` of ${askedFor}` : " of this project"}: ask again about this one with --ask-join` };
+  writeJoin(canvasDir, canvas, { ...record, approved: { at: now.toISOString(), from, ...(project ? { project } : {}) } });
+  return { ok: true };
 }
 
-/** `joinProblems` for today's pages of this project, against this project's other canvases. */
-async function ownPageProblems({ canvasDir, slug, todays }) {
-  let loaded;
+/* Kept word for word with explore-round.mjs: the mark of a canvas file an exploration's round wrote. */
+const GENERATED_CANVAS_MARK = "An exploration canvas, written from its approved question map by snap.mjs --explore.";
+/**
+ * Whether `slug` names a canvas of this project that an exploration did not make: declared in the record, or a canvas file without
+ * the round's mark. Null when the declaration cannot be read and no such file is there.
+ */
+export async function existingCanvas(canvasDir, slug) {
+  const file = path.join(canvasDir, "project", "canvases", `${slug}.ts`);
+  if (existsSync(file)) {
+    try {
+      return !readFileSync(file, "utf8").includes(GENERATED_CANVAS_MARK);
+    } catch {
+      return true;
+    }
+  }
   try {
-    const { loadDeclarations } = await import("./declarations.mjs");
-    loaded = await loadDeclarations(canvasDir);
+    const { loadDeclarations, slugsOf } = await import("./declarations.mjs");
+    return slugsOf(await loadDeclarations(canvasDir)).includes(slug);
   } catch {
-    return [];
+    return null;
   }
-  const { slugsOf } = await import("./declarations.mjs");
-  const slugs = slugsOf(loaded);
-  if (!loaded.registry || slugs.includes(slug)) return [];
-  const pages = await canvasPages(loaded);
+}
+
+/**
+ * The refusals of putting this map on a canvas that exists without the reviewer's yes: a map whose slug is a canvas of this project
+ * an exploration did not make, and a map that names another project's canvas in `verdictsFrom`. Empty otherwise, and empty for a
+ * canvas the exploration made itself in an earlier round.
+ */
+export async function joinProblems({ canvasDir, slug, map }) {
   const problems = [];
-  for (const question of todays) {
-    const page = pageParts(question.today.route);
-    const on = pages.filter((one) => one.routes.some((route) => samePage(page, route))).map((one) => one.other);
-    if (on.length === 0) continue;
-    const target = on.length === 1 ? on[0] : "<the one it belongs to>";
-    const mapAt = `design-canvas/project/explore/${target}/map.json`;
-    const join =
-      on.length === 1 && existsSync(mapFile(canvasDir, target))
-        ? `add this question to ${mapAt}, the map of that canvas`
-        : `move this map to ${mapAt} with "canvas": "${target}"`;
-    const file = path.join(canvasDir, "project", "canvases", `${target}.ts`);
-    const lands =
-      on.length === 1 && existsSync(file)
-        ? `the round adds the exploration to design-canvas/project/canvases/${target}.ts, beside its own screens`
-        : "the round adds its Exploration tab beside that canvas's screens";
+  const tool = toolCommand("explore-map.mjs");
+  if ((await existingCanvas(canvasDir, slug)) && !joinApproved(canvasDir, slug))
     problems.push(
-      `question ${question.id}: today's page /${page.join("/")} is already on the ${on.join(" and ")} canvas${on.length > 1 ? "es" : ""}, and an exploration ` +
-        `of a page that has a canvas joins it rather than starting the canvas "${slug}": ${join}, then ${toolCommand("snap.mjs")} --explore ${target} (${lands})`,
+      `the canvas "${slug}" already exists with screens of its own, and an exploration goes on an existing canvas only after the reviewer ` +
+        `says yes to it by name: give this exploration a slug of its own, or ask with ${tool} --canvas ${slug} --ask-join ${slug}, end the turn and wait`,
     );
-  }
+  const link = hostLink(canvasDir, map);
+  if (link && !joinApproved(canvasDir, link.canvas, link.root))
+    problems.push(
+      `"verdictsFrom" puts these options on the ${link.canvas} canvas of ${link.root}, and an exploration goes on an existing canvas only ` +
+        `after the reviewer says yes to it by name: take "verdictsFrom" out, or ask with ${tool} --canvas ${slug} --ask-join ${link.canvas} ` +
+        `--join-project ${link.root}, end the turn and wait`,
+    );
   return problems;
 }
 
 /**
- * `joinProblems` for today's pages on another app (`today.app`): when a project on this machine serves that app (its settings
- * `appUrl` is the address this project's settings `apps` names) and one of its canvases shows the page as its own screen, the
- * exploration goes on that canvas (SKILL.md, "Options built in another app"), and this map names it in `verdictsFrom`. A canvas
- * of this slug already declared here is not a new one, as for a page of this project.
+ * One line per question whose today's surface (page, query, steps and state, never the page alone) is already a screen of another
+ * canvas, here or on the app's project (`today.app`). It informs and changes nothing: the exploration keeps its own canvas, and the
+ * agent may ask the reviewer whether to put it there instead. Empty when the map is already on that canvas.
  */
-async function appOriginalProblems({ canvasDir, slug, questions }) {
+export async function joinNotes({ canvasDir, slug, map }) {
+  const withToday = (map?.questions ?? []).filter((question) => typeof question?.today?.route === "string");
+  if (withToday.length === 0) return [];
+  const notes = [];
+  const tool = toolCommand("explore-map.mjs");
+  const line = (question, where, ask) =>
+    `question ${question.id}: today's surface is also a screen of ${where}. This exploration stays on its own canvas "${slug}". You may ask ` +
+    `the reviewer whether to put it there instead (${ask}); it goes there only after their yes`;
+  const own = withToday.filter((question) => !question.today.app);
+  if (own.length) {
+    try {
+      const { loadDeclarations } = await import("./declarations.mjs");
+      const pages = (await canvasPages(await loadDeclarations(canvasDir))).filter((one) => one.other !== slug);
+      for (const question of own) {
+        const today = surfaceOf(question.today);
+        const on = pages.filter((one) => one.surfaces.some((surface) => sameSurface(today, surface))).map((one) => one.other);
+        for (const canvas of on) notes.push(line(question, `the ${canvas} canvas`, `${tool} --canvas ${slug} --ask-join ${canvas}`));
+      }
+    } catch {
+      /* A declaration this check cannot read: the round says what is wrong with it. */
+    }
+  }
   const apps = readSettingsSafe(canvasDir).settings?.apps ?? {};
   const byUrl = new Map();
-  const problems = [];
-  for (const question of questions) {
+  const link = hostLink(canvasDir, map);
+  for (const question of withToday.filter((one) => one.today.app)) {
     const url = apps[question.today.app];
     if (!url) continue;
     if (!byUrl.has(url)) byUrl.set(url, await appCanvases(canvasDir, url));
-    const page = pageParts(question.today.route);
-    const on = byUrl
-      .get(url)
-      .flatMap(({ root, pages }) => pages.filter((one) => one.routes.some((route) => samePage(page, route))).map((one) => ({ root, canvas: one.other })));
-    if (on.length === 0) continue;
-    const named = on.map((one) => `the ${one.canvas} canvas of ${one.root}`).join(" and ");
-    const link = on.length === 1 ? `{ "project": "${on[0].root}", "canvas": "${on[0].canvas}" }` : `{ "project": "<the project of the one it belongs to>", "canvas": "<its slug>" }`;
-    problems.push(
-      `question ${question.id}: today's page /${page.join("/")} on the app "${question.today.app}" is already on ${named}, and an exploration of a page ` +
-        `that has a canvas joins it rather than starting the canvas "${slug}" here: declare the options on that canvas (SKILL.md, "Options built in another ` +
-        `app"), each option frame taken from this app at its option page, and name it in this map: "verdictsFrom": ${link}`,
-    );
+    const today = surfaceOf(question.today);
+    for (const { root, pages } of byUrl.get(url))
+      for (const one of pages)
+        if (one.surfaces.some((surface) => sameSurface(today, surface)) && !(link && link.root === root && link.canvas === one.other))
+          notes.push(line(question, `the ${one.other} canvas of ${root}`, `${tool} --canvas ${slug} --ask-join ${one.other} --join-project ${root}`));
   }
-  if (problems.length === 0) return [];
-  /* A canvas of this slug this project already declares is not a new one. */
-  try {
-    const { loadDeclarations, slugsOf } = await import("./declarations.mjs");
-    if (slugsOf(await loadDeclarations(canvasDir)).includes(slug)) return [];
-  } catch {
-    /* No declaration here to hold one. */
-  }
-  return problems;
+  return notes;
 }
 
 /** A question's context screens in the order they are shown: those at the start, then those after the options. */
@@ -1342,6 +1465,90 @@ export function builderPromptIds(directions, map) {
   return Array.from({ length: count }, (_, at) => `${at + 1}`);
 }
 
+/** When a direction's builder last started: written by `--brief <id>` (rounds/<slug>/builder-<id>.start.json, `{ at }`). */
+export const builderStartFile = (canvasDir, slug, id) => path.join(canvasDir, "rounds", slug, `builder-${id}.start.json`);
+
+/** The last `--wait-builders` of a canvas (rounds/<slug>/wait-builders.json, `{ began, anchor, ended }`). */
+export const builderWaitFile = (canvasDir, slug) => path.join(canvasDir, "rounds", slug, "wait-builders.json");
+
+/** A wait that begins this soon after the last one ended continues it: several waits in a row answer as one wait over all. */
+export const WAIT_CHAIN_MS = 15_000;
+/** How long `--since now` waits for a builder that finished before the wait to start again before its last verdict counts. */
+export const WAIT_GRACE_MS = 90_000;
+/** A builder with no done record, no look and no change to its files for this long has stopped without saying done. */
+export const WAIT_SILENT_MS = 600_000;
+
+/** A builder's closing record, written by `--builder-done <id>` (rounds/<slug>/builder-<id>.done.json, `{ at, verdict, why, look }`). */
+export const builderDoneFile = (canvasDir, slug, id) => path.join(canvasDir, "rounds", slug, `builder-${id}.done.json`);
+
+/**
+ * Whether a builder may close with `verdict`: a pass needs a last look that passed after the builder's last start and the go.
+ * Returns the reason it is refused, or null.
+ */
+export function builderDoneProblem({ verdict, look = null, start = 0, goTime = 0 }) {
+  if (verdict !== "pass" && verdict !== "fail") return `--verdict is pass or fail, not ${JSON.stringify(verdict)}`;
+  if (verdict === "fail") return null;
+  const at = Date.parse(look?.at ?? "") || 0;
+  if (!look || !at) return "no look run is recorded for this direction: run explore-look until LOOK PASS, or close with --verdict fail --why";
+  if (at < Math.max(goTime || 0, start || 0)) return "the last recorded look is older than this builder's start: run explore-look again";
+  if (look.verdict !== "pass") return `the last look ended on LOOK ${String(look.verdict ?? "without a verdict").toUpperCase()}, not LOOK PASS: fix its lines and run explore-look again, or close with --verdict fail --why`;
+  return null;
+}
+
+/**
+ * One direction's state for `--wait-builders`: "pass", "fail", "silent" or "building". Only the builder's done record ends its
+ * wait, never a look record: a builder runs its look many times while it fixes. A done record counts when it is newer than the
+ * go and the builder's last start, so a builder sent back (a new start) is waited for until it says done again. `anchor` (from
+ * `--since`): a done record older than it counts only once `WAIT_GRACE_MS` has passed after it with no new start. "silent": no
+ * done record and nothing from the builder (its start, a look, a file change: `activity`) for `WAIT_SILENT_MS`, counted at the
+ * earliest from `waited`, when the wait began.
+ */
+export function builderWaitState({ start = 0, goTime = 0, done = null, activity = 0, waited = 0, anchor = null, now = Date.now() }) {
+  const floor = Math.max(goTime || 0, start || 0);
+  const at = Date.parse(done?.at ?? "") || 0;
+  if (at && at >= floor && (done.verdict === "pass" || done.verdict === "fail")) {
+    if (anchor !== null && at < anchor && now < anchor + WAIT_GRACE_MS) return "building";
+    return done.verdict;
+  }
+  const last = Math.max(start || 0, activity || 0, waited || 0);
+  if (last && now - last >= WAIT_SILENT_MS) return "silent";
+  return "building";
+}
+
+/**
+ * The newest sign of a builder at work, in ms: its last look record, the pictures its look runs write, its option files, the
+ * files the groundwork notes name for it and a plain app's look files.
+ */
+export async function builderActivity({ root, canvasDir, slug, id }) {
+  const files = [path.join(canvasDir, "rounds", slug, `look-${id}.last.json`)];
+  const options = [];
+  const exploreDir = path.join(canvasDir, "project", "explore", slug);
+  try {
+    for (const page of readdirSync(exploreDir)) {
+      const dir = path.join(exploreDir, page);
+      if (!statSync(dir).isDirectory()) continue;
+      for (const name of readdirSync(dir)) if (name.startsWith(`${id}.`)) options.push(path.join(dir, name));
+    }
+  } catch {}
+  files.push(...options);
+  try {
+    const { directionFiles } = await import("./beside.mjs");
+    files.push(...directionFiles({ root, canvasDir, slug, id, optionFiles: options }));
+  } catch {}
+  for (const ext of ["css", "js"]) files.push(path.join(root, "src", "looks", `${id.replace(/^\d+-/, "")}.${ext}`));
+  const built = path.join(canvasDir, "evidence", slug, "built", id);
+  try {
+    for (const name of readdirSync(built)) files.push(path.join(built, name));
+  } catch {}
+  let newest = 0;
+  for (const file of files) {
+    try {
+      newest = Math.max(newest, statSync(file).mtimeMs);
+    } catch {}
+  }
+  return newest;
+}
+
 /* ------------------------------------------------------------------ a big exploration, built in rounds of pages */
 
 /*
@@ -1354,6 +1561,15 @@ export function builderPromptIds(directions, map) {
 export const PAGES_PER_ROUND = 2;
 
 /** Every page in scope, in the confirmed order: the pages drawn so far, then the pages kept for later rounds. */
+/** What `--estimate` offered in the opening question: `rounds/explore-<slug>.estimate.json`, `{ at, pages, directions, asked }`. */
+export const estimateRecordFile = (canvasDir, slug) => path.join(canvasDir, "rounds", `explore-${slug}.estimate.json`);
+const readJsonSafe = (file) => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+};
 export const scopeOf = (map) => [...(Array.isArray(map?.questions) ? map.questions : []), ...(Array.isArray(map?.later) ? map.later : [])];
 
 /** The map with every page in scope as a question, for the plan's checks, its print and its go. */
@@ -1362,22 +1578,91 @@ export const wholeScope = (map) => {
   return Array.isArray(later) && later.length ? { ...rest, questions: scopeOf(map) } : map;
 };
 
-/** The main page: the one at the app's opening address with nothing pressed, else the first page confirmed. */
-export function mainPageOf(questions) {
+/**
+ * The map with only the pages whose plans are checked now. Built at once, every page in scope. Built in parts, the pages drawn so
+ * far: before the go, the main page alone, since the pages of later parts are researched and planned while the first part is
+ * built and checked when `--next-pages` adds them. `directions` false (no directions.json) keeps every page, as `firstRoundOf` does.
+ */
+export function planScope(map, { directions = true } = {}) {
+  if (!directions || roundsOf(map) !== "parts" || scopeOf(map).length < 2) return wholeScope(map);
+  if (Array.isArray(map?.later) && map.later.length) {
+    const { later: _, ...drawn } = map;
+    return drawn;
+  }
+  const main = mainPageOf(map?.questions);
+  return main ? { ...map, questions: [main] } : map;
+}
+
+/** The pages of a map built in parts that are planned later: in scope, outside `planScope`, in the confirmed order. */
+export const plannedLater = (map, options) => {
+  const now = new Set((planScope(map, options).questions ?? []).map((one) => one?.id));
+  return scopeOf(map).filter((one) => one && !now.has(one.id));
+};
+
+/** A page's address without its query or fragment, "/" for none. */
+const pathOf = (route) => String(route ?? "").replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i, "").split(/[?#]/)[0] || "/";
+
+/** The addresses whose page at rest shows as little as an empty state (explore-estimate.mjs `pagesShown`), read once per run. */
+let emptyRoutes = new Set();
+
+/**
+ * The main page: the one at the app's opening address with nothing pressed, unless its picture shows as little as an empty state,
+ * else the first page confirmed. `empty`: the addresses marked empty (the canvas's, read at the start of the command line).
+ */
+export function mainPageOf(questions, { empty = emptyRoutes } = {}) {
   const list = (questions ?? []).filter((one) => one && typeof one.id === "string");
-  const opening = list.find((one) => {
-    const route = String(one.today?.route ?? "").split(/[?#]/)[0];
-    return (route === "/" || route === "") && one.today && !(one.today.steps ?? []).length && !one.today.app;
-  });
-  return opening ?? list[0] ?? null;
+  const opening = list.find(isOpeningPage);
+  if (opening && !empty.has("/")) return opening;
+  return list.find((one) => one !== opening) ?? list[0] ?? null;
+}
+
+/** A page at rest in this app: today's screen with nothing pressed, not another app's. */
+const atRest = (one) => Boolean(one?.today) && !(one.today.steps ?? []).length && !one.today.app;
+/** The app's opening page: its start address at rest (on a device app, the first screen after sign-in). */
+const isOpeningPage = (one) => atRest(one) && pathOf(one.today.route) === "/";
+
+/**
+ * The page designed after the reference app's home: the main page, only when it is the app's opening page, or the page at rest
+ * that stands in for an opening page marked empty. A step inside a flow, a new screen (`today: null`) or any other page takes
+ * references of its own role, so a map without the opening page has none.
+ */
+export function homePageOf(questions, { empty = emptyRoutes } = {}) {
+  const main = mainPageOf(questions, { empty });
+  if (!main) return null;
+  return isOpeningPage(main) || (empty.has("/") && atRest(main)) ? main : null;
+}
+
+import { ROUNDS, ROUND_LIMIT_MINUTES, estimateMinutes, estimateText, pagesShown, pagesShownText, roundsChoice } from "./explore-estimate.mjs";
+export { FIRST_PAGE_MINUTES, ROUNDS, ROUND_LIMIT_MINUTES, estimateMinutes, roundsChoice } from "./explore-estimate.mjs";
+
+/** How many directions a map plans: the first question's option count, else its plan's length. */
+const directionCount = (map) => {
+  const first = scopeOf(map)[0];
+  return Number.isInteger(first?.options) ? first.options : Array.isArray(first?.plan) ? first.plan.length : 3;
+};
+
+/** "all" or "parts": the map's pick, else at once when the scope fits the limit and in parts when it does not. */
+export function roundsOf(map) {
+  if (ROUNDS.includes(map?.rounds)) return map.rounds;
+  return roundsChoice({ pages: scopeOf(map).length, directions: directionCount(map) }).fits ? "all" : "parts";
+}
+
+/** `{ part, of }` for a map built in parts: which part the pages drawn so far make, of how many; null for a map built at once. */
+export function partOf(map) {
+  if (roundsOf(map) !== "parts") return null;
+  const drawn = (map?.questions ?? []).length;
+  const total = scopeOf(map).length;
+  const per = pagesPerRound(map);
+  return { part: 1 + Math.ceil(Math.max(0, drawn - 1) / per), of: 1 + Math.ceil(Math.max(0, total - 1) / per) };
 }
 
 /**
- * The map split for its first round when it plans directions over several pages: the main page drawn, every other page kept in
- * `later` in its confirmed order. A map already split, or of one page, comes back as it is, with `staged: false`.
+ * The map split for its first round when it plans directions over several pages and is built in parts: the main page drawn, every
+ * other page kept in `later` in its confirmed order. A map built at once, already split, or of one page, comes back as it is, with
+ * `staged: false`.
  */
 export function firstRoundOf(map, { directions = true } = {}) {
-  if (!directions || (Array.isArray(map?.later) && map.later.length) || (map?.questions ?? []).length < 2) return { map, staged: false };
+  if (!directions || roundsOf(map) === "all" || (Array.isArray(map?.later) && map.later.length) || (map?.questions ?? []).length < 2) return { map, staged: false };
   const main = mainPageOf(map.questions);
   const rest = map.questions.filter((one) => one !== main);
   return { map: { ...map, questions: [main], later: rest, newPages: [main.id] }, staged: true, main: main.id, later: rest.map((one) => one.id) };
@@ -1396,14 +1681,47 @@ export function nextPagesOf(map) {
   return { map: { ...rest, questions: [...(map.questions ?? []), ...take], ...(left.length ? { later: left } : {}), newPages: take.map((one) => one.id) }, added: take.map((one) => one.id) };
 }
 
-/** The line that says where a big exploration stands and what comes next, or null for a map drawn whole. */
+/**
+ * The pages `--next-pages` adds, planned from directions.json and checked the way the go checked the first part's: `{ map,
+ * problems }`, `map` holding the added pages' plans. A page no direction plans yet is one line naming what it still lacks; the plan
+ * checks and the map's own checks run once every added page is planned. Without directions the map's own plans are checked.
+ */
+export function nextPagesPlan({ step, directions = null, root, canvasDir, slug, option = TODAY_OPTION, devices = {}, adapter }) {
+  const added = new Set(step.added);
+  const { later: _, ...drawnAndAdded } = step.map;
+  let map = drawnAndAdded;
+  const problems = [];
+  if (Array.isArray(directions) && directions.length) {
+    const made = plansFromDirections(directions, wholeScope(step.map), { slug, only: step.added, root });
+    for (const id of step.added.filter((page) => !made.pages.includes(page)))
+      problems.push(
+        `${id} has no plan yet: keep its references in design-canvas/evidence/${slug}/references/${id}/ with notes.md (at least ${REFERENCE_FLOOR} screens of each direction's product, ` +
+          `each named in directions.json with "page": "${id}", "kind" and "job"), then write each direction's "pages"."${id}" ("answers", "screen", "states", "pattern")`,
+      );
+    if (problems.length || made.problems.length) return { map: step.map, problems: [...problems, ...made.problems] };
+    map = mapWithPlans(drawnAndAdded, made.plans);
+    problems.push(...byDirection(planProblems(map, { root, canvasDir, slug, option }).problems, map, made.directions));
+  }
+  problems.push(...mapProblems({ ...map, questions: (map.questions ?? []).filter((one) => added.has(one?.id)) }, { root, slug, devices, adapter }));
+  const left = Array.isArray(step.map.later) && step.map.later.length ? { later: step.map.later } : {};
+  return { map: { ...map, ...left }, problems };
+}
+
+/**
+ * The line that says where an exploration built in parts stands and what comes next, said in the hand-over as "part K of N"; null
+ * for a map built at once.
+ */
 export function stageLine(map, { tool, slug }) {
+  const at = partOf(map);
+  if (!at || at.of < 2) return null;
   const later = Array.isArray(map?.later) ? map.later.map((one) => one?.id).filter(Boolean) : [];
-  if (later.length === 0) return null;
+  const drawn = (map.questions ?? []).map((one) => one.id);
+  const fresh = Array.isArray(map?.newPages) && map.newPages.length ? map.newPages : drawn;
+  if (later.length === 0) return `Part ${at.of} of ${at.of}: this round adds ${fresh.join(", ")}, and every confirmed page is in it now. Say "part ${at.of} of ${at.of}, the last" in the hand-over.`;
   const next = later.slice(0, pagesPerRound(map));
   return (
-    `This round draws ${(map.questions ?? []).map((one) => one.id).join(", ")}; ${later.length} confirmed page(s) follow (${later.join(", ")}). ` +
-    `Hand this round over as soon as it is ready, then, without asking, run ${tool} --canvas ${slug} --next-pages: it adds ${next.join(", ")} and starts their builders.`
+    `Part ${at.part} of ${at.of}: this round draws ${fresh.join(", ")}; ${later.length} confirmed page(s) follow (${later.join(", ")}). ` +
+    `Say "part ${at.part} of ${at.of}" in the hand-over, with what follows: part ${at.part + 1} adds ${next.join(", ")}. Now write the hand-over as a short message (its link, "part ${at.part} of ${at.of}", and that part ${at.part + 1}, ${next.join(", ")}, is being built now), then, in this same turn, with no question and without waiting for a reply, run ${tool} --canvas ${slug} --next-pages: it checks the plans of ${next.join(", ")}, written while this part was built (a page that still lacks one is named, and its plan is finished first), adds them and starts their builders. The reviewer looks at this part while the next is built; the turn ends only after the last part's hand-over.`
   );
 }
 
@@ -1455,6 +1773,71 @@ export function optionLinks(questions, idsOf) {
       else if (root(holder.get(id)) !== root(question.id)) parent.set(root(question.id), root(holder.get(id)));
     }
   return new Map(questions.map((one) => [one.id, questions.filter((other) => root(other.id) === root(one.id)).map((other) => other.id)]));
+}
+
+/**
+ * The anchor of a round's section on the Exploration tab: the first section, in the order the tab lays them out, that holds one of
+ * the round's frames. `anchors` is `canvasSectionAnchors(declaration)` and `groups` is `layoutExplorations(declaration).groups`
+ * (core/anchors.ts, core/graph-layout.ts), so the anchor is the one the canvas itself resolves from the address. Null when no
+ * section holds one of `screenIds`.
+ */
+export function roundSection({ anchors, groups, screenIds }) {
+  const own = new Set(screenIds);
+  const group = groups.find((one) => (one.nodes ?? []).some((node) => own.has(node.screen?.id)));
+  if (!group) return null;
+  return anchors.find((one) => one.view === "explore" && one.group === group.id)?.anchor ?? null;
+}
+
+/** A canvas's address on the canvas server `link` (`http://.../design-canvas`), at a section's anchor when there is one. */
+export function canvasAt(link, slug, anchor) {
+  const base = `${link.replace(/\/+$/, "")}/${slug}`;
+  return anchor ? `${base}#${anchor}` : base;
+}
+
+/**
+ * Where the reviewer lands after a round ready for review: `rounds/<slug>/round-link.json`, `{ at, hash }`, the time the round
+ * passed and the anchor its link ends in. The mod's Open reads it for the round that just ended (`hooks/canvas-mod.tsx`).
+ */
+export const roundLinkFile = (canvasDir, slug) => path.join(canvasDir, "rounds", slug, "round-link.json");
+
+/**
+ * The hand-over of a part not yet sent: `rounds/hand-over-pending.json`, `{ [slug]: { line, part, of, at } }`. One fixed file for
+ * every canvas, so the hook that reads it before each tool call costs one stat when there is none (`handOverGuard` in hook.mjs,
+ * which names the same path and clears a slug's record once the session's own text holds the line).
+ */
+export const pendingHandOverFile = (canvasDir) => path.join(canvasDir, "rounds", "hand-over-pending.json");
+
+/** Records the hand-over line printed for a part; a failed write leaves the printed line as the only hand-over. */
+export function writePendingHandOver({ canvasDir, slug, line, part, of }) {
+  try {
+    const file = pendingHandOverFile(canvasDir);
+    const records = readJsonSafe(file);
+    const others = records && typeof records === "object" && !Array.isArray(records) ? records : {};
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify({ ...others, [slug]: { line, part, of, at: new Date().toISOString() } }, null, 2)}\n`);
+  } catch {
+    /* Nothing pending: the printed line stays. */
+  }
+}
+
+/**
+ * The anchor of this round's first question section on the Exploration tab, from the declaration as the canvas loads it. Null
+ * when the declaration or the core cannot be read: the link is then the canvas itself.
+ */
+export async function roundAnchor({ canvasDir, slug, screenIds }) {
+  try {
+    const { declarationFor, importCore, loadDeclarations } = await import("./declarations.mjs");
+    const found = declarationFor(await loadDeclarations(canvasDir), slug);
+    const [anchorsModule, layoutModule] = await Promise.all([importCore("anchors.ts", canvasDir), importCore("graph-layout.ts", canvasDir)]);
+    if (!found.declaration || !anchorsModule || !layoutModule) return null;
+    return roundSection({
+      anchors: anchorsModule.canvasSectionAnchors(found.declaration),
+      groups: layoutModule.layoutExplorations(found.declaration).groups,
+      screenIds,
+    });
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1828,6 +2211,12 @@ function namesProjectFile(text, root) {
   if (!root) return false;
   return [...String(text ?? "").matchAll(/[\w./-]+\.[a-z0-9]{1,5}\b/gi)].some((hit) => existsSync(path.join(root, hit[0])));
 }
+/** Whether a look's "sources" lists an icon set with the page it was found on. */
+const listsIconSource = (look) =>
+  (Array.isArray(look?.sources) ? look.sources : []).some(
+    (entry) => typeof entry?.what === "string" && /\bicons?\b/i.test(entry.what) && typeof entry?.found === "string" && entry.found.trim(),
+  );
+
 /* Words that name no font or icon source on their own. */
 const GENERIC = new Set(
   "the a an and or of for with in by from its it is google fonts font family system default sans serif sans-serif monospace mono product product's products own same as today none icons icon pack set library libraries fill filled outline outlined regular bold light thin app apps ios android web native standard any tbd".split(
@@ -1953,7 +2342,7 @@ export function explorationBuilt(canvasDir, slug, map, option = TODAY_OPTION) {
 }
 
 /**
- * Null while the reviewer's go covers the map, else the one line that refuses a build (`goProblem` in explore-go.mjs). An
+ * Null while the go covers the map, else the one line that refuses a build (`goProblem` in explore-go.mjs). An
  * exploration photographed in an earlier round follows the reviewer's verdicts and comments, and needs no new go.
  */
 export function goLine({ canvasDir, slug, map, option = TODAY_OPTION }) {
@@ -2102,8 +2491,9 @@ export function planProblems(map, { root, canvasDir, slug, option = TODAY_OPTION
           else if (kind === "restructure" && look.case !== "product look")
             say(`"look" is a new look, but each direction of this exploration is a new structure inside the product's own look ("case": "product look")`);
           if (!namesSomething(look.font)) say(`"look" names no font: name it as its library does ("Inter", "SF Pro", the product's own by its name)`);
-          /* The product's own icons may have no name of their own: the file that holds them names them. */
-          if (!namesSomething(look.icons) && !(productOwned(look.icons, map.title) && namesProjectFile(look.icons, root))) say(`"look" names no icon source: name the product's icon set or a real library ("Phosphor Fill", "Material Symbols")`);
+          /* The product's own icons may have no name of their own: the file that holds them, or a "sources" entry for the icon set
+             with the page it was found on, names them. */
+          if (!namesSomething(look.icons) && !(productOwned(look.icons, map.title) && (namesProjectFile(look.icons, root) || listsIconSource(look)))) say(`"look" names no icon source: name the product's icon set or a real library ("Phosphor Fill", "Material Symbols")`);
           const pictures = String(look.illustrations ?? "");
           if (/^\s*none\b/i.test(pictures) ? wordsOf(pictures).length < 4 : !namesSomething(pictures) && !productOwned(pictures, map.title))
             say(`"look" names no illustration source: name it ("thiings.co 3D objects", the product's own photos), or say "none" and why`);
@@ -2151,10 +2541,11 @@ export function planProblems(map, { root, canvasDir, slug, option = TODAY_OPTION
     }
     if (bare > 0 && earlier() > 0) unchecked.push(question.id);
   }
-  if (directionList.length) problems.push(...directionPatternProblems(map, directionList));
+  if (directionList.length) problems.push(...directionPatternProblems(map, directionList, { canvasDir, slug }));
   const notes = unchecked.length
     ? [`${unchecked.join(", ")}: the options already built there were planned before requirement plans were required, so their plans are not checked; any new option there needs a full plan.`]
     : [];
+  if (directionList.length) notes.push(...referenceKindProblems(map, directionList, { canvasDir, slug }).notes);
   return { problems, notes };
 }
 
@@ -2167,6 +2558,13 @@ export function planProblems(map, { root, canvasDir, slug, option = TODAY_OPTION
  * page, `pattern` names the product's structure the direction takes, part by part, and the reference screens it is taken from.
  * Two directions whose patterns say the same in SAME_STRUCTURE_PARTS parts or more are one structure twice; colors, type and
  * icons are never compared here.
+ *
+ * A screen of the same kind can still do another job (a home's confirmation sheet, a waitlist, an onboarding step), and a design
+ * built after it drifts from the page it redesigns. So each page says its `job` in one line, each reference which job of that
+ * page it shows (`job`, sharing a word with the page's), and a reference whose job line or name says another job does not count.
+ * A page whose product has fewer such screens says so in `fewer` (what was searched, what was found), and keeps at least one.
+ * A direction whose references are carried by pictures (illustrations, 3D objects, textures, as their words or notes say) names
+ * the picture source its look draws them with.
  */
 
 /** The kinds of page a reference and a redesigned page are sorted into: a reference shows the same kind as the page it serves. */
@@ -2181,6 +2579,36 @@ const PATTERN_NAMES = {
   grouping: "how the content is grouped and read (rows, cards, a grid, sections)",
   actions: "where the main actions sit and how they are reached",
 };
+/** Words a page's job and a reference's job line need at least, and a page's `fewer` line. */
+export const JOB_WORDS = 4;
+export const FEWER_WORDS = 8;
+/**
+ * Jobs a screen does that are not the page's own, unless the page's job names them too: what a reference showing one of them
+ * lends is another page's structure.
+ */
+export const OTHER_JOBS = [
+  { name: "a confirmation", test: /\bconfirm(?:s|ed|ation)?\b|\bsuccess(?:ful)?\b|\ball done\b|\bdone (?:screen|sheet|state|message|page)\b|\bthank you\b|\bcompleted? (?:screen|sheet|state|message)\b/i },
+  { name: "onboarding", test: /\bonboarding\b|\bwelcome\b|\btutorial\b|\bwalk-?through\b|\bsign[- ]?(?:up|in)\b|\blog[- ]?in\b|\bget(?:ting)? started\b/i },
+  { name: "a waitlist or referral", test: /\bwait[- ]?list\b|\breferral\b|\binvite (?:friends|contacts)\b/i },
+  { name: "a verification", test: /\bverif(?:y|ication)\b|\bone[- ]time code\b|\bpasscode\b|\bpermission\b/i },
+  { name: "a promotion", test: /\bpaywall\b|\bupsell\b|\bpromo(?:tion|tional)?\b/i },
+  {
+    name: "a sheet that hides the page",
+    test: (text) =>
+      /\b(?:sheet|modal|dialog|pop-?up|overlay)\b/i.test(text) && /\b(?:cover(?:s|ing)?|hid(?:e|es|den|ing)|full[- ]screen|over the (?:whole )?(?:page|screen))\b/i.test(text),
+  },
+];
+/**
+ * The app's home, as a reference's job line (or its name) says it: the main page of the product is designed after the reference
+ * app's home, its first screen after sign-in, never after another of its lists.
+ */
+const NAMES_HOME = /\bhome(?:\s?(?:screen|page|tab))?\b|\bfirst screen after (?:sign|log)[- ]?in\b|\bopens on\b/i;
+export const namesHome = (ref) => NAMES_HOME.test(`${typeof ref?.job === "string" ? ref.job : ""} ${typeof ref?.of === "string" ? ref.of : ""}`);
+
+/** Two word stems for one word: the same, or the same first five letters ("category", "categories"). */
+const sameStem = (a, b) => a === b || (a.length >= 5 && b.length >= 5 && a.slice(0, 5) === b.slice(0, 5));
+const doesJob = (one, text) => (typeof one.test === "function" ? one.test(text) : one.test.test(text));
+
 /** Words each part of a pattern needs at least. */
 export const PATTERN_WORDS = 5;
 /** Two parts that share this much say the same; two patterns the same in this many parts are one structure. */
@@ -2192,7 +2620,7 @@ const refName = (ref) => (typeof ref?.ref === "string" ? ref.ref.trim() : "");
 const sameText = (a, b) => (squeezed(a) !== "" && squeezed(a) === squeezed(b)) || overlap(a, b) >= SAME_PATTERN_PART;
 
 /** Every reason the directions do not each follow their own product's structure, with enough reference screens per page. */
-export function directionPatternProblems(map, directions) {
+export function directionPatternProblems(map, directions, { canvasDir, slug } = {}) {
   const problems = [];
   const questions = (Array.isArray(map?.questions) ? map.questions : []).filter((one) => one && typeof one.id === "string");
   const kinds = Object.keys(PAGE_KINDS);
@@ -2201,11 +2629,33 @@ export function directionPatternProblems(map, directions) {
     (one) => one && typeof one === "object" && typeof one.id === "string" && one.pages && typeof one.pages === "object" && !Array.isArray(one.pages),
   );
   const planned = questions.filter((question) => valid.some((one) => Object.hasOwn(one.pages, question.id)));
+  /* Each reference shows the page's content and names what it lends; a secondary one never counts toward a page's screens. */
+  const kindRefs = referenceKindProblems(map, valid, { canvasDir, slug });
+  problems.push(...kindRefs.problems);
   const kindOf = new Map();
   for (const question of planned) {
     if (kinds.includes(question.pageKind)) kindOf.set(question.id, question.pageKind);
     else problems.push(`page ${question.id}: "pageKind" says which kind of page it is, ${kindText}: each direction's references for it are screens of that kind`);
+    if (wordsOf(question.job).length < JOB_WORDS)
+      problems.push(
+        `page ${question.id}: "job" says in one line what a person comes to this page to do or see (for a home: "the overview, what is left and a list of categories"), in at least ${JOB_WORDS} words: each reference for it shows that job`,
+      );
   }
+  const jobOf = new Map(planned.map((question) => [question.id, typeof question.job === "string" ? question.job : ""]));
+  /* The app's opening page: its references are the reference app's home. Any other page, a step inside a flow among them, is
+     designed after the reference app's screen of the same role. */
+  const mainPage = homePageOf(questions)?.id ?? null;
+  /* Why a reference does not do a page's job, or "" when it does. */
+  const offJob = (ref, page) => {
+    const job = typeof ref.job === "string" ? ref.job : "";
+    if (wordsOf(job).length < JOB_WORDS) return `says no "job": which job of ${page} it shows, in one line ("${jobOf.get(page) || "the page's job"}")`;
+    const pageJob = jobOf.get(page) ?? "";
+    const other = OTHER_JOBS.find((one) => doesJob(one, `${job} ${ref.of ?? ""}`) && !doesJob(one, pageJob));
+    if (other) return `does another job, ${other.name} ("${job}"), and ${page}'s job is "${pageJob}"`;
+    const own = contentStems(pageJob);
+    if (own.length && !contentStems(job).some((stem) => own.some((mine) => sameStem(stem, mine)))) return `says its job is "${job}", which names nothing of ${page}'s job ("${pageJob}")`;
+    return "";
+  };
   const patterns = new Map();
   for (const one of valid) {
     const who = `direction ${one.id}`;
@@ -2214,8 +2664,25 @@ export function directionPatternProblems(map, directions) {
     const refs = (Array.isArray(one.references) ? one.references : []).filter((ref) => ref && typeof ref === "object" && refName(ref));
     for (const ref of refs) {
       if (!kinds.includes(ref.kind)) problems.push(`${who}: reference "${refName(ref)}" says no "kind": which kind of screen it shows, ${kindText}`);
-      if (app && !String(ref.of ?? "").toLowerCase().includes(app.toLowerCase()))
+      if (app && !kindRefs.secondary(ref) && !String(ref.of ?? "").toLowerCase().includes(app.toLowerCase()))
         problems.push(`${who}: reference "${refName(ref)}" is "${ref.of ?? ""}", no screen of ${app}: a direction follows its own product's screens, named in "of"`);
+    }
+    /* References carried by pictures: the look names the source the build draws them with, found and checked like a pack. */
+    const carried = pictureUse({ canvasDir, slug, references: refs });
+    if (carried.length) {
+      const look = one.look && typeof one.look === "object" ? one.look : {};
+      const source = typeof look.illustrations === "string" ? look.illustrations.trim() : "";
+      const said = carried.map((use) => `${use.ref}: ${use.words.join(", ")}`).join("; ");
+      const owned = productOwned(source, map?.title);
+      const sources = Array.isArray(look.sources) ? look.sources : [];
+      const named = sources.some((entry) => typeof entry?.what === "string" && entry.what.trim() && overlap(entry.what, source) > 0 && typeof entry?.found === "string" && entry.found.trim());
+      if (!source || /^\s*none\b/i.test(source) || (!namesSomething(source) && !owned))
+        problems.push(
+          `${who}: its references are carried by pictures (${said}), and its look names no picture source ("illustrations": "${source}"): name the one it draws them with, ` +
+            `a pack checked with assets-check.mjs (--thiings <slug>,<slug> for Thiings 3D objects, --pictures <package>@<version>:<name>) or the product's own images, so the built screens carry pictures as the references do`,
+        );
+      else if (!owned && !named)
+        problems.push(`${who}: its picture source "${source}" has no entry in the look's "sources" ({ "what": "<its name>", "found": "<the page it was found on>" }): a source is found and checked before the plan, never named from memory`);
     }
     for (const question of planned) {
       if (!Object.hasOwn(one.pages, question.id)) continue;
@@ -2226,11 +2693,36 @@ export function directionPatternProblems(map, directions) {
         for (const ref of usable)
           if (pagesOfRef(ref).includes(question.id) && kinds.includes(ref.kind) && ref.kind !== kind)
             problems.push(`${where}: reference "${refName(ref)}" shows ${PAGE_KINDS[ref.kind]}, and ${question.id} is ${PAGE_KINDS[kind]}: a page's references show the same kind of page`);
-        const fitting = [...new Set(usable.filter((ref) => ref.kind === kind).map(refName))];
-        if (fitting.length < REFERENCE_FLOOR)
+        const ofKind = usable.filter((ref) => ref.kind === kind && !kindRefs.secondary(ref));
+        for (const ref of ofKind) {
+          const why = offJob(ref, question.id);
+          if (why) problems.push(`${where}: reference "${refName(ref)}" ${why}: keep a screen of ${app || "its product"} that does this page's job instead`);
+        }
+        /* The main page takes the reference app's home, unless the library holds no home of that app (`noHome`, said like `fewer`). */
+        const noHome = one.pages[question.id]?.noHome;
+        const saidNoHome = typeof noHome === "string" && wordsOf(noHome).length >= FEWER_WORDS;
+        if (noHome !== undefined && !saidNoHome)
+          problems.push(`${where}: "noHome" says what was searched for ${app || "its product"}'s home and what was found instead, in at least ${FEWER_WORDS} words, only when the library holds no home of it`);
+        const offRole = (ref) => question.id === mainPage && !saidNoHome && !namesHome(ref);
+        for (const ref of ofKind.filter((ref) => !offJob(ref, question.id) && offRole(ref)))
           problems.push(
-            `${where}: ${fitting.length} reference screen(s) of ${PAGE_KINDS[kind]}${fitting.length ? ` (${fitting.join(", ")})` : ""}; keep at least ${REFERENCE_FLOOR} of ${app || "its product"}'s, ` +
-              `${REFERENCE_FLOOR - fitting.length} more, in references/${question.id}/ with "page": "${question.id}" and "kind": "${kind}"`,
+            `${where}: reference "${refName(ref)}" is not ${app || "its product"}'s home ("${typeof ref.job === "string" ? ref.job : ""}"), and ${question.id} is the product's main page: it is designed after ` +
+              `${app || "the reference app"}'s home, its first screen after sign-in, with its job line naming it ("${app || "<product>"}'s home: ..."). Keep its home screens instead, ` +
+              `or, when the library holds no home of ${app || "it"}, say so on this page in "noHome" (what was searched, what was found)`,
+          );
+        const fitting = [...new Set(ofKind.filter((ref) => !offJob(ref, question.id) && !offRole(ref) && kindRefs.counts(ref)).map(refName))];
+        const fewer = one.pages[question.id]?.fewer;
+        const saidFewer = typeof fewer === "string" && wordsOf(fewer).length >= FEWER_WORDS;
+        if (fewer !== undefined && !saidFewer)
+          problems.push(`${where}: "fewer" says what was searched and what was found, in at least ${FEWER_WORDS} words, when ${app || "its product"} has fewer screens that do this page's job`);
+        const floor = saidFewer ? 1 : REFERENCE_FLOOR;
+        if (fitting.length < floor)
+          problems.push(
+            `${where}: ${fitting.length} reference screen(s) of ${PAGE_KINDS[kind]} that do its job${fitting.length ? ` (${fitting.join(", ")})` : ""}; keep at least ${floor} of ${app || "its product"}'s, ` +
+              `${floor - fitting.length} more, in references/${question.id}/ with "page": "${question.id}", "kind": "${kind}" and "job"` +
+              (saidFewer
+                ? ""
+                : `. Open each candidate picture before keeping it; find more of ${app || "its product"}'s with a Mobbin search by the job ("${app || "<product>"} ${jobOf.get(question.id) || "<the page's job>"}"), or, when it has fewer, say so in "fewer" on this page (what was searched, what was found)`),
           );
       }
       const pattern = one.pages[question.id]?.pattern;
@@ -2295,9 +2787,12 @@ export function scopeCardText() {
     `- Each question says "pageKind": ${Object.entries(PAGE_KINDS).map(([kind, text]) => `"${kind}" (${text})`).join(", ")}.`,
     `- Each direction names its "app"; each of its references names that app in "of" and says its "kind". Keep at least ${REFERENCE_FLOOR}`,
     "  of that app's screens per page, of the same kind as the page.",
+    `- Each question says its "job" in one line ("the overview, what is left and a list of categories"), each reference in "job" which job of that page it shows; open every candidate picture first. A screen doing another job (a confirmation, a waitlist, onboarding, a sheet that hides the page) is refused and does not count; fewer than ${REFERENCE_FLOOR}: search the app again by the job, or say on the page in "fewer" what was searched and found. Each question also says its "content" (what the page shows and works on: "the photos and videos of one product"), each reference its product's "content" and "lends" ({ "what": control, layout, pattern or picture, "part": a part of the page's "screen", "control" }); only screens showing the page's content, their notes.md line naming it, count toward the ${REFERENCE_FLOOR}; one kept for a control's shape alone is "secondary": true and never counts.`,
+    '- Each page after the same-role screen of the app: the main page after the app\'s home (its first screen after sign-in, its job line naming the home; "noHome" on the page only when the library holds none), a list after its list, a sheet after its sheet.',
+    '- References carried by pictures (illustrations, 3D objects, textures, as their notes or "takes" say): the look\'s "illustrations" names a pack checked with assets-check.mjs (--thiings, --pictures) and listed in "sources", or the product\'s own images; never "none". Their signature visuals (illustrations, card art, photos, 3D objects) come into the build from that source: a build without them is not done.',
     `- Per page, "pattern": { ${PATTERN_PARTS.map((part) => `"${part}"`).join(", ")}, "from": [<reference refs>] }: the app's own structure on`,
     "  this page, taken from the screens named. Two directions the same in two parts or more are refused: colors and type do not count.",
-    "- Build the structure first, then the look; the beside pictures are compared screen by screen.",
+    "- Build the structure first, then the look; the beside pictures are compared screen by screen, and the designer's own side-by-side look is never skipped.",
   ].join("\n");
 }
 
@@ -3398,6 +3893,31 @@ export async function doneSteps({ canvasDir, slug, map, option = TODAY_OPTION, c
   return { text: lines.join("\n") };
 }
 
+/**
+ * Writes the starter option files of the pages a map draws now (explore-brief.mjs `starterFiles`), never over a file holding
+ * other text, writes the skill's icon module first when there is none yet so a starter may import it, records each starter so a
+ * look run can tell a page nobody has designed yet, and says what it wrote.
+ */
+export async function writeStarters({ root, canvasDir, slug, map, directions, looks }) {
+  const { packIconsFile, packIconsModule } = await import("./explore-assets.mjs");
+  const icons = packIconsFile(canvasDir);
+  if (!existsSync(icons)) {
+    mkdirSync(path.dirname(icons), { recursive: true });
+    writeFileSync(icons, packIconsModule({}));
+  }
+  const files = starterFiles({ root, canvasDir, slug, map, directions, looks, packIcons: true });
+  const { isStarter, recordStarters } = await import("./option-lint.mjs");
+  /* A starter nobody has changed is written again from the plan as it is now; a file with a design in it is never touched. */
+  const renewed = files.filter((one) => existsSync(one.file) && isStarter({ root, canvasDir, slug, file: one.file }) && readFileSync(one.file, "utf8") !== one.text);
+  for (const one of renewed) writeFileSync(one.file, one.text);
+  const done = writeOptionFiles(files.filter((one) => !renewed.includes(one)));
+  done.written.push(...renewed.map((one) => one.file));
+  recordStarters({ root, canvasDir, slug, files: files.filter((one) => !done.kept.includes(one.file)) });
+  for (const file of done.written) console.log(`wrote ${path.relative(root, file)}, a starter that passes the option check: its font, the theme variables the product reads under data-look, and the slot's props`);
+  if (done.same.length) console.log(`${done.same.length} starter file(s) already held the same text.`);
+  for (const file of done.kept) console.log(`kept ${path.relative(root, file)}: it holds a design already, so no starter was written over it`);
+}
+
 const isMain = (() => {
   try {
     return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
@@ -3417,8 +3937,8 @@ if (isMain) void (async () => {
   const has = (name) => argv.includes(`--${name}`);
   /* A flag this tool does not read is refused, never ignored: an ignored action flag would fall through to --check and exit 0. */
   {
-    const valued = ["canvas", "project", "next-round", "keep", "restore", "options", "remove", "remove-frame", "verdicts-from", "verdicts-canvas", "plan", "from-chat", "brief", "beside", "references", "assets-brief"];
-    const plain = ["check", "print", "done", "retire", "remove-canvas", "asked-for-more", "seen", "go", "next-pages", "from-directions", "start", "base-ready", "base", "force", "ask-references", "no-references"];
+    const valued = ["canvas", "project", "next-round", "keep", "restore", "options", "remove", "remove-frame", "verdicts-from", "verdicts-canvas", "plan", "from-chat", "brief", "beside", "references", "assets-brief", "pages", "directions", "most", "since", "direction", "builder-done", "verdict", "why", "apps", "ask-join", "join", "join-project"];
+    const plain = ["check", "print", "done", "retire", "remove-canvas", "asked-for-more", "seen", "go", "next-pages", "from-directions", "start", "base-ready", "base", "force", "ask-references", "no-references", "estimate", "wait-builders"];
     const unknown = [];
     for (let at = 0; at < argv.length; at += 1) {
       /* Values follow their flag; only --project also reads as --project=<root>, as every tool does. */
@@ -3432,7 +3952,7 @@ if (isMain) void (async () => {
         `explore-map: ${unknown.map((one) => JSON.stringify(one)).join(", ")}: not an argument this tool reads. It reads ` +
           `--canvas <slug> with one of: --check, --print, --next-round <question> --keep <ids | none> --options <n> [--restore <ids>] ` +
           `[--asked-for-more] [--from-chat "<why>"], --remove <question>, --remove-frame <frame>[,<frame>], --done, --retire [--remove-canvas], --plan <question>/<n>, --seen, ` +
-          `--from-directions, --go, --next-pages, --brief <direction>, --beside <direction>, --start [--references <folder>], --ask-references, --no-references, --assets-brief "<the product in one line>", --base [--force], --base-ready; ` +
+          `--from-directions, --go, --next-pages, --brief <direction>, --beside <direction>, --start [--references <folder>], --ask-references, --no-references, --assets-brief "<the product in one line>" [--apps "<product>,<product>"], --base [--force], --base-ready, --estimate --pages <n> --directions <n>, --wait-builders [--direction <id>] [--since now] [--most <seconds>], --builder-done <direction> [--verdict pass|fail] [--why "<one line>"], --ask-join <canvas> [--join-project <root>], --join <canvas> [--join-project <root>]; ` +
           `--verdicts-from <root> --verdicts-canvas <slug>; and --project <root>`,
       );
       process.exit(2);
@@ -3443,13 +3963,156 @@ if (isMain) void (async () => {
     console.error("explore-map: --canvas <slug> names the canvas the map is for");
     process.exit(2);
   }
+  const { root, canvasDir } = projectFrom();
+  try {
+    emptyRoutes = new Set(pagesShown({ canvasDir }).pages.filter((one) => one.empty && one.route).map((one) => pathOf(one.route)));
+  } catch {}
+  /* The designer's wait for its builders: returns once every waited builder said done (--builder-done) after its last start, or
+     stopped without saying done. A look record alone never ends it: a builder looks many times while it fixes. */
+  if (has("wait-builders")) {
+    const { lastLookFile } = await import("./explore-look.mjs");
+    let ids = [];
+    try {
+      ids = builderPromptIds(JSON.parse(readFileSync(directionsFile(canvasDir, slug), "utf8")).directions, null);
+    } catch {}
+    if (!ids.length) {
+      console.error(`explore-map: no directions to wait for in ${slug}'s directions.json`);
+      process.exit(2);
+    }
+    /* --direction <id>[,<id>]: only the builders sent back; the others keep the done record they have. */
+    const named = String(argOf("direction") ?? "").split(",").map((one) => one.trim()).filter(Boolean);
+    if (named.length) {
+      const unknownIds = named.filter((one) => !ids.includes(one));
+      if (unknownIds.length) {
+        console.error(`explore-map: --direction ${unknownIds.join(", ")}: not a direction of ${slug} (${ids.join(", ")})`);
+        process.exit(2);
+      }
+      ids = named;
+    }
+    const goTime = Date.parse(readJsonSafe(path.join(canvasDir, "rounds", `explore-${slug}.go.json`))?.go?.at ?? "") || 0;
+    const most = Math.min(Number(argOf("most")) || 540, 570) * 1000;
+    const began = Date.now();
+    /* A wait begun right after the last one ended continues it, so waits run one after another answer as one wait. */
+    const waitFile = builderWaitFile(canvasDir, slug);
+    const prior = readJsonSafe(waitFile);
+    const priorEnded = Date.parse(prior?.ended ?? "");
+    const chained = Number.isFinite(priorEnded) && began >= priorEnded && began - priorEnded <= WAIT_CHAIN_MS;
+    const chainBegan = chained ? Date.parse(prior?.began ?? "") || began : began;
+    /* --since now: a builder was just sent back, so a verdict from before the wait counts only once no new start came. */
+    const sinceArg = argOf("since");
+    let anchor = null;
+    if (sinceArg === "now") anchor = chained ? Date.parse(prior?.anchor ?? "") || chainBegan : chainBegan;
+    else if (sinceArg) anchor = Date.parse(sinceArg) || null;
+    const record = (ended) => {
+      try {
+        mkdirSync(path.dirname(waitFile), { recursive: true });
+        writeFileSync(waitFile, `${JSON.stringify({ began: new Date(chainBegan).toISOString(), anchor: anchor === null ? null : new Date(anchor).toISOString(), ended })}\n`);
+      } catch {}
+    };
+    record(null);
+    const finish = (code) => {
+      record(new Date().toISOString());
+      process.exit(code);
+    };
+    const sendBack = `send that builder back with a message whose first step is ${toolCommand("explore-map.mjs")} --canvas ${slug} --brief <its id>, so its new start is recorded`;
+    for (;;) {
+      const now = Date.now();
+      const state = [];
+      for (const id of ids) {
+        const done = readJsonSafe(builderDoneFile(canvasDir, slug, id));
+        const look = readJsonSafe(lastLookFile(canvasDir, slug, id));
+        const verdict = builderWaitState({
+          start: Date.parse(readJsonSafe(builderStartFile(canvasDir, slug, id))?.at ?? "") || 0,
+          goTime,
+          done,
+          activity: await builderActivity({ root, canvasDir, slug, id }),
+          waited: chainBegan,
+          anchor,
+          now,
+        });
+        state.push({ id, verdict, why: done?.why ?? null, look: look?.verdict ?? null });
+      }
+      const of = (verdict) => state.filter((one) => one.verdict === verdict);
+      const building = of("building").map((one) => one.id);
+      if (state.every((one) => one.verdict === "pass")) {
+        console.log(`every builder said done with LOOK PASS: ${ids.join(", ")}. Look at the new pages side by side, then run the round.`);
+        finish(0);
+      }
+      if (!building.length) {
+        const lines = [];
+        if (of("pass").length) lines.push(`passed: ${of("pass").map((one) => one.id).join(", ")}.`);
+        for (const one of of("fail")) lines.push(`${one.id} said done on LOOK FAIL: ${one.why || "no reason given (its builder's report says the line)"}.`);
+        for (const one of of("silent"))
+          lines.push(`${one.id} stopped without saying done: no done record, no look and no change to its files for ${Math.round(WAIT_SILENT_MS / 60000)} min (its last look: ${one.look ? `LOOK ${String(one.look).toUpperCase()}` : "none"}).`);
+        lines.push(
+          `Take each up now: fix its line, or write into the plan why an action is dropped, then ${sendBack}. Wait for every builder you sent in one call (--direction <id>,<id> --since now), never two waits in a row.`,
+        );
+        console.log(lines.join("\n"));
+        finish(1);
+      }
+      if (Date.now() - began > most) {
+        console.log(`still building after ${Math.round((Date.now() - began) / 60000)} min: ${building.join(", ")}. Run --wait-builders again.`);
+        finish(3);
+      }
+      await new Promise((done) => setTimeout(done, 5000));
+    }
+  }
+  /* A builder's last step: it says it is done, pass or fail, which is what ends the designer's wait. A pass is refused unless the
+     builder's last look passed after its start. */
+  if (has("builder-done")) {
+    const { lastLookFile } = await import("./explore-look.mjs");
+    const id = String(argOf("builder-done") ?? "").trim();
+    let ids = [];
+    try {
+      ids = builderPromptIds(JSON.parse(readFileSync(directionsFile(canvasDir, slug), "utf8")).directions, null);
+    } catch {}
+    if (!id || !ids.includes(id)) {
+      console.error(`explore-map: --builder-done ${id || "<direction>"}: not a direction of ${slug}${ids.length ? ` (${ids.join(", ")})` : ""}`);
+      process.exit(2);
+    }
+    const look = readJsonSafe(lastLookFile(canvasDir, slug, id));
+    const start = Date.parse(readJsonSafe(builderStartFile(canvasDir, slug, id))?.at ?? "") || 0;
+    const goTime = Date.parse(readJsonSafe(path.join(canvasDir, "rounds", `explore-${slug}.go.json`))?.go?.at ?? "") || 0;
+    const given = argOf("verdict");
+    const verdict = given ?? (builderDoneProblem({ verdict: "pass", look, start, goTime }) ? "fail" : "pass");
+    const problem = builderDoneProblem({ verdict, look, start, goTime });
+    if (problem) {
+      console.error(`explore-map: --builder-done ${id} --verdict ${verdict} refused: ${problem}`);
+      process.exit(1);
+    }
+    const why = String(argOf("why") ?? "").trim() || null;
+    const file = builderDoneFile(canvasDir, slug, id);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), verdict, why, look: look?.at ?? null })}\n`);
+    console.log(`BUILDER DONE (${id}: ${verdict === "pass" ? "LOOK PASS" : `LOOK FAIL${why ? `, ${why}` : ""}`}): the designer's wait has it. Send back your report now.`);
+    process.exit(0);
+  }
+  /* All at once or in parts, for the one early question: the estimate from the page count and the directions, before any map. */
+  if (has("estimate")) {
+    const pages = Number(argOf("pages"));
+    const directions = Number(argOf("directions") ?? 3);
+    if (!Number.isInteger(pages) || pages < 1 || !Number.isInteger(directions) || directions < 1) {
+      console.error("explore-map: --estimate needs --pages <the confirmed page count> and --directions <how many directions>");
+      process.exit(2);
+    }
+    console.log(estimateText({ pages, directions }));
+    {
+      const shown = pagesShownText({ canvasDir, root });
+      if (shown) console.log(`\n${shown}`);
+    }
+    /* What the opening question offered, so the go can hold the map to the pages it named and to the reviewer's pick. */
+    try {
+      mkdirSync(path.join(canvasDir, "rounds"), { recursive: true });
+      writeFileSync(estimateRecordFile(canvasDir, slug), `${JSON.stringify({ at: new Date().toISOString(), pages, directions, asked: !roundsChoice({ pages, directions }).fits, pagesPerRound: roundsChoice({ pages, directions }).pagesPerRound ?? null })}\n`);
+    } catch {}
+    process.exit(0);
+  }
   /* The canvas of another project the options are photographed on, for this run, in place of the map's `verdictsFrom`. */
   if (has("verdicts-from") !== has("verdicts-canvas")) {
     console.error("explore-map: --verdicts-from <the other project's root> and --verdicts-canvas <its canvas slug> go together");
     process.exit(2);
   }
   if (has("verdicts-from")) verdictsOverride = { project: path.resolve(String(argOf("verdicts-from") ?? "")), canvas: argOf("verdicts-canvas") };
-  const { root, canvasDir } = projectFrom();
   await (await import("../scripts/catch-up.mjs")).startOfRun({ who: "explore-map", root });
   /* What the project's platform can do and how its options are written (tool/platforms/index.mjs); today's for a Next app. */
   const adapter = await loadAdapter(root);
@@ -3539,6 +4202,36 @@ if (isMain) void (async () => {
     );
     process.exit(0);
   }
+  /* An existing canvas is joined only on the reviewer's yes: the question names it (--ask-join), the yes is recorded (--join). */
+  if (has("ask-join") || has("join")) {
+    const canvas = argOf("ask-join") ?? argOf("join");
+    const project = has("join-project") ? path.resolve(root, String(argOf("join-project") ?? "")) : null;
+    if (!canvas || !ID.test(canvas)) {
+      console.error("explore-map: --ask-join <canvas> and --join <canvas> name the existing canvas, by its slug");
+      process.exit(2);
+    }
+    if (has("ask-join")) {
+      const file = recordJoinAsked({ canvasDir, canvas, from: slug, project });
+      console.log(`Show this question to the reviewer in chat, word for word:\n\n${joinQuestion(canvas, project)}\n`);
+      console.log(
+        `Asked, recorded in ${path.relative(root, file)}. End your turn now and wait for the answer. Only on their yes run ` +
+          `${toolCommand("explore-map.mjs")} --canvas ${slug} --join ${canvas}${project ? ` --join-project ${project}` : ""}; on anything else the exploration keeps its own canvas "${slug}".`,
+      );
+      process.exit(0);
+    }
+    const result = recordJoinApproved({ canvasDir, canvas, from: slug, project });
+    if (result.problem) {
+      console.error(`explore-map: ${result.problem}`);
+      process.exit(1);
+    }
+    console.log(
+      project
+        ? `The reviewer's yes is recorded: the options may be declared on the ${canvas} canvas of ${project}, with "verdictsFrom": { "project": "${project}", "canvas": "${canvas}" } in this map.`
+        : `The reviewer's yes is recorded: the exploration may go on the ${canvas} canvas. Its map is design-canvas/project/explore/${canvas}/map.json with "canvas": "${canvas}", ` +
+            `then ${toolCommand("snap.mjs")} --explore ${canvas}. That canvas's own pictures stay as they are.`,
+    );
+    process.exit(0);
+  }
   /* References come first: the one question shown to the reviewer, recorded as asked. Nothing is planned until pictures are kept. */
   if (has("ask-references")) {
     const file = recordAsked({ canvasDir, slug });
@@ -3604,9 +4297,11 @@ if (isMain) void (async () => {
     console.log(
       assetsBriefText({
         product,
-        products: referenceProducts(path.join(evidence, "references"), path.join(evidence, "sheets")),
+        /* The products the reviewer named (--apps) are researched at once, before any of their pictures is kept. */
+        products: [...new Set([...String(argOf("apps") ?? "").split(",").map((one) => one.trim()).filter((one) => one && !one.startsWith("--")), ...referenceProducts(path.join(evidence, "references"), path.join(evidence, "sheets"))])],
         device: deviceLine(known.error ? null : known.map, readSettingsSafe(canvasDir).settings),
         tool: (name) => toolCommand(name),
+        project: path.dirname(canvasDir),
       }),
     );
     process.exit(0);
@@ -3678,17 +4373,20 @@ if (isMain) void (async () => {
       console.error(`explore-map: ${source.error}`);
       process.exit(1);
     }
-    /* Every page in scope is planned, the pages kept for later rounds too; each goes back where it was. */
+    /* The pages planned now: every page in scope at once; built in parts, the pages drawn so far (the main page before the go).
+       Each page goes back where it was; a later page is planned and checked when --next-pages adds it. */
     const whole = wholeScope(read.map);
-    const made = plansFromDirections(source.directions, whole, { slug });
+    const now = planScope(read.map);
+    const nowIds = (now.questions ?? []).map((one) => one.id);
+    const made = plansFromDirections(source.directions, whole, { slug, only: nowIds, root });
     const refuse = (lines) => {
       console.error(`explore-map: ${path.relative(root, directionsFile(canvasDir, slug))} cannot be written into the map yet, nothing was changed:\n${lines.map((one) => `  - ${one}`).join("\n")}`);
       process.exit(1);
     };
     if (made.problems.length) refuse(made.problems);
-    if (made.pages.length === 0) refuse([`no direction plans a page of the map (${(whole.questions ?? []).map((one) => one.id).join(", ")}): name each page under "pages" by its question id`]);
+    if (made.pages.length === 0) refuse([`no direction plans a page of the map (${nowIds.join(", ")}): name each page under "pages" by its question id`]);
     const planned = mapWithPlans(whole, made.plans);
-    const checked = planProblems(planned, { root, canvasDir, slug, option });
+    const checked = planProblems({ ...planned, questions: planned.questions.filter((one) => nowIds.includes(one?.id)) }, { root, canvasDir, slug, option });
     if (checked.problems.length) refuse(byDirection(checked.problems, planned, made.directions));
     const drawn = new Set((read.map.questions ?? []).map((one) => one?.id));
     const laterPages = planned.questions.filter((one) => !drawn.has(one?.id));
@@ -3700,16 +4398,51 @@ if (isMain) void (async () => {
       `wrote ${made.directions.length * made.pages.length} plan(s) into ${path.relative(root, read.file)}: ${made.directions.length} direction(s) over ${made.pages.length} page(s) ` +
         `(${made.pages.join(", ")}). Change a plan in directions.json and run --from-directions again: the map's plans are written from it.`,
     );
+    {
+      const ahead = plannedLater(read.map).map((one) => one.id);
+      if (ahead.length)
+        console.log(
+          `built in parts: the first part plans only ${nowIds.join(", ")}. ${ahead.join(", ")} are planned while the first part is built (their references, notes.md and pages in directions.json), ` +
+            `and --next-pages checks each page when it adds it.`,
+        );
+    }
   }
-  /* The reviewer's go to the plan --print showed. The hook lets this command run only after a message of theirs that follows the
-     --print; here it is held to the plan that was shown. */
+  /* The go to the plan --print checked and printed, run right after it: no reply is awaited, since the plans reach the reviewer
+     with the first round's result. It is held to the plan that was printed, so every plan check has run on it. */
   if (has("go")) {
-    const result = recordGo({ canvasDir, slug, map: wholeScope(read.map), tool: toolCommand("explore-map.mjs") });
+    {
+      const offered = readJsonSafe(estimateRecordFile(canvasDir, slug));
+      const held = scopeOf(read.map).length;
+      if (offered && Number.isInteger(offered.pages) && held < offered.pages) {
+        console.error(`explore-map: the opening question named ${offered.pages} page(s) and the map holds ${held}: write every confirmed page into map.json, the main page first; when built in parts the first round draws only the main page and the rest follow by themselves. A page the reviewer dropped: run --estimate again with the new count.`);
+        process.exit(1);
+      }
+      if (offered?.asked && held > 1 && read.map.rounds !== "parts" && read.map.rounds !== "all") {
+        console.error(`explore-map: the reviewer was asked "in parts or everything at once": write their pick into map.json as "rounds": "parts" or "rounds": "all".`);
+        process.exit(1);
+      }
+      /* The part size the question offered, when the map does not name one. */
+      if (read.map.rounds === "parts" && !Number.isInteger(read.map.pagesPerRound) && Number.isInteger(offered?.pagesPerRound)) {
+        read.map = { ...read.map, pagesPerRound: offered.pagesPerRound };
+        writeFileSync(read.file, `${JSON.stringify(durableMap(read.map), null, 2)}\n`);
+      }
+    }
+    /* On a React stack the go writes each direction a starter option file per page; their fonts are settled before the go is
+       recorded, since a plan's font that is not saved, or characters no saved font draws, would stop every builder's first look. */
+    const starter = startsOptions(platformOf(root)) && existsSync(directionsFile(canvasDir, slug)) ? await starterLooks({ root, directions: readDirections(canvasDir, slug).directions ?? [], slug }) : null;
+    if (starter?.problems.length) {
+      console.error(
+        `explore-map: the go is not recorded yet: each line below would stop that direction's builder at its first look, so it is settled now, then run --go again:\n${starter.problems.map((one) => `  - ${one}`).join("\n")}`,
+      );
+      process.exit(1);
+    }
+    for (const line of starter?.notes ?? []) console.log(`note: ${line}`);
+    const result = recordGo({ canvasDir, slug, map: planScope(read.map, { directions: existsSync(directionsFile(canvasDir, slug)) }), tool: toolCommand("explore-map.mjs") });
     if (result.problem) {
       console.error(`explore-map: ${result.problem}`);
       process.exit(1);
     }
-    console.log(`the reviewer's go is recorded for the ${slug} plan as it was shown.`);
+    console.log(`the go is recorded for the ${slug} plan as it was checked and printed.`);
     {
       const clock = clockLine({ canvasDir, slug });
       if (clock) console.log(clock);
@@ -3718,14 +4451,23 @@ if (isMain) void (async () => {
     const source = existsSync(directionsFile(canvasDir, slug)) ? readDirections(canvasDir, slug) : { error: "no directions file" };
     /* Directions over several pages: the first round draws the main page in every direction, the other pages follow round by round. */
     {
+      const rounds = roundsOf(read.map);
+      const pages = scopeOf(read.map).length;
+      if (pages > 1 && read.map.rounds !== rounds) {
+        read.map = { ...read.map, rounds };
+        writeFileSync(read.file, `${JSON.stringify(durableMap(read.map), null, 2)}\n`);
+      }
       const first = firstRoundOf(read.map, { directions: Boolean(source.directions) });
       if (first.staged) {
         writeFileSync(read.file, `${JSON.stringify(durableMap(first.map), null, 2)}\n`);
         read.map = first.map;
-        console.log(`the first round draws the main page, ${first.main}, in every direction; ${first.later.join(", ")} follow in the rounds after it, ${pagesPerRound(read.map)} at a time, each handed over when it is ready.`);
-      }
+        const at = partOf(read.map);
+        console.log(`built in parts: part 1 of ${at.of} draws the main page, ${first.main}, in every direction; ${first.later.join(", ")} follow in the parts after it, ${pagesPerRound(read.map)} at a time, each handed over when it is ready and named "part K of ${at.of}".`);
+      } else if (pages > 1 && rounds === "all")
+        console.log(`built at once: every confirmed page (${scopeOf(read.map).map((one) => one.id).join(", ")}) in every direction, before one hand-over (about ${estimateMinutes({ pages, directions: directionCount(read.map) })} min).`);
     }
-    if (source.directions) {
+    if (source.directions && starter) await writeStarters({ root, canvasDir, slug, map: read.map, directions: source.directions, looks: starter.looks });
+    else if (source.directions) {
       const planned = optionFilePlan({ canvasDir, slug, map: read.map, directions: source.directions, option });
       if (planned.problem) console.log(`option files: ${planned.problem}.`);
       else {
@@ -3737,12 +4479,24 @@ if (isMain) void (async () => {
     } else console.log(`option files: none written: ${source.error === "no directions file" ? `there is no ${path.relative(root, directionsFile(canvasDir, slug))}` : source.error}.`);
     const builderIds = builderPromptIds(source.directions, read.map);
     console.log(
-      `Next, before anything else: start one builder per direction now, ALL IN ONE MESSAGE (a fork of this session each, or an ordinary subagent where there is no fork type), each with exactly this one-line prompt (a fork already carries this session, so nothing else goes in it):`,
+      `Next, before anything else and without asking the reviewer: start one builder per direction now, ALL IN ONE MESSAGE (a fork of this session each, or an ordinary subagent where there is no fork type), each with exactly this one-line prompt (a fork already carries this session, so nothing else goes in it). Do not wait for the groundwork: each builder's look run waits for --base-ready itself.`,
     );
     for (const id of builderIds) console.log(`  ${builderPrompt({ id, slug, tool: toolCommand("explore-map.mjs") })}`);
     console.log(
       `If no groundwork fork ran before the print, write the groundwork's code yourself while they write, then ${toolCommand("explore-map.mjs")} --canvas ${slug} --base-ready.`,
     );
+    console.log(
+      `Then wait for them with ${toolCommand("explore-map.mjs")} --canvas ${slug} --wait-builders (never a loop of your own): it returns once every builder said done (each closes with --builder-done) or stopped without saying done; a LOOK FAIL along the way is the builder's own to fix. Each one that ended on LOOK FAIL or stopped is yours (fix its line, or write into the plan why an action is dropped, then send that builder back with a message whose first step is its --brief line, so its new start is recorded). After sending builders back for any reason, wait for every one you sent in ONE call: --wait-builders --direction <id>,<id> --since now, never two waits in a row.`,
+    );
+    {
+      const ahead = (read.map.later ?? []).slice(0, pagesPerRound(read.map)).map((one) => one.id);
+      if (ahead.length)
+        console.log(
+          `While they build, plan part 2: ${ahead.join(", ")}. For each page, its references (design-canvas/evidence/${slug}/references/<page>/ with notes.md, three screens of each direction's product), ` +
+            `then its plan under each direction's "pages" in directions.json, with its references' "page", "kind" and "job". ${toolCommand("explore-map.mjs")} --canvas ${slug} --next-pages checks each page it adds and names what a page still lacks, ` +
+            `so part 2 starts the moment this part is handed over. After each --next-pages, plan the part after it the same way while its builders build.`,
+        );
+    }
     process.exit(0);
   }
   /* The next pages of a big exploration, drawn in the next round with no new question: the plan and its go cover them already. */
@@ -3757,18 +4511,58 @@ if (isMain) void (async () => {
       console.log(`every confirmed page of ${slug} is drawn already: nothing to add.`);
       process.exit(0);
     }
-    writeFileSync(read.file, `${JSON.stringify(durableMap(step.map), null, 2)}\n`);
-    read.map = step.map;
-    console.log(`added ${step.added.join(", ")} to the ${slug} exploration${read.map.later?.length ? `; ${read.map.later.map((one) => one.id).join(", ")} still follow` : "; every confirmed page is in it now"}.`);
     const source = existsSync(directionsFile(canvasDir, slug)) ? readDirections(canvasDir, slug) : { directions: null };
-    if (source.directions) {
-      const added = new Set(step.added);
-      const planned = optionFilePlan({ canvasDir, slug, map: { ...read.map, questions: read.map.questions.filter((one) => added.has(one.id)) }, directions: source.directions, option });
+    if (source.error) {
+      console.error(`explore-map: ${source.error}`);
+      process.exit(1);
+    }
+    /* The added pages were planned while the part before was built: their plans are checked here, as the go checked the first part's. */
+    const devices = await declaredDevices(canvasDir, slug);
+    const checked = nextPagesPlan({ step, directions: source.directions, root, canvasDir, slug, option, devices, adapter });
+    if (checked.problems.length) {
+      console.error(
+        `explore-map: ${step.added.join(", ")} cannot be added yet, nothing was changed. Write what each line names, then run --next-pages again:\n${checked.problems.map((one) => `  - ${one}`).join("\n")}`,
+      );
+      process.exit(1);
+    }
+    writeFileSync(read.file, `${JSON.stringify(durableMap(checked.map), null, 2)}\n`);
+    read.map = checked.map;
+    extendGo({ canvasDir, slug, map: { questions: read.map.questions.filter((one) => step.added.includes(one.id)) } });
+    /* Each direction passed its look for the pages it had; the new pages are new work, so no direction counts as done. */
+    const { passedFile } = await import("./design-skill-guard.mjs");
+    if (existsSync(passedFile(canvasDir, slug))) writeFileSync(passedFile(canvasDir, slug), "{}\n");
+    {
+      const at = partOf(read.map);
+      const part = at ? `part ${at.part} of ${at.of}: ` : "";
+      console.log(`${part}added ${step.added.join(", ")} to the ${slug} exploration${read.map.later?.length ? `; ${read.map.later.map((one) => one.id).join(", ")} still follow` : "; every confirmed page is in it now"}.`);
+    }
+    const added = new Set(step.added);
+    const addedMap = { ...read.map, questions: read.map.questions.filter((one) => added.has(one.id)) };
+    if (source.directions && startsOptions(platformOf(root))) {
+      const starter = await starterLooks({ root, directions: source.directions, slug });
+      /* A direction whose font is not settled gets no starter: it would fail every save. Its line says what to save. */
+      for (const line of starter.notes) console.log(`note: ${line}`);
+      const unsettled = new Set(starter.problems.map((line) => line.split(":")[0]));
+      for (const line of starter.problems) console.log(`no starter for ${line.split(":")[0]}: its builder writes these pages' option files itself, and its saves are refused until this is settled:${line.slice(line.indexOf(":") + 1)}`);
+      await writeStarters({ root, canvasDir, slug, map: addedMap, directions: source.directions.filter((one) => !unsettled.has(one?.id)), looks: starter.looks });
+    } else if (source.directions) {
+      const planned = optionFilePlan({ canvasDir, slug, map: addedMap, directions: source.directions, option });
       if (!planned.problem) for (const file of writeOptionFiles(planned.files).written) console.log(`wrote ${path.relative(root, file)}`);
+    }
+    {
+      const names = optionNamesOf(addedMap, (one) => optionFiles(canvasDir, slug, one.id, option).map((file) => idOf(file)));
+      console.log(`\nThe plans of ${step.added.join(", ")}, for this part's hand-over:\n${mapText(addedMap, { devices, native: adapter.platform !== "web", names })}\n`);
     }
     console.log(`Next, before anything else: start one builder per direction now, ALL IN ONE MESSAGE, each with exactly this one-line prompt (its brief names the pages to build now):`);
     for (const id of builderPromptIds(source.directions, read.map)) console.log(`  ${builderPrompt({ id, slug, tool: toolCommand("explore-map.mjs") })}`);
-    console.log(`When every builder is back with LOOK PASS, look at the new pages side by side and run ${toolCommand("snap.mjs")} --explore ${slug}.`);
+    console.log(`Wait for the builders with ${toolCommand("explore-map.mjs")} --canvas ${slug} --wait-builders (never a loop of your own): it returns once every builder said done (each closes with --builder-done) or stopped without saying done; each one that ended on LOOK FAIL or stopped is yours. A builder sent back gets a message whose first step is its --brief line; then wait for every builder you sent in ONE call (--direction <id>,<id> --since now), never two waits in a row. When every builder passed, look at the new pages side by side and run ${toolCommand("snap.mjs")} --explore ${slug}.`);
+    {
+      const ahead = (read.map.later ?? []).slice(0, pagesPerRound(read.map)).map((one) => one.id);
+      if (ahead.length)
+        console.log(
+          `While they build, plan the part after this one: ${ahead.join(", ")}, their references with notes.md, then their pages in directions.json, so it starts the moment this part is handed over.`,
+        );
+    }
     process.exit(0);
   }
   /* The whole prompt for the helper that builds one direction, once the go is recorded. */
@@ -3798,6 +4592,11 @@ if (isMain) void (async () => {
       console.error(`explore-map: ${brief.problem}`);
       process.exit(1);
     }
+    /* The builder's start, for --wait-builders: only a done record (--builder-done) after it is this builder's result. */
+    try {
+      mkdirSync(path.dirname(builderStartFile(canvasDir, slug, id)), { recursive: true });
+      writeFileSync(builderStartFile(canvasDir, slug, id), `${JSON.stringify({ at: new Date().toISOString() })}\n`);
+    } catch {}
     console.log(brief.text);
     process.exit(0);
   }
@@ -3831,11 +4630,33 @@ if (isMain) void (async () => {
       console.log(`ROUND CAPTURED: look at ${state.sheets.join(", ")}, write ${path.relative(root, seenFile(canvasDir, slug))}, then run ${toolCommand("explore-map.mjs")} --canvas ${slug} --seen`);
       process.exit(3);
     }
-    acceptSeen({ canvasDir, slug, state });
+    /* Only a published round reaches the reviewer's canvas: the round is published here, where it is finished, before its link
+       and the mod's Open point at it. */
+    if (state.passed) {
+      const { passRound } = await import("./passed-state.mjs");
+      for (const line of await passRound({ canvasDir, slugs: [slug] })) console.log(line);
+    }
+    acceptSeen({ canvasDir, slug, state, map: read.map });
     console.log(state.passed ? `ROUND READY FOR REVIEW (${state.options.length} option(s) looked at on their sheets; check: ${state.check})` : `ROUND FAIL (${state.check}): the round itself did not pass; fix its lines and run ${toolCommand("snap.mjs")} --explore ${slug}`);
     {
       const stage = state.passed ? stageLine(read.map, { tool: toolCommand("explore-map.mjs"), slug }) : null;
       if (stage) console.log(stage);
+      /* The hand-over itself, ready to send: a session that only reads a rule to say it skips it. */
+      const at = state.passed ? partOf(read.map) : null;
+      if (at && at.of > 1) {
+        const base = readJsonSafe(path.join(canvasDir, "rounds", "server.json"))?.url ?? null;
+        const hash = readJsonSafe(roundLinkFile(canvasDir, slug))?.hash ?? null;
+        const link = base ? canvasAt(base, slug, hash) : null;
+        const later = Array.isArray(read.map?.later) ? read.map.later.map((one) => one?.title || one?.surface || one?.id).filter(Boolean) : [];
+        const drawn = (Array.isArray(read.map?.newPages) && read.map.newPages.length ? read.map.newPages : (read.map.questions ?? []).map((one) => one.id))
+          .map((id) => read.map.questions?.find((one) => one.id === id))
+          .map((one) => one?.title || one?.surface || one?.id)
+          .filter(Boolean);
+        const next = later.length ? ` Part ${at.part + 1}, ${later.slice(0, pagesPerRound(read.map)).join(", ")}, is being built now.` : "";
+        const line = `Part ${at.part} of ${at.of} is on the canvas: ${drawn.join(", ")}${link ? `, ${link}` : ""}.${next}`;
+        console.log(`HAND-OVER, send it now as your message, word for word, then go on in the same turn: "${line}"`);
+        writePendingHandOver({ canvasDir, slug, line, part: at.part, of: at.of });
+      }
     }
     process.exit(state.passed ? 0 : 1);
   }
@@ -4178,8 +4999,8 @@ if (isMain) void (async () => {
   /* The lines the map names, against what they held when it last passed: code moved by an edit is moved in the map first, so the
      checks below read the lines as they are now. */
   const lines = staleLineProblems({ root, canvasDir, slug, map: read.map });
-  /* The plan is checked and shown over every page in scope, the pages kept for later rounds too. */
-  const whole = wholeScope(read.map);
+  /* The plan is checked and shown over the pages planned now: every page in scope at once, the drawn pages in parts. */
+  const whole = planScope(read.map, { directions: existsSync(directionsFile(canvasDir, slug)) });
   const problems = [
     ...mapProblems(whole, { root, slug, devices, adapter }),
     ...(await canvasProblems({ canvasDir, slug, map: read.map })),
@@ -4195,24 +5016,28 @@ if (isMain) void (async () => {
     process.exit(1);
   }
   recordLines({ root, canvasDir, slug, map: read.map });
-  for (const note of [...plans.notes, ...lines.notes]) console.log(`note: ${note}`);
+  for (const note of [...plans.notes, ...lines.notes, ...(await joinNotes({ canvasDir, slug, map: read.map }))]) console.log(`note: ${note}`);
   /* What a direction is here, said in design words for the reviewer before anything is built (direction-kind.mjs). */
   console.log(`directions: ${directionKind({ map: read.map, root }).line}`);
   if (has("print")) {
     const names = optionNamesOf(whole, (one) => optionFiles(canvasDir, slug, one.id, option).map((file) => idOf(file)));
     console.log(`${mapText(whole, { devices, native: adapter.platform !== "web", names })}\n\n${measuredLine(canvasDir, slug)}`);
-    /* Shown: kept with what it held, so the go is given to this plan and nothing is built before it. */
+    {
+      const ahead = plannedLater(read.map, { directions: existsSync(directionsFile(canvasDir, slug)) }).map((one) => one.id);
+      if (ahead.length) console.log(`\nBuilt in parts, this plan covers ${(whole.questions ?? []).map((one) => one.id).join(", ")}; ${ahead.join(", ")} are planned while it is built, and each part's hand-over carries its pages' plans.`);
+    }
+    /* Printed: kept with what it held, so the go is given to this checked plan and nothing else is built. */
     recordPrinted({ canvasDir, slug, map: whole });
     console.log(
-      `\nShow these directions in chat, then end your turn and wait for the reviewer's answer: nothing is built before it. ` +
-        `Once they have answered, record it with ${toolCommand("explore-map.mjs")} --canvas ${slug} --go.`,
+      `\nKeep this text for the hand-over: the directions reach the reviewer with the first round's result, never before it, and nothing is asked. ` +
+        `Now, in the same turn, record the go with ${toolCommand("explore-map.mjs")} --canvas ${slug} --go and start the builders it names.`,
     );
     const clock = clockLine({ canvasDir, slug });
     if (clock) console.log(clock);
   }
   else {
     console.log(
-      `the map for ${slug} is whole: ${read.map.questions.length} question(s). Show its sections in chat (--print); on the reviewer's go, ` +
+      `the map for ${slug} is whole: ${read.map.questions.length} question(s). Print it (--print), record the go at once (--go), then ` +
         `write the option files (design-canvas/project/explore/${slug}/<question>/${(option.file ?? TODAY_OPTION.file)("<n>", "<name>")}), then ${toolCommand("snap.mjs")} --explore ${slug}.`,
     );
     /* The slots the round will refuse, with the exact lines to write, said now rather than after a build. */

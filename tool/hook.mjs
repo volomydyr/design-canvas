@@ -2,9 +2,12 @@
 /**
  * design-canvas — the canvas's Claude Code hooks, one file for both events it is wired to.
  *
- * Runs from the skill (`<skill>/tool/hook.mjs --project <root>`): the hook entries the install writes in the project's
- * `.claude/settings.local.json` name this file by its absolute path and pass the project the event came from. Claude Code runs it with the event on stdin as JSON,
- * and it does one of these things:
+ * Runs from the skill, by two routes: the plugin's own entries (`hooks/hooks.json`, `<plugin>/tool/hook.mjs --plugin`), which apply
+ * wherever a session was started, and the entries the install writes in a project's `.claude/settings.local.json`
+ * (`<skill>/tool/hook.mjs --project <root>`). When both would run for one event, the plugin's call does nothing. The project is
+ * found from the tool call itself (the file it edits, the folders a command works in), so a session started in a parent folder
+ * reaches the project it works in (see "the event, and the project it is about" below). Claude Code runs it with the event on stdin
+ * as JSON, and it does one of these things:
  *
  *   PreToolUse, Bash                    The overlay (`overlay.mjs`), when the command runs git: files that gained local lines are
  *                                       registered with the filter before git reads them, and the explorations' option files are
@@ -14,15 +17,21 @@
  *                                       The parity records early warning: a command that writes the parity exceptions file, or
  *                                       writes mode: "simple" into the declaration, is denied with one line (`parityGuard`); the
  *                                       control is the check in parity.mjs.
+ *                                       The capture source: a command that writes "captureFrom": "dev" into a canvas folder's
+ *                                       settings.json is denied with one line (`captureFromGuard`); snap writes it itself when
+ *                                       the production build fails.
  *                                       The shell write refusal: a command that writes an exploration option, its question map
  *                                       or the option registry is denied (an app file passes), judged by the files it writes
  *                                       (`exploreShellGuard`, shell-writes.mjs), and so is a canvas command in a session
  *                                       that has not loaded the skill since its last compaction (`skillGuard`), and so is a
  *                                       command that writes a run of the person's own words into a file git would commit, or a
- *                                       commit whose message holds one (`privacyShellGuard`). These and the push refusal are the
- *                                       only denies it prints for Bash, beside the go: `explore-map.mjs --go` runs only when the
- *                                       person typed a message after the call that ran --print (`goGuard`, explore-go.mjs);
- *                                       `--no-references` only after one typed after --ask-references (`noReferencesGuard`).
+ *                                       commit whose message holds one (`privacyShellGuard`), and so is a long tool (snap, round,
+ *                                       capture-run, system-capture, explore-round) run attached to the Bash call rather than
+ *                                       detached with `&`, `--help` aside (`longRunGuard`). These and the push refusal are the
+ *                                       only denies it prints for Bash, beside one: `--no-references` runs only after a message the
+ *                                       person typed after --ask-references (`noReferencesGuard`, explore-go.mjs), and
+ *                                       `--join` only after a message the person typed after --ask-join (`joinGuard`). `--go`
+ *                                       is not held to a reply: the tool holds it to the plan --print checked and printed.
  *                                       The action checklists, when nothing above refused: each kind of important canvas action
  *                                       (a round or capture, snap, an exploration round, drain marking or answering, explore-map's
  *                                       round, removal and fold-in steps, the team page) gets that action's checklist from the
@@ -47,6 +56,8 @@
  *   PreToolUse, Write, Edit, MultiEdit  The parity records early warning, always: an edit that adds a removal or simple-mode
  *                                       entry not recorded by parity.mjs, or a mode: "simple" line to the declaration, is denied
  *                                       with one line. The control is the check in parity.mjs, which refuses such an entry.
+ *                                       The capture source, always: an edit of a canvas folder's settings.json that adds
+ *                                       "captureFrom": "dev" is denied with one line (`captureFromGuard`).
  *                                       The local marker, always: an edit that adds canvas code (an import from the canvas folder,
  *                                       a pin helper, a canvas build setting, a marker written wrong) to an app file on a line
  *                                       without the design-canvas:local marker is denied with one line saying how to mark it
@@ -72,6 +83,10 @@
  *                                       The action checklists, when no guard above refused: an edit of a canvas file or the
  *                                       canvases list, a question map, or an option file gets that kind's checklist as context,
  *                                       once in a session and once more after each compaction (`checklistContext`).
+ *   PreToolUse, Bash, Write, Edit,      The hand-over of a part, before every other check: once `explore-map.mjs --seen` recorded
+ *   MultiEdit, Read, Agent, Task        a part's hand-over line, the session's next call is denied with that line to send, until
+ *                                       its own text holds it (`handOverGuard`). One stat when nothing is pending. For Read,
+ *                                       Agent and Task it is the only check before the call.
  *
  * It fails open, always. Anything that goes wrong (garbage on stdin, a typo in settings.json, git
  * missing, a file of the canvas that is missing or broken) ends in exit 0 with nothing on stdout. Exit code 2 is never used: in a
@@ -84,26 +99,194 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/* The skill's tool folder, and the project the event is about: `--project` (the hook entry passes the project the event came
-   from), else the git top of the working directory (`project-root.mjs`, loaded here inside a try so a missing file still fails
-   open). A project without a canvas folder is not one this hook serves. */
+/* ------------------------------------------------------------------ the event, and the project it is about */
+
+/*
+ * Two routes run this file. The plugin's own hook entries (`hooks/hooks.json`, with `--plugin`) apply in every session where the
+ * plugin is enabled, wherever it was started. The entries an install writes in a project's `.claude/settings.local.json` (with
+ * `--project`) apply only to a session started in that project. When both would run for one event, the plugin's call does nothing
+ * (`settingsHookRuns`), so every check runs once.
+ *
+ * The project is found from the tool call itself, so a session started in a parent folder still reaches the project it works in:
+ * the edited or read file's folder and the folders above it, or, for a shell command, its `--project` / `--target` values, the
+ * folders it changes into with `cd`, and its working folder; the first that holds a project's canvas folder decides
+ * (`projectOfCall`). Then `--project`, then `$CLAUDE_PROJECT_DIR` or its git top, then the working folder or its git top. String
+ * work and a few stat calls: this runs before every tool call in every project where the plugin is enabled.
+ */
 const TOOLS = path.dirname(fileURLToPath(import.meta.url));
-let where = null;
+/** The tag every hook entry an install writes ends with (`HOOK_TAG` in scripts/seams.mjs). */
+const SETTINGS_HOOK_TAG = "design-canvas hook";
+
+const isDirectory = (at) => {
+  try {
+    return statSync(at).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Does `dir` hold an installed project's canvas folder? Every install writes its settings.json. A copy of the skill has a folder of
+ * the same name and is never one.
+ */
+function holdsCanvas(dir) {
+  const canvas = path.join(dir, "design-canvas");
+  return existsSync(path.join(canvas, "settings.json")) && !existsSync(path.join(canvas, "SKILL.md"));
+}
+
+/** The nearest folder at or above `start` that holds a project's canvas folder, or null. */
+function canvasAbove(start) {
+  for (let dir = path.resolve(start); ; dir = path.dirname(dir)) {
+    if (holdsCanvas(dir)) return dir;
+    if (path.dirname(dir) === dir) return null;
+  }
+}
+
+/** The git top of `start`, found by its `.git` entry (a folder, or a linked worktree's file), or null. */
+function gitTopAbove(start) {
+  for (let dir = path.resolve(start); ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, ".git"))) return dir;
+    if (path.dirname(dir) === dir) return null;
+  }
+}
+
+/* A `cd` (or `pushd`) and its folder, or `--project` / `--target` and its value, in a shell command. */
+const COMMAND_PLACES = /(?:^|[\s;&|(])(?:(cd|pushd)\s+|(--project|--target)(?:=|\s+))("[^"]*"|'[^']*'|[^\s;&|()<>]+)/g;
+
+/** The folders a shell command names as its project, nearest first: `--project` and `--target` values, then each `cd`, the last first. */
+function commandPlaces(command, cwd) {
+  const named = [];
+  const changed = [];
+  let here = cwd;
+  for (const found of command.matchAll(COMMAND_PLACES)) {
+    let value = found[3].replace(/^(["'])([\s\S]*)\1$/, "$2");
+    if (value === "" || value === "-" || /[$`*?]/.test(value)) continue;
+    if (value === "~" || value.startsWith("~/")) value = path.join(homedir(), value.slice(1));
+    const at = path.resolve(here, value);
+    if (found[1]) {
+      here = at;
+      changed.push(at);
+    } else named.push(at);
+  }
+  return [...named, ...changed.reverse()];
+}
+
+/** The project the tool call itself is about, or null: see the note above. */
+function projectOfCall(input) {
+  const params = input?.tool_input ?? {};
+  const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : null;
+  const places = [];
+  if (input?.tool_name === "Bash" && typeof params.command === "string") {
+    places.push(...commandPlaces(params.command, cwd ?? process.cwd()));
+    if (cwd) places.push(cwd);
+  } else if (typeof params.file_path === "string" && params.file_path) {
+    places.push(path.dirname(path.resolve(cwd ?? process.cwd(), params.file_path)));
+  }
+  for (const place of places) {
+    const found = canvasAbove(place);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Does a hook entry's matcher take this tool? No matcher, an empty one or `*` takes every tool. */
+function matcherFits(matcher, tool) {
+  if (matcher === undefined || matcher === null || matcher === "" || matcher === "*") return true;
+  try {
+    return new RegExp(`^(?:${matcher})$`).test(tool);
+  } catch {
+    return matcher === tool;
+  }
+}
+
+/**
+ * Will an install's entry in the session's project settings run the hook for this event? Then the plugin's call stands aside. The
+ * entry runs it when its hook file exists and `$CLAUDE_PROJECT_DIR` or its git top holds a `design-canvas/` folder (`hookCommand`
+ * in scripts/seams.mjs); an older install's entry runs the copy in the project's canvas folder.
+ */
+function settingsHookRuns(input) {
+  const dir = process.env.CLAUDE_PROJECT_DIR;
+  const event = input?.hook_event_name;
+  const tool = input?.tool_name;
+  if (!dir || typeof event !== "string" || typeof tool !== "string") return false;
+  const top = gitTopAbove(dir);
+  if (!isDirectory(path.join(dir, "design-canvas")) && !(top && isDirectory(path.join(top, "design-canvas")))) return false;
+  for (const file of [path.join(dir, ".claude", "settings.local.json"), path.join(dir, ".claude", "settings.json")]) {
+    let hooks;
+    try {
+      hooks = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""))?.hooks;
+    } catch {
+      continue;
+    }
+    for (const entry of Array.isArray(hooks?.[event]) ? hooks[event] : []) {
+      if (!matcherFits(entry?.matcher, tool)) continue;
+      for (const hook of Array.isArray(entry?.hooks) ? entry.hooks : []) {
+        const command = typeof hook?.command === "string" ? hook.command : "";
+        if (command.includes(SETTINGS_HOOK_TAG)) {
+          const named = /f="((?:[^"\\]|\\.)*)"/.exec(command.replace(/'\\''/g, "'"))?.[1]?.replace(/\\(.)/g, "$1");
+          if (named && existsSync(named)) return true;
+        } else if (command.includes("design-canvas/hook.mjs") && existsSync(path.join(dir, "design-canvas", "hook.mjs"))) return true;
+      }
+    }
+  }
+  return false;
+}
+
+const realOr = (at) => {
+  try {
+    return realpathSync(at);
+  } catch {
+    return path.resolve(at);
+  }
+};
+
+/* The event, read once, before anything else. */
+let INPUT = null;
+try {
+  INPUT = JSON.parse(readFileSync(0, "utf8"));
+} catch {
+  INPUT = null;
+}
+if (!INPUT || typeof INPUT !== "object") process.exit(0);
+if (process.argv.includes("--plugin") && settingsHookRuns(INPUT)) process.exit(0);
+
+/** `--project <root>` from the arguments, or null. */
+const projectFlag = (() => {
+  const at = process.argv.indexOf("--project");
+  if (at >= 0) return process.argv[at + 1] ?? null;
+  return process.argv.find((one) => one.startsWith("--project="))?.slice("--project=".length) ?? null;
+})();
+
+const ROOT = (() => {
+  const found = projectOfCall(INPUT);
+  if (found) return realOr(found);
+  const fallbacks = projectFlag ? [path.resolve(projectFlag)] : [];
+  for (const start of [process.env.CLAUDE_PROJECT_DIR, process.cwd()]) {
+    if (!start) continue;
+    fallbacks.push(path.resolve(start));
+    const top = gitTopAbove(start);
+    if (top) fallbacks.push(top);
+  }
+  /* `--project` is taken as the entry names it; a folder found otherwise must hold a project's canvas, never a copy of the skill. */
+  const root = projectFlag ? fallbacks[0] : fallbacks.find(holdsCanvas);
+  return root && isDirectory(path.join(root, "design-canvas")) ? realOr(root) : null;
+})();
+if (!ROOT) process.exit(0);
+const CANVAS_DIR = path.join(ROOT, "design-canvas");
+/* Every module that asks which project it works on (`projectFrom` in project-root.mjs) gets the one found here. */
+process.argv = [...process.argv.slice(0, 2), ...process.argv.slice(2).filter((one, at, list) => one !== "--project" && !one.startsWith("--project=") && list[at - 1] !== "--project"), "--project", ROOT];
+
 /* How a printed line names a tool (`toolCommand` in project-root.mjs). */
 let toolCommand = (name) => `node ${path.join(TOOLS, name)}`;
 try {
-  const roots = await import("./project-root.mjs");
-  where = roots.projectFrom();
-  toolCommand = roots.toolCommand;
+  toolCommand = (await import("./project-root.mjs")).toolCommand;
 } catch {
-  where = null;
+  /* The plain form above. */
 }
-if (!where || !existsSync(where.canvasDir)) process.exit(0);
-const CANVAS_DIR = where.canvasDir;
-const ROOT = where.root;
 
 /* ------------------------------------------------------------------ the skill check */
 
@@ -384,6 +567,139 @@ async function skillGuard(input) {
   } catch {
     return null;
   }
+}
+
+/* ------------------------------------------------------------------ long runs */
+
+/*
+ * The skill's tools whose run can outlast one Bash call's time limit. The harness stops a call at that limit whether it runs in
+ * the foreground or with `run_in_background`, so these start detached from the call and are waited on with separate commands.
+ */
+const LONG_TOOL = /(?:^|[\s/'"=])(snap|round|capture-run|system-capture|explore-round)\.mjs(?=$|[\s'";&|)])/g;
+/* What may stand before the tool's path in its own simple command: assignments and wrappers, then node and its flags. Node's
+   flags that only read the file (a syntax check, the test runner) never run it. */
+const LAUNCH = /^\s*(?:(?:[A-Za-z_]\w*=\S*|nohup|exec|time|env|setsid|caffeinate(?:\s+-\w+)*|nice(?:\s+-n\s*-?\d+)?|timeout\s+\S+)\s+)*node(?:\s+(?!--check\b|-c\b|--test\b)-\S+)*\s+\S*$/;
+const QUICK_FLAG = /(?:^|\s)(?:--help|-h|help)(?=$|[\s'"])/;
+/* A quote that is the script argument of `sh -c` and its kin holds commands of its own; any other quote is one word. */
+const SHELL_SCRIPT_BEFORE = /\b(?:sh|bash|zsh|dash)\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*c[A-Za-z]*\s+$/;
+
+/**
+ * The first long tool a command runs attached to the Bash call, or null. Plain string work: the command is split into its jobs,
+ * nested through `( )`, `{ }` and `sh -c '...'`, and a tool counts as detached when the job holding it, at its own level or any
+ * level around it, ends in a lone `&`. A `--help` run is quick and passes.
+ */
+function attachedLongRun(command) {
+  if (typeof command !== "string" || !command.includes(".mjs")) return null;
+  const names = new Map();
+  for (const m of command.matchAll(LONG_TOOL)) names.set(m.index + m[0].length - m[1].length - ".mjs".length, m[1]);
+  if (names.size === 0) return null;
+
+  /* One pass: separators with the depth they sit at, and each tool mention with its depth and the start of its simple command. */
+  const tokens = [];
+  const found = [];
+  const stack = [];
+  let segStart = 0;
+  let opaque = null;
+  const n = command.length;
+  for (let i = 0; i < n; i++) {
+    if (names.has(i)) found.push({ name: names.get(i), at: i, depth: stack.length, segStart });
+    const c = command[i];
+    const next = command[i + 1];
+    if (opaque) {
+      if (c === "\\" && opaque === '"') i++;
+      else if (c === opaque) opaque = null;
+      continue;
+    }
+    const top = stack.at(-1);
+    if (c === "\\" && top?.quote !== "'") {
+      i++;
+      continue;
+    }
+    if (top?.quote === c) {
+      stack.pop();
+      segStart = top.segStart;
+      tokens.push({ at: i, type: "close", depth: stack.length });
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      if (SHELL_SCRIPT_BEFORE.test(command.slice(Math.max(segStart, i - 60), i))) {
+        tokens.push({ at: i, type: "open", depth: stack.length });
+        stack.push({ quote: c, segStart });
+        segStart = i + 1;
+      } else opaque = c;
+      continue;
+    }
+    if (c === "(" || (c === "{" && /^\s?$/.test(command[i - 1] ?? "") && /\s/.test(next ?? ""))) {
+      tokens.push({ at: i, type: "open", depth: stack.length });
+      stack.push({ group: c, segStart });
+      segStart = i + 1;
+      continue;
+    }
+    if ((c === ")" && top?.group === "(") || (c === "}" && top?.group === "{" && /[\s;]/.test(command[i - 1] ?? ""))) {
+      stack.pop();
+      segStart = top.segStart;
+      tokens.push({ at: i, type: "close", depth: stack.length });
+      continue;
+    }
+    if (c === ";" || c === "\n") {
+      tokens.push({ at: i, type: "sep", depth: stack.length });
+      segStart = i + 1;
+    } else if (c === "&") {
+      if (next === "&") {
+        tokens.push({ at: i, type: "chain", depth: stack.length });
+        segStart = i + 2;
+        i++;
+      } else if (next !== ">" && !/[<>|]/.test(command[i - 1] ?? "")) {
+        tokens.push({ at: i, type: "bg", depth: stack.length });
+        segStart = i + 1;
+      }
+    } else if (c === "|") {
+      tokens.push({ at: i, type: "chain", depth: stack.length });
+      if (next === "|" || next === "&") i++;
+      segStart = i + 1;
+    }
+  }
+
+  for (const one of found) {
+    if (!LAUNCH.test(command.slice(one.segStart, one.at))) continue;
+    const after = tokens.filter((token) => token.at > one.at);
+    const argsEnd = after.find((token) => token.depth <= one.depth && token.type !== "open")?.at ?? n;
+    if (QUICK_FLAG.test(command.slice(one.at, argsEnd))) continue;
+    let level = one.depth;
+    let ended = false;
+    let detached = false;
+    for (const token of after) {
+      if (token.type === "close" && token.depth < level) {
+        level = token.depth;
+        ended = false;
+        continue;
+      }
+      if (ended || token.depth !== level) continue;
+      if (token.type === "bg") {
+        detached = true;
+        break;
+      }
+      if (token.type === "sep") {
+        if (level === 0) break;
+        ended = true;
+      }
+    }
+    if (!detached) return one.name;
+  }
+  return null;
+}
+
+/** A long tool run attached to the Bash call is refused before it starts: a cut run loses its work and its time. */
+function longRunGuard(input) {
+  const name = attachedLongRun(input.tool_input?.command);
+  if (!name) return null;
+  const log = `design-canvas/rounds/${name}-<n>.log`;
+  const end = `${name.toUpperCase()} EXIT`;
+  return (
+    `design-canvas: refused. ${name}.mjs can run longer than one command's time limit, in the foreground and with run_in_background alike, and a run cut there is lost. ` +
+    `Start it detached with its output into a log under design-canvas/rounds/: nohup sh -c 'node <skill>/tool/${name}.mjs ... > ${log} 2>&1; echo "${end} $?" >> ${log}' > /dev/null 2>&1 & ` +
+    `Then wait for that log's ${end} line with a separate command (Monitor, or an until-loop under 10 minutes, repeated).`
+  );
 }
 
 /* ------------------------------------------------------------------ the overlay */
@@ -1029,6 +1345,43 @@ async function exploreShellGuard(input) {
   return oldShellGuard(input);
 }
 
+/* "captureFrom" set to "dev", as JSON, a script's assignment or a shell-quoted string writes it. */
+const CAPTURE_FROM_DEV = /captureFrom(?:\\?["'])?\]?\s*[:=]\s*\\?["']dev\\?["']/g;
+const devSettingCount = (text) => (String(text ?? "").match(CAPTURE_FROM_DEV) ?? []).length;
+const CAPTURE_FROM_REFUSED =
+  'design-canvas: refused, "captureFrom": "dev" is never set in design-canvas/settings.json by hand: the run photographs a production build it makes, ' +
+  "and snap itself switches to the dev server when the build fails. If a page works only on the dev server, run snap with --capture-from dev; otherwise leave it, the run builds the app";
+
+/**
+ * The capture source stays the run's call: an edit of a canvas folder's settings.json, or a shell command that writes one, adding
+ * "captureFrom": "dev" is refused with one line. Snap writes the setting itself (its own process, never a tool call): with
+ * `--capture-from dev`, and when the production build fails and the dev server answers. Any other edit of the file passes.
+ */
+async function captureFromGuard(input) {
+  try {
+    const params = input.tool_input ?? {};
+    const inCanvas = (file) => path.basename(file) === "settings.json" && path.basename(path.dirname(file)) === "design-canvas";
+    if (input.tool_name === "Bash") {
+      const command = String(params.command ?? "");
+      if (!command.includes("settings.json") || devSettingCount(command) === 0) return null;
+      const { shellWrites } = await import("./shell-writes.mjs");
+      const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : ROOT;
+      const writes = shellWrites(command, { cwd, isDir: isDirectory }).writes;
+      const hit = writes.some((one) => (one.path === null ? /design-canvas\/settings\.json/.test(command) : inCanvas(one.path)));
+      return hit ? CAPTURE_FROM_REFUSED : null;
+    }
+    if (!["Write", "Edit", "MultiEdit"].includes(input.tool_name) || typeof params.file_path !== "string") return null;
+    const full = path.resolve(typeof input.cwd === "string" && input.cwd ? input.cwd : ROOT, params.file_path);
+    if (!inCanvas(full)) return null;
+    const before = existsSync(full) ? readFileSync(full, "utf8") : "";
+    const after = afterEdit(input.tool_name, params, before);
+    if (typeof after !== "string") return null;
+    return devSettingCount(after) > devSettingCount(before) ? CAPTURE_FROM_REFUSED : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A canvas starts from the one command: a new canvas file (`project/canvases/<slug>.ts`) written by hand, reading nothing the
  * explorer or a question map generated, is refused where it is written. The preflight refuses one before its first capture too.
@@ -1094,7 +1447,7 @@ async function exploreEditGuard(input) {
     /* Both sides with their links resolved, so a temp folder reached through a link (macOS /var) is still inside the project. Only
        a file under the explorations is read further, so no other edit loads the project's adapter. */
     if (!realPath(full).startsWith(path.join(realPath(CANVAS_DIR), "project", "explore") + path.sep)) return null;
-    const { questionOfFile, lintOption, projectTypescript } = await import("./option-lint.mjs");
+    const { questionOfFile, projectTypescript, recordSaveProof, saveCheck } = await import("./option-lint.mjs");
     const option = await projectOption();
     const owner = questionOfFile(realPath(CANVAS_DIR), realPath(full), option);
     if (!owner) return null;
@@ -1123,8 +1476,13 @@ async function exploreEditGuard(input) {
       return `design-canvas: refused, the option file this edit leaves does not parse (${path.relative(ROOT, full)}:${broken[0].line}: ${broken[0].text}), and the option pages import it as soon as it is saved${oneEdit}`;
     }
     const { mustBeInScreen } = await import("./explore-map.mjs");
-    const result = lintOption({ ts, root: ROOT, file: full, text: after, question, words: "", shared: owner.shared, inScreen: mustBeInScreen(question) });
-    if (result.problems.length === 0) return null;
+    /* The save check: the option check and the font lines the look run raises, in about a second and with no browser. A pass
+       is recorded, so the builder's look run does not check this text again. */
+    const result = await saveCheck({ ts, root: ROOT, file: full, text: after, question, shared: owner.shared, inScreen: mustBeInScreen(question) });
+    if (result.problems.length === 0) {
+      if (!owner.shared) await recordSaveProof({ root: ROOT, canvasDir: CANVAS_DIR, slug: owner.slug, file: full, text: after, question }).catch(() => undefined);
+      return null;
+    }
     /* The check reads the whole file this edit leaves; a later edit cannot be seen from here, and the option registry imports the
        file as soon as it is saved, so a name and its import changed apart leave the option pages broken in between. */
     const split =
@@ -1167,32 +1525,6 @@ function commentsShellGuard(input) {
 }
 
 /**
- * The reviewer's go (explore-go.mjs): `explore-map.mjs --go` records that the reviewer answered the plan, so it runs only when the
- * transcript shows a message the person typed after the tool call that ran `--print` for that canvas. A tool's result, a skill's
- * load or the harness's own text is no answer. A transcript that cannot be read lets the command through: the tool still holds the
- * go to the plan that was shown.
- */
-async function goGuard(input) {
-  try {
-    const command = String(input.tool_input?.command ?? "");
-    const segment = command.split(/[;&|\n]+/).find((one) => /explore-map\.mjs\b/.test(one) && /(?:^|\s)--go(?=\s|$)/.test(one));
-    if (!segment) return null;
-    const slug = /(?:^|\s)--canvas(?:=|\s+)["']?([a-z0-9-]+)/.exec(segment)?.[1] ?? null;
-    const { answeredInFile } = await import("./explore-go.mjs");
-    const found = answeredInFile(input.transcript_path, slug);
-    if (!found) return null;
-    const { printed, answered } = found;
-    if (answered) return null;
-    const shown = slug ?? "<slug>";
-    return printed
-      ? `design-canvas: refused, the reviewer has not answered since the plan was shown (--print): end your turn with the directions in chat and wait for their answer. --go works once they have answered, also when their first message already said to go ahead`
-      : `design-canvas: refused, --go records the reviewer's answer to the plan, and this session has not shown the ${shown} plan yet: run ${toolCommand("explore-map.mjs")} --canvas ${shown} --print, show the directions in chat, end your turn and wait for the answer. --go works once they have answered`;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * The reviewer's answer that they have no references (explore-go.mjs): `explore-map.mjs --no-references` runs only when the
  * transcript shows a message the person typed after the tool call that ran `--ask-references` for that canvas, the same test as the
  * go. A transcript that cannot be read lets the command through: the tool still refuses it without the recorded question.
@@ -1212,6 +1544,43 @@ async function noReferencesGuard(input) {
       : `design-canvas: refused, ask first and wait: run ${toolCommand("explore-map.mjs")} --canvas ${shown} --ask-references, show the question in chat, end your turn and wait for the answer. --no-references records it only when they say they have none`;
   } catch {
     return null;
+  }
+}
+
+/* The record of the reviewer's yes to joining a canvas (`rounds/join-<canvas>.json`) is written only by explore-map.mjs. */
+const JOIN_RECORD = /(?:^|[\s"'=>\\/])rounds[\\/]join-[a-z0-9-]+\.json\b/;
+const joinRecordRefused = () =>
+  "design-canvas: refused, the record of the reviewer's yes to joining a canvas is written only by explore-map.mjs --ask-join and --join";
+function joinRecordEditGuard(input) {
+  const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
+  return typeof file === "string" && JOIN_RECORD.test(file) ? joinRecordRefused() : null;
+}
+function joinRecordShellGuard(input) {
+  const command = String(input.tool_input?.command ?? "");
+  return JOIN_RECORD.test(command) || JOIN_RECORD.test(command.replace(/["'\\]/g, "")) ? joinRecordRefused() : null;
+}
+
+/**
+ * The reviewer's yes to putting an exploration on an existing canvas (explore-map.mjs `joinProblems`): `explore-map.mjs --join`
+ * runs only when the transcript shows a message the person typed after the tool call that ran `--ask-join` for that canvas, the
+ * same test as `noReferencesGuard`. Unlike that guard, a transcript that cannot be read refuses: the yes must be seen.
+ */
+async function joinGuard(input) {
+  try {
+    const command = String(input.tool_input?.command ?? "");
+    const segment = command.split(/[;&|\n]+/).find((one) => /explore-map\.mjs\b/.test(one) && /(?:^|\s)--join(?=\s|$)/.test(one));
+    if (!segment) return null;
+    const slug = /(?:^|\s)--canvas(?:=|\s+)["']?([a-z0-9-]+)/.exec(segment)?.[1] ?? null;
+    const canvas = /(?:^|\s)--join\s+["']?([a-z0-9-]+)/.exec(segment)?.[1] ?? "<canvas>";
+    const { answeredInFile } = await import("./explore-go.mjs");
+    const found = answeredInFile(input.transcript_path, slug, "--ask-join");
+    if (found?.answered) return null;
+    const ask = `${toolCommand("explore-map.mjs")} --canvas ${slug ?? "<slug>"} --ask-join ${canvas}`;
+    return found?.printed
+      ? `design-canvas: refused, the reviewer has not answered since they were asked about the ${canvas} canvas (--ask-join): end your turn and wait. --join records only their yes`
+      : `design-canvas: refused, an existing canvas is joined only on the reviewer's yes: run ${ask}, show the question in chat, end your turn and wait. --join records only their yes`;
+  } catch {
+    return "design-canvas: refused, the reviewer's yes to joining an existing canvas could not be checked: the exploration keeps its own canvas";
   }
 }
 
@@ -1244,7 +1613,7 @@ const deny =(event, reason) => process.stdout.write(JSON.stringify({ hookSpecifi
 async function bash(input) {
   const event = input.hook_event_name === "PostToolUse" ? "PostToolUse" : "PreToolUse";
   const texts = [];
-  const refused = event === "PreToolUse" ? (await commentsShellGuard(input)) ?? (await parityGuard(input)) ?? (await exploreShellGuard(input)) ?? (await goGuard(input)) ?? (await noReferencesGuard(input)) ?? (await skillGuard(input)) ?? (await privacyShellGuard(input)) : null;
+  const refused = event === "PreToolUse" ? handOverGuard(input) ?? (await commentsShellGuard(input)) ?? (await parityGuard(input)) ?? (await captureFromGuard(input)) ?? (await exploreShellGuard(input)) ?? (await noReferencesGuard(input)) ?? joinRecordShellGuard(input) ?? (await joinGuard(input)) ?? (await skillGuard(input)) ?? (await privacyShellGuard(input)) ?? longRunGuard(input) : null;
   if (refused) return void deny(event, refused);
   const design = event === "PreToolUse" ? await designSkillGuard(input, await designShellFiles(input)) : null;
   if (design?.refuse) return void deny(event, design.refuse);
@@ -1494,17 +1863,123 @@ async function pictureOpened(input) {
   }
 }
 
+/* ------------------------------------------------------------------ the hand-over of a part */
+
+/**
+ * A part of an exploration built in parts that reached the canvas is told to the reviewer before the work goes on. `explore-map.mjs
+ * --seen` records the line it printed in `rounds/hand-over-pending.json` (`pendingHandOverFile` there), `{ [slug]: { line, part,
+ * of, at } }`. Before each tool call of the main session (a subagent's call has `agent_id` and is never held: its text does not
+ * reach the reviewer), the session's own text since `at` is searched for the line's start, "Part K of N is on the canvas". Found:
+ * the record is cleared and the call passes. Not found: the call is denied with the line to send.
+ *
+ * It never holds work for long: a transcript that cannot be read, a tail that does not reach back to `at`, a record older than an
+ * hour or one already refused HAND_OVER_REFUSALS times is cleared and the call passes. The first session that meets a record is
+ * written into it, so another session in the same project is not held. Nothing pending costs one stat.
+ */
+const HAND_OVER_FILE = path.join(CANVAS_DIR, "rounds", "hand-over-pending.json");
+const HAND_OVER_TAIL = 4 * 1024 * 1024;
+const HAND_OVER_REFUSALS = 3;
+const HAND_OVER_MAX_AGE = 60 * 60 * 1000;
+
+/** Text compared without case, markdown emphasis or repeated spaces. */
+const handOverWords = (text) => String(text).toLowerCase().replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+
+/**
+ * The main session's own texts in the transcript's last HAND_OVER_TAIL bytes, `{ texts: [{ at, text }], since }`, where `since` is
+ * the time of the first entry read (0 when the whole file was read). Null when the file cannot be read.
+ */
+function sessionTexts(file) {
+  if (typeof file !== "string" || file === "") return null;
+  let fd;
+  try {
+    const size = statSync(file).size;
+    const start = Math.max(0, size - HAND_OVER_TAIL);
+    fd = openSync(file, "r");
+    const buffer = Buffer.alloc(size - start);
+    readSync(fd, buffer, 0, buffer.length, start);
+    const lines = buffer.toString("utf8").split("\n");
+    if (start > 0) lines.shift();
+    const texts = [];
+    let since = start === 0 ? 0 : null;
+    for (const raw of lines) {
+      if (!raw.trim()) continue;
+      let entry;
+      try {
+        entry = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+      const at = Date.parse(entry?.timestamp ?? "");
+      if (since === null && Number.isFinite(at)) since = at;
+      if (entry?.type !== "assistant" || entry.isSidechain || !Array.isArray(entry.message?.content)) continue;
+      for (const item of entry.message.content) if (item?.type === "text" && typeof item.text === "string") texts.push({ at: Number.isFinite(at) ? at : Infinity, text: item.text });
+    }
+    return { texts, since: since ?? Infinity };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** PreToolUse: the denial that asks for a pending hand-over line, or null. Fails open. */
+function handOverGuard(input) {
+  try {
+    if (input.hook_event_name === "PostToolUse") return null;
+    try {
+      statSync(HAND_OVER_FILE);
+    } catch {
+      return null;
+    }
+    if (typeof input.agent_id === "string" && input.agent_id) return null;
+    let records = null;
+    try {
+      records = JSON.parse(readFileSync(HAND_OVER_FILE, "utf8"));
+    } catch {
+      records = null;
+    }
+    if (!records || typeof records !== "object" || Array.isArray(records)) records = {};
+    const session = typeof input.session_id === "string" && input.session_id ? input.session_id : typeof input.transcript_path === "string" ? input.transcript_path : null;
+    const now = Date.now();
+    let read;
+    let refusal = null;
+    const kept = {};
+    for (const [slug, record] of Object.entries(records)) {
+      const at = Date.parse(record?.at ?? "");
+      if (typeof record?.line !== "string" || !Number.isSafeInteger(record.part) || !Number.isSafeInteger(record.of) || !Number.isFinite(at) || now - at > HAND_OVER_MAX_AGE) continue;
+      if (record.session && session && record.session !== session) {
+        kept[slug] = record;
+        continue;
+      }
+      read ??= sessionTexts(input.transcript_path);
+      if (!read || read.since > at) continue;
+      const start = handOverWords(`Part ${record.part} of ${record.of} is on the canvas`);
+      if (read.texts.some((one) => one.at >= at && handOverWords(one.text).includes(start))) continue;
+      const refused = (Number.isSafeInteger(record.refused) ? record.refused : 0) + 1;
+      if (refused > HAND_OVER_REFUSALS) continue;
+      kept[slug] = { ...record, session: record.session ?? session, refused };
+      refusal ??= record.line;
+    }
+    if (Object.keys(kept).length === 0) rmSync(HAND_OVER_FILE, { force: true });
+    else writeFileSync(HAND_OVER_FILE, `${JSON.stringify(kept, null, 2)}\n`);
+    return refusal ? `The reviewer has not been told this part is on the canvas. Send this as your message now, word for word, then continue in the same turn: "${refusal}"` : null;
+  } catch {
+    return null;
+  }
+}
+
 /* ------------------------------------------------------------------ the dispatch */
 
 async function run() {
-  let input;
-  try {
-    input = JSON.parse(readFileSync(0, "utf8"));
-  } catch {
-    return;
-  }
+  const input = INPUT;
   const tool = input?.tool_name;
   if (tool === "Bash") return bash(input);
+  /* Before a Read or a subagent's start, the pending hand-over alone; after a Read, the picture it opened. */
+  if ((tool === "Read" || tool === "Agent" || tool === "Task") && input.hook_event_name !== "PostToolUse") {
+    const refused = handOverGuard(input);
+    if (refused) deny("PreToolUse", refused);
+    return;
+  }
   if (tool === "Read") return pictureOpened(input);
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit") {
     /* After an edit, the overlay alone: it prints nothing. Before one, the early refusals. */
@@ -1517,7 +1992,7 @@ async function run() {
       }
       return;
     }
-    const refused = commentsEditGuard(input) ?? (await parityGuard(input)) ?? (await markerGuard(input)) ?? (await pinReadGuard(input)) ?? canvasFileGuard(input) ?? explorerFlowsGuard(input) ?? (await exploreEditGuard(input)) ?? (await privacyEditGuard(input));
+    const refused = handOverGuard(input) ?? commentsEditGuard(input) ?? joinRecordEditGuard(input) ?? (await parityGuard(input)) ?? (await captureFromGuard(input)) ?? (await markerGuard(input)) ?? (await pinReadGuard(input)) ?? canvasFileGuard(input) ?? explorerFlowsGuard(input) ?? (await exploreEditGuard(input)) ?? (await privacyEditGuard(input));
     if (refused) return void deny("PreToolUse", refused);
     const design = await designSkillGuard(input, typeof input.tool_input?.file_path === "string" ? [input.tool_input.file_path] : []);
     if (design?.refuse) return void deny("PreToolUse", design.refuse);

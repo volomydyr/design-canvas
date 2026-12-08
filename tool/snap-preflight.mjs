@@ -15,26 +15,42 @@
  *      capture build's type folders in tsconfig.json, without which the build changes a team file.
  *   3. Each hand-written `answer` in the canvases this run writes, against the fields its GraphQL operation asks for
  *      (`answerFieldProblems`), and each rule whose name has no "/" and is no operation in the source (`addressHints`, a note).
+ *   4. With a saved session set (`storageState`) and `signIn` given: the first page the explorer would open, loaded once at
+ *      `appUrl` in a browser set up as the explorer's (the saved session, the write guard and its `allowWrites`), and judged by the
+ *      explorer's own signed-out test (`signedOutLine` in browser-guards.mjs). Signed out is a problem worded as the explorer
+ *      words it, so a run never spends minutes on the Design System and every page before saying so. A session check the guard
+ *      held keeps the page watched for the sign-in page up to `SESSION_WAIT_MS` (an app may retry it first); a page still waiting
+ *      on it then gets the same advice (`heldStillLine`). No session set, no `appUrl`,
+ *      a phone app on its device, or a run whose pages are all sign-in or sign-out pages: nothing is loaded (`signInCheckRoute`).
  *
- * Nothing here writes to the project, builds, or opens a browser; reading the declaration bundles it in memory, as every tool
- * does. The install step itself (check-install, then the installer) still runs after these checks and stays the authority on
+ * Nothing here writes to the project or builds; reading the declaration bundles it in memory, as every tool does, and the one
+ * browser (check 4) runs in a child process of its own, so a write guard that stops it never stops the run before every problem
+ * is listed. The install step itself (check-install, then the installer) still runs after these checks and stays the authority on
  * everything else it checks.
  *
  * DELETE WITH: the design-canvas/ folder.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { baselineFileOf, checkAppHealth, stopClause } from "./app-health.mjs";
+import { unreachable } from "./app-reachable.mjs";
+import { closeBrowser, FIRST_PAGE_QUIET_MS, guardCrashes, heldAdvice, heldRequestOf, heldWrites, launchBrowser, onSignInRoute, openContext, requireStorageState, sessionSuspect, SETUP_EXIT, signedOutLine, signInCommand } from "./browser-guards.mjs";
+import { spawnCollected } from "./browser-lifecycle.mjs";
 import { declarationFor, loadDeclarations, slugsOf } from "./declarations.mjs";
 import { devCommand, productionLine, serverMode as askServerMode } from "./dev-server.mjs";
 import { project } from "./dump-screens.mjs";
+import { QUIET_CAP_MS, trackRequests } from "./network.mjs";
+import { desktopViewport, pageBrowser } from "./page-engine.mjs";
 import { addressHints, answerFieldProblems } from "./preflight-rules.mjs";
 import { webStackOf } from "./production-app.mjs";
+import { loadSettings } from "./project-settings.mjs";
 import { nativeApp, SKILL_DIR } from "./project-root.mjs";
 import { appDir } from "../scripts/ignore-rules.mjs";
 import { declaresState, installPlanOf } from "../scripts/in-project.mjs";
 import { buildDirInExport, CANVAS_TYPES, KEPT_NAMES_LINE, KEPT_NAMES_SET, LOCAL_MARK, nextMajor, withBuildDir, withCanvasTypes, withKeptNames, withPin } from "../scripts/seams.mjs";
+import { sampleProblems } from "./sample.mjs";
 
 const NEXT_CONFIGS = ["next.config.mjs", "next.config.js", "next.config.ts", "next.config.cjs"];
 const LAYOUTS = ["tsx", "jsx", "js", "ts"].map((ext) => `layout.${ext}`);
@@ -218,12 +234,194 @@ async function servedCanvases(canvasDir) {
   return { canvases };
 }
 
+/* ------------------------------------------------------------------ 4. signed in */
+
+/** The flag that runs this file as the sign-in check's child process. */
+export const SIGN_IN_CHECK_FLAG = "--sign-in-check";
+/** The name the child's own lines start with. */
+const SIGN_IN_WHO = "sign-in check";
+/** What starts the child's one result line on its output, followed by its JSON. */
+const SIGN_IN_RESULT = "sign-in check result: ";
+/** A sign-out page: the explorer never opens one, since opening it ends the session. */
+const SIGN_OUT_PAGE = /(?:^|\/)(?:log-?out|sign-?out|log-?off|sign-?off)(?:\/|$)/i;
+/** How long the first page may take to load: a dev server compiles it on this first visit, as the explorer allows it (60 s). */
+const SIGN_IN_LOAD_MS = 60_000;
+/** How long the page's own files may keep loading before its data is watched (a dev server compiles them on this first visit). */
+const SIGN_IN_FILES_MS = 10_000;
+/**
+ * How long a page whose session check the write guard held may take to go to the sign-in page: an app's data library retries a
+ * failed check with growing pauses (about 1, 2 and 4 s) before it gives up and sends the visitor on.
+ */
+export const SESSION_WAIT_MS = 20_000;
+/** The child's ceiling, past every wait above: it says it ran out of time and the run goes on. */
+const SIGN_IN_CAP_MS = 120_000;
+
+/**
+ * The page the sign-in check loads: the first of `routes` (the run's pages as named, or the explorer's start page "/" when none
+ * are) that is neither a sign-in page (`onSignInRoute`, with the project's `loginRoute`) nor a sign-out page, since the explorer
+ * opens neither with a session set. Null when every page is one of those: nothing to check.
+ */
+export function signInCheckRoute(routes, { loginRoute = null } = {}) {
+  const list = (routes ?? []).map((one) => String(one).trim()).filter(Boolean);
+  return (
+    (list.length > 0 ? list : ["/"]).find((route) => {
+      try {
+        return !SIGN_OUT_PAGE.test(new URL(route, "http://localhost").pathname) && !onSignInRoute(new URL(route, "http://localhost").href, loginRoute);
+      } catch {
+        return false;
+      }
+    }) ?? null
+  );
+}
+
+/**
+ * Whether this run's app keeps its saved session, judged on one page before anything else opens: `{ problem }` when the explorer
+ * would find it signed out (its own line), `{ note }` when the check could not tell, neither when signed in or nothing was checked;
+ * `waitedMs` beside them is how long the page itself took to judge.
+ * `routes` are the run's pages (`signInCheckRoute`). Nothing is loaded without a saved session, without `appUrl`, for a phone app
+ * on its device, or when nothing answers at `appUrl` (the run's own checks name a dead address).
+ */
+export async function signInCheck({ root, canvasDir, settings, plan = null, routes = null }) {
+  const appUrl = typeof settings?.appUrl === "string" ? settings.appUrl.replace(/\/+$/, "") : null;
+  if (!appUrl || !settings?.storageState) return {};
+  if ((plan?.kind === "device" && !plan.browserExplorer) || (!plan && nativeApp(root))) return {};
+  const route = signInCheckRoute(routes, { loginRoute: settings.loginRoute ?? null });
+  if (!route) return {};
+  if (await unreachable(appUrl, { timeoutMs: 2_000 })) return {};
+  const { status, output } = await spawnCollected(process.execPath, [fileURLToPath(import.meta.url), SIGN_IN_CHECK_FLAG, "--root", root, "--canvas-dir", canvasDir, "--route", route], {
+    cwd: root,
+    tee: false,
+  });
+  const lines = String(output ?? "").split("\n");
+  const result = lines.find((line) => line.startsWith(SIGN_IN_RESULT));
+  if (result) {
+    let read = null;
+    try {
+      read = JSON.parse(result.slice(SIGN_IN_RESULT.length));
+    } catch {
+      read = null;
+    }
+    /* `waitedMs`: from asking for the page to the verdict, the browser's start left out. */
+    const waited = Number.isFinite(read?.waitedMs) ? { waitedMs: read.waitedMs } : {};
+    if (read?.line) return { problem: read.line, ...waited };
+    if (read?.error) return { note: `the sign-in check could not load ${route} (${read.error}), so whether the saved session still signs the app in is left to the explorer` };
+    return waited;
+  }
+  /* The child stopped the way the explorer stops at its start (`die`: a blocked session refresh, a session file that is missing or
+     not a session, a browser that cannot start): its own line, without the write guard's tallies printed beside it. */
+  const own = lines
+    .filter((line) => line.startsWith(`${SIGN_IN_WHO}: `))
+    .map((line) => line.slice(SIGN_IN_WHO.length + 2))
+    .filter((line) => !/^write guard(?: blocked|:)|^refused a request|^\d+ request\(s\) to other hosts/.test(line));
+  if (status === SETUP_EXIT && own.length > 0) return { problem: own.at(-1) };
+  return { note: `the sign-in check stopped before it could tell (exit ${status}${own.length > 0 ? `: ${own.at(-1)}` : ""}), so whether the saved session still signs the app in is left to the explorer` };
+}
+
+/**
+ * The child: one page at `--route` on the app at `appUrl`, opened as the explorer opens a page (its settings read through
+ * `loadSettings`, which gives the write guard its `allowWrites`; its browser; a context with the saved session and the guard;
+ * the capture's mark), then judged by `signedOutLine` with the requests the guard held. Prints one result line, or stops as the
+ * explorer would at its start (`die`).
+ */
+async function signInCheckChild(argv) {
+  const valueOf = (name) => {
+    const at = argv.indexOf(`--${name}`);
+    return at === -1 ? null : argv[at + 1];
+  };
+  const root = valueOf("root");
+  const canvasDir = valueOf("canvas-dir");
+  const route = valueOf("route");
+  const say = (result) => console.log(`${SIGN_IN_RESULT}${JSON.stringify(result)}`);
+  setTimeout(() => {
+    say({ error: `no answer in ${SIGN_IN_CAP_MS / 1000} s` });
+    process.exit(0);
+  }, SIGN_IN_CAP_MS).unref();
+  const settings = loadSettings(canvasDir, SIGN_IN_WHO);
+  const appUrl = settings.appUrl.replace(/\/+$/, "");
+  const storageState = settings.storageState ?? undefined;
+  const loginRoute = settings.loginRoute ?? null;
+  requireStorageState(SIGN_IN_WHO, storageState, appUrl);
+  guardCrashes({ who: SIGN_IN_WHO, storageState });
+  const browser = await launchBrowser(await pageBrowser(root, settings), { who: SIGN_IN_WHO, channel: settings.browserChannel, storageState, cameraFeed: settings.cameraFeed });
+  try {
+    const { w, h } = desktopViewport(root);
+    const context = await openContext(browser, { viewport: { width: w, height: h } }, { who: SIGN_IN_WHO, storageState, origin: appUrl });
+    await context.addInitScript(() => {
+      window.__designCanvasCapture = true;
+    });
+    const page = await context.newPage();
+    const requests = trackRequests(page);
+    const requested = new URL(route, `${appUrl}/`).href;
+    const asked = Date.now();
+    try {
+      await page.goto(requested, { waitUntil: "domcontentloaded", timeout: SIGN_IN_LOAD_MS });
+    } catch (error) {
+      say({ error: String(error?.message ?? error).split("\n")[0] });
+      return;
+    }
+    const onSignIn = () => onSignInRoute(page.url(), loginRoute);
+    /* A held request whose name or body says it checks the session (`sessionSuspect` with its word): one held only because it
+       writes (an analytics beacon) says nothing about the session. */
+    const sessionHeld = () => {
+      const suspect = sessionSuspect(heldWrites());
+      return suspect?.word ? suspect : null;
+    };
+    /* The load, the page's own files (so the app has started), then its data until nothing new is asked for: an app that checks its
+       session from client code sends the visitor on only after that check, as the first page of a capture is watched
+       (`checkLoginRedirect`). A session check the guard held keeps the wait going for the sign-in page (`SESSION_WAIT_MS`), since
+       the app may retry it before it gives up. A sign-in page ends every wait at once, then a short quiet counts what was held. */
+    await Promise.race([page.waitForLoadState("load", { timeout: 6_000 }).catch(() => undefined), until(onSignIn)]);
+    if (!onSignIn()) await Promise.race([page.waitForLoadState("networkidle", { timeout: SIGN_IN_FILES_MS }).catch(() => undefined), until(onSignIn)]);
+    if (!onSignIn()) await Promise.race([requests.quiet({ quietMs: FIRST_PAGE_QUIET_MS, capMs: QUIET_CAP_MS }).catch(() => undefined), until(onSignIn)]);
+    if (!onSignIn() && sessionHeld()) await Promise.race([until(onSignIn), new Promise((resolve) => setTimeout(resolve, SESSION_WAIT_MS))]);
+    if (onSignIn()) await requests.quiet({ quietMs: 300, capMs: 2_000 }).catch(() => undefined);
+    const pathOf = (address) => {
+      const url = new URL(address);
+      return url.pathname.replace(/\/+$/, "") || "/";
+    };
+    const landed = pathOf(page.url());
+    const stayed = landed === pathOf(requested);
+    const visits = [{ route, redirect: stayed ? null : landed, states: stayed ? 1 : 0 }];
+    const line = signedOutLine({ visits, storageState, appUrl, loginRoute, root });
+    /* Still on the page after the wait, with its session check held: the explorer's pages end signed out all the same, so the
+       same advice, naming the request and the setting that lets it through. */
+    const suspect = !line && stayed ? sessionHeld() : null;
+    say({ line: line ?? (suspect ? heldStillLine({ route, suspect, storageState, appUrl, loginRoute, root }) : null), landed, waitedMs: Date.now() - asked });
+  } finally {
+    await closeBrowser(browser);
+  }
+}
+
+/**
+ * The line for a page that stayed where it was while the write guard held its session check: worded as `signedOutLine` words a
+ * page sent to the sign-in page, with the same advice (`heldAdvice`).
+ */
+export function heldStillLine({ route, suspect, storageState, appUrl, loginRoute = null, root = null, waitedMs = SESSION_WAIT_MS }) {
+  const file = root && path.isAbsolute(storageState) ? path.relative(root, storageState) || storageState : storageState;
+  const refresh = signInCommand({ file, url: loginRoute ? new URL(loginRoute, `${appUrl}/`).href : appUrl });
+  const to = loginRoute ?? "the sign-in page";
+  return (
+    `signed out: ${route} was still waiting on its session check after ${Math.round(waitedMs / 1000)} s although a saved session is set (${file}), and the write guard held ` +
+    `${heldRequestOf(suspect.label).shown} (x${suspect.count}) while it loaded: an app that confirms its session with it treats the visitor as signed out. ` +
+    heldAdvice(suspect, { file, refresh, to })
+  );
+}
+
+/** Resolves once `test()` holds, looked at every quarter second; never rejects. */
+const until = (test) =>
+  new Promise((resolve) => {
+    const look = () => (test() ? resolve(true) : setTimeout(look, 250).unref());
+    look();
+  });
+
 /* ------------------------------------------------------------------ all of it */
 
 /**
  * The start-of-run checks: `{ problems, notes }`. `settings` is design-canvas/settings.json as read (`appUrl`), `plan` the run plan
  * (`runPlan` in snap.mjs: `kind` "device" photographs a phone app), `slugs` the canvases this run writes (every declared canvas
  * when left out; one not declared yet has nothing to check). `serverMode` and `checkMemory` replace the live probes in tests.
+ * `signIn`: `{ routes }`, the run's pages as the explorer will be given them (null for its start page), to check the saved session
+ * on the first of them (`signInCheck`); left out, nothing is loaded.
  */
 /* ------------------------------------------------------------------ files in design-canvas/project/ that are not the adapter's */
 
@@ -281,15 +479,19 @@ export function strayProjectFiles(projectDir, planned = []) {
   return lines;
 }
 
-export async function startChecks({ root, canvasDir = path.join(root, "design-canvas"), settings = {}, plan = null, slugs = null, serverMode = askServerMode, checkMemory = null, health = {} }) {
+export async function startChecks({ root, canvasDir = path.join(root, "design-canvas"), settings = {}, plan = null, slugs = null, serverMode = askServerMode, checkMemory = null, health = {}, signIn = null }) {
   /* The project's memory settings, as `loadSettings` hands them to every other check: the server limit it names, and the fresh
      sizes this machine's servers reached, kept in the rounds folder. */
   const memory =
     checkMemory ??
     ((args) => checkAppHealth({ ...args, serverLimitGb: settings?.memory?.serverLimitGb ?? null, baselineFile: baselineFileOf(canvasDir), ...health }));
-  const [server, declared] = await Promise.all([serverChecks({ root, settings, plan, serverMode, checkMemory: memory }), servedCanvases(canvasDir)]);
-  const problems = [...server.problems];
-  const notes = [...server.notes];
+  const [server, declared, session] = await Promise.all([
+    serverChecks({ root, settings, plan, serverMode, checkMemory: memory }),
+    servedCanvases(canvasDir),
+    signIn ? signInCheck({ root, canvasDir, settings, plan, routes: signIn.routes ?? null }) : {},
+  ]);
+  const problems = [...server.problems, ...(session.problem ? [session.problem] : [])];
+  const notes = [...server.notes, ...(session.note ? [session.note] : [])];
 
   /* The install's lines: the state pin is wanted once any canvas declares a state, as the installer judges it (`appNeeds`). */
   let planLines = null;
@@ -307,6 +509,8 @@ export async function startChecks({ root, canvasDir = path.join(root, "design-ca
   problems.push(...install.problems);
   /* A file of the project's own in design-canvas/project/ that the install check refuses: said now, with every other blocker. */
   problems.push(...strayProjectFiles(path.join(canvasDir, "project"), plannedProject));
+  /* A planted sample in design-canvas/seeds/ is the one sample.mjs built for the app's current data shape, or the reviewer's own. */
+  problems.push(...sampleProblems(root, settings));
   notes.push(...install.notes);
 
   if (declared.error) notes.push(`the declaration could not be read, so no answer was checked against its operation: ${declared.error}`);
@@ -319,3 +523,6 @@ export async function startChecks({ root, canvasDir = path.join(root, "design-ca
   }
   return { problems, notes };
 }
+
+/* Run as the sign-in check's child (`signInCheck`). */
+if (process.argv.includes(SIGN_IN_CHECK_FLAG) && process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) await signInCheckChild(process.argv.slice(2));

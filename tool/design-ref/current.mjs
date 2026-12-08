@@ -185,6 +185,478 @@ const homePage = async (page, settle, { count, theme }) => {
   await settle();
 };
 
+/* ---------- Cover states: parts the sample alone never reaches, each served to its own states only ---------- */
+
+const COVER_SAMPLE = path.join(HERE, "cover-sample");
+const coverPicture = (name) => readFileSync(path.join(COVER_SAMPLE, name));
+const THEMES = ["dark", "light"];
+
+/** The canvas drawn in `theme` from here on: the choice the Settings menu keeps, read as the page loads. */
+const inTheme = async (page, settle, theme) => {
+  await page.evaluate((theme) => localStorage.setItem("design-canvas:theme", theme), theme);
+  await page.reload();
+  await page.waitForSelector("[data-canvas-toolbar]");
+  await page.waitForFunction((theme) => document.querySelector("[data-canvas-theme]")?.getAttribute("data-canvas-theme") === theme, theme);
+  await settle();
+};
+
+/**
+ * Marks what a part covers, so the design test holds every element under it and every pixel inside their boxes to the lock
+ * (`comparePart`). The mark is put on in the harness, in the part's own states only: in the canvas's code it would take the same
+ * elements out of the reference's whole-picture check in every other state. Fails when nothing matches, so a part never locks empty.
+ */
+const markPart = async (page, part, selectors) => {
+  const count = await page.evaluate(
+    ([part, selectors]) => {
+      let found = 0;
+      for (const selector of selectors)
+        for (const el of document.querySelectorAll(selector)) {
+          el.setAttribute("data-canvas-new", part);
+          found += 1;
+        }
+      return found;
+    },
+    [part, selectors],
+  );
+  if (count === 0) throw new Error(`${part}: nothing on the page matches ${selectors.join(", ")}`);
+};
+
+/**
+ * Keeps a press's one confirmation on screen: Sent holds for `SENT_MS` (1500) and Prompt Copied for `COPIED_MS` (2000) in
+ * core/canvas-handoff.tsx, shorter than a picture takes. Timers of exactly those lengths set from here on never fire.
+ */
+const HELD_CONFIRMATIONS = [1500, 2000];
+const holdConfirmations = (page) =>
+  page.evaluate((held) => {
+    /* The main part's width at the press, which the confirmation keeps. */
+    window.__pressedWidth = document.querySelector("[data-canvas-toolbar] [data-canvas-handoff-send]")?.getBoundingClientRect().width ?? null;
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = (fn, ms, ...rest) => (held.includes(ms) ? 0 : real(fn, ms, ...rest));
+  }, HELD_CONFIRMATIONS);
+
+/**
+ * Draws the Send button afresh: right after a press Chrome can keep a raster tile of its arrow from the pressed look, a few edge
+ * pixels that differ from run to run. Taken out of the page for two frames and put back, it is rastered anew; nothing else changes.
+ */
+const rasterSendAfresh = (page) =>
+  page.evaluate(async () => {
+    const frame = () => new Promise((done) => requestAnimationFrame(() => done()));
+    const pill = document.querySelector("[data-canvas-toolbar] [data-canvas-handoff]");
+    pill.style.display = "none";
+    await frame();
+    await frame();
+    pill.style.display = "";
+    await frame();
+    await frame();
+  });
+
+/* What the Send button and its menu cover. */
+const SEND_PARTS = ["[data-canvas-handoff]", "[data-canvas-send-menu]"];
+
+/**
+ * The Send button's main part and what it holds: a confirmation keeps the width the press held, and its words fill it up to a
+ * few pixels of slack (`send-fill` in compare.mjs).
+ */
+const sendFacts = (page) =>
+  page.evaluate(() => {
+    const main = document.querySelector("[data-canvas-toolbar] [data-canvas-handoff-send]");
+    const box = main.getBoundingClientRect();
+    const parts = [...main.children].filter((el) => !el.classList.contains("sr-only")).map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+    const style = getComputedStyle(main);
+    return {
+      rule: "send-fill",
+      words: main.textContent,
+      pressedWidth: window.__pressedWidth ?? null,
+      left: box.left,
+      right: box.right,
+      width: box.width,
+      contentLeft: Math.min(...parts.map((r) => r.left)),
+      contentRight: Math.max(...parts.map((r) => r.right)),
+      paddingLeft: Number.parseFloat(style.paddingLeft),
+      paddingRight: Number.parseFloat(style.paddingRight),
+    };
+  });
+
+/**
+ * An agent listening on the canvas: the status poll says so, and a Send is answered as taken, without reaching the server's
+ * record (so the sample's comments stay as they are for the next state).
+ */
+const withListening = async (page) => {
+  await page.route(/\/api\/design-canvas\/agent\?/, (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify({ working: false, listening: true }) }),
+  );
+  await page.route(/\/api\/design-canvas\/comments\?/, async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST" || !/"handoff":true/.test(request.postData() ?? "")) return route.fallback();
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, listening: true }) });
+  });
+};
+
+/**
+ * The sample's exploration with what a round writes and the sample never has: each option a journey of three frames (the option
+ * and two later steps, `under` it), and two reference pictures above each option, one at the frames' pixel size and one at
+ * twice it, so the row of pictures is wider than the option's first frame and the width cap applies. The steps reuse the
+ * sample's own pictures of the screens they stand for.
+ */
+const REFERENCES = [
+  { file: "references/items/board.png", picture: "reference-board.png", w: 1440, h: 900, of: "Other product, boards" },
+  { file: "references/items/board-dense.png", picture: "reference-board-dense.png", w: 2880, h: 1800, of: "Other product, the boards view on a dense screen with every column shown" },
+];
+const STEPS = {
+  "list-cards": [
+    { id: "list-cards-item", label: "Cards: item", note: "An item opened from a card", route: "/items/1", picture: "item-detail" },
+    { id: "list-cards-edit", label: "Cards: edit", note: "Editing it from the card", route: "/items/1/edit", picture: "item-edit" },
+  ],
+  "list-compact": [
+    { id: "list-compact-item", label: "Compact rows: item", note: "An item opened from a row", route: "/items/1", picture: "item-detail" },
+    { id: "list-compact-edit", label: "Compact rows: edit", note: "Editing it from the row", route: "/items/1/edit", picture: "item-edit" },
+  ],
+};
+/**
+ * Each option's three frames (with their captions) and its reference pictures (with their names and the room above them), in
+ * page pixels, for the `references-row` rule in compare.mjs: the pictures as tall as the frames, starting where the option's first
+ * frame starts, spaced and captioned as the frames are, and the option's later frames at the frame gap, never pushed right by the
+ * pictures above.
+ */
+const referenceFacts = (page) =>
+  page.evaluate((steps) => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    };
+    const frame = (id) => {
+      const figure = document.querySelector(`[data-canvas-screen="${id}"]`);
+      return { ...box(figure), caption: box(figure.querySelector("figcaption")) };
+    };
+    return {
+      rule: "references-row",
+      options: Object.entries(steps).map(([id, after]) => ({
+        id,
+        frames: [id, ...after.map((step) => step.id)].map(frame),
+        references: [...document.querySelectorAll(`[data-canvas-references="${id}"] img`)].map((img) => ({
+          ...box(img),
+          name: box(img.previousElementSibling.firstElementChild),
+        })),
+      })),
+    };
+  }, STEPS);
+/**
+ * The exploration drawn by option: a second question shares the first one's two options, so each option is a section whose row
+ * holds its frame from each question, and every frame has the two reference pictures above it.
+ */
+const BY_OPTION = [
+  { id: "item-page", surface: "Item page", title: "How an item reads", note: "The item page in each list's style", round: 1, original: "item-detail" },
+  {
+    "list-cards": { id: "item-cards", label: "Cards", note: "The item as a large card", route: "/items/1", redesigns: "item-detail", picture: "item-detail" },
+    "list-compact": { id: "item-compact", label: "Compact rows", note: "The item as dense rows", route: "/items/1", redesigns: "item-detail", picture: "item-detail" },
+  },
+];
+/**
+ * Each option's row in the by-option drawing: its frame from each question and every frame's reference pictures, in page pixels,
+ * for the `by-option-row` rule in compare.mjs.
+ */
+const byOptionFacts = (page) =>
+  page.evaluate((rows) => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    };
+    return {
+      rule: "by-option-row",
+      options: rows.map((ids) => ({
+        id: ids[0],
+        frames: ids.map((id) => ({ ...box(document.querySelector(`[data-canvas-screen="${id}"]`)), references: [...document.querySelectorAll(`[data-canvas-references="${id}"] img`)].map(box) })),
+      })),
+    };
+  }, Object.entries(BY_OPTION[1]).map(([id, one]) => [id, one.id]));
+const STEP_PICTURE = Object.fromEntries([...Object.values(STEPS).flat(), ...Object.values(BY_OPTION[1])].map((step) => [step.id, step.picture]));
+const REFERENCE_PICTURE = Object.fromEntries(REFERENCES.map((one) => [one.file, one.picture]));
+
+/** The page's inline data with the sample's declaration changed by `change`, and the declaration poll answered "unchanged". */
+const withDeclaration = async (page, change) => {
+  await page.route(
+    (url) => url.pathname === "/design-canvas/sample",
+    async (route) => {
+      const response = await route.fetch();
+      const html = await response.text();
+      const boot = JSON.parse(html.match(BOOT)[2]);
+      const canvases = { ...boot.canvases, sample: change(structuredClone(boot.canvases.sample)) };
+      const body = html.replace(BOOT, (_, open, __, close) => `${open}${inline({ ...boot, canvases })}${close}`);
+      await route.fulfill({ response, body });
+    },
+  );
+  await page.route(/\/api\/design-canvas\/declaration(\?|$)/, (route) => route.fulfill({ status: 204 }));
+};
+
+const withReferences = async (page, { byOption = false } = {}) => {
+  const references = REFERENCES.map(({ picture, ...one }) => one);
+  await withDeclaration(page, (sample) => {
+    const exploration = sample.explorations[0];
+    if (byOption) {
+      const [question, screens] = BY_OPTION;
+      const option = (screen) => ({ id: screen.id, label: screen.label });
+      exploration.screens = exploration.screens.map((screen) => ({ ...screen, references, byOption: option(screen) }));
+      sample.explorations.push({
+        ...question,
+        screens: exploration.screens.map((screen) => {
+          const { picture, ...one } = screens[screen.id];
+          return { ...one, state: screen.state, source: screen.source, references, byOption: option(screen) };
+        }),
+      });
+      return sample;
+    }
+    exploration.screens = exploration.screens.flatMap((screen) => [
+      { ...screen, references },
+      ...(STEPS[screen.id] ?? []).map(({ picture, ...step }) => ({ ...step, under: screen.id, source: screen.source })),
+    ]);
+    return sample;
+  });
+  const shots = path.join(CURRENT_FIXTURE, "shots", "sample");
+  await page.route(/\/api\/design-canvas\/shots\?/, async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get("canvas") !== "sample") return route.fallback();
+    const reference = params.get("reference");
+    if (reference) return REFERENCE_PICTURE[reference] ? route.fulfill({ contentType: "image/png", body: coverPicture(REFERENCE_PICTURE[reference]) }) : route.fulfill({ status: 404 });
+    const id = params.get("id");
+    if (id && STEP_PICTURE[id]) return route.fulfill({ contentType: "image/webp", headers: { "cache-control": "no-cache" }, body: readFileSync(path.join(shots, `${STEP_PICTURE[id]}.webp`)) });
+    if (id || [...params.keys()].some((key) => key !== "canvas")) return route.fallback();
+    /* The manifest, with each step's shot as its picture's. */
+    const response = await route.fetch();
+    const manifest = await response.json();
+    const byId = Object.fromEntries(manifest.shots.map((shot) => [shot.screenId, shot]));
+    const added = Object.entries(STEP_PICTURE).map(([screenId, picture]) => ({ ...byId[picture], screenId, origins: undefined }));
+    return route.fulfill({ response, json: { ...manifest, shots: [...manifest.shots, ...added] } });
+  });
+};
+
+/**
+ * The sample's comments as served, changed by `change` (a list of records in, a list out), with the pictures attached to any of
+ * them served from tool/design-ref/cover-sample/.
+ */
+const withComments = async (page, change, pictures = {}) => {
+  await page.route(/\/api\/design-canvas\/comments\?/, async (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    if (request.method() !== "GET" || params.get("canvas") !== "sample") return route.fallback();
+    const attachment = params.get("attachment");
+    if (attachment) return pictures[attachment] ? route.fulfill({ contentType: "image/png", body: coverPicture(pictures[attachment]) }) : route.fulfill({ status: 404 });
+    const response = await route.fetch();
+    const body = await response.json();
+    if (!Array.isArray(body?.comments)) return route.fulfill({ response, json: body });
+    await route.fulfill({ response, json: { ...body, comments: change(body.comments) } });
+  });
+};
+
+/** Two pictures attached to the new comment on Home (c4), in the order they were pasted. */
+const ATTACHED = { "c4-a1.png": "attachment-wide.png", "c4-a2.png": "attachment-tall.png" };
+const withAttachments = (page) =>
+  withComments(
+    page,
+    (comments) =>
+      comments.map((one) =>
+        one.id === "c4"
+          ? {
+              ...one,
+              attachments: [
+                { file: "design-canvas/comments/sample/c4-a1.png", name: "wide example.png", width: 800, height: 600, bytes: coverPicture(ATTACHED["c4-a1.png"]).length },
+                { file: "design-canvas/comments/sample/c4-a2.png", name: "tall example.png", width: 480, height: 720, bytes: coverPicture(ATTACHED["c4-a2.png"]).length },
+              ],
+            }
+          : one,
+      ),
+    ATTACHED,
+  );
+
+/**
+ * The agent's question waiting in sent comments' boxes: `question` on the record with no reply, and the comment not marked worked
+ * (the agent asked instead of working it). `ids` names which. Such a note waits on the reviewer's answer, so the review row counts
+ * it among the comments, and Approve All never takes it.
+ */
+const withQuestions = (page, ids) =>
+  withComments(page, (comments) =>
+    comments.map((one) =>
+      ids.includes(one.id)
+        ? { ...one, consumedAt: null, answer: null, stale: undefined, question: { text: "Should the summary sit above the list or beside it?", at: "2026-09-23T09:00:00.000Z" } }
+        : one,
+    ),
+  );
+
+/**
+ * A frame's Open answered by the canvas server's progress page in a new tab: the sample gets an app address (a port nothing
+ * listens on, so the app never answers) for this state only, and the press opens the Home frame's Open. With `hold`, the page's
+ * poll is never answered, so it stays on its first line; without it the page ends on the app not running.
+ */
+const DEAD_APP = "http://127.0.0.1:1";
+const openProgress = async (page, settle, { project, theme, hold }) => {
+  writeFileSync(path.join(project.canvasDir, "settings.json"), `${JSON.stringify({ appUrl: DEAD_APP })}\n`);
+  await inTheme(page, settle, theme);
+  await tab(page, "Grouped Screens");
+  await settle();
+  await call(page, "goTo", "home");
+  await settle();
+  if (hold) await page.context().route(/\/api\/design-canvas\/open-progress\?/, () => {});
+  const [view] = await Promise.all([page.waitForEvent("popup"), page.locator('[data-canvas-screen="home"] [data-canvas-open]').first().click()]);
+  /* The spinner turns for as long as the page waits; drawn still, as a reduced-motion browser draws it. */
+  await view.emulateMedia({ reducedMotion: "reduce" });
+  await view.waitForLoadState("load");
+  if (!hold) await view.waitForFunction(() => document.getElementById("actions") && !document.getElementById("actions").hidden);
+  await view.evaluate(() => document.body.setAttribute("data-canvas-new", "open-progress"));
+  return { view };
+};
+
+/** The cover states, by part, each in both themes. `project` is the throwaway sample the server serves. */
+const coverStates = (project) =>
+  THEMES.flatMap((theme) => [
+    {
+      name: `exploration-references-${theme}`,
+      part: "exploration-references",
+      facts: referenceFacts,
+      label: `Exploration, each option a journey of three frames with two reference pictures above it, ${theme}`,
+      act: async (page, settle) => {
+        await withReferences(page);
+        await inTheme(page, settle, theme);
+        await tab(page, "Exploration");
+        await settle();
+        await page.waitForFunction(() => [...document.querySelectorAll("[data-canvas-reference]")].every((img) => img.complete && img.naturalWidth > 0));
+        await markPart(page, "exploration-references", ["[data-canvas-world]"]);
+      },
+    },
+    {
+      name: `exploration-by-option-${theme}`,
+      part: "exploration-references",
+      facts: byOptionFacts,
+      label: `Exploration drawn by option, each option's row holding a frame from two questions, each with two reference pictures, ${theme}`,
+      act: async (page, settle) => {
+        await withReferences(page, { byOption: true });
+        await inTheme(page, settle, theme);
+        await tab(page, "Exploration");
+        await settle();
+        await page.waitForFunction(() => [...document.querySelectorAll("[data-canvas-reference]")].every((img) => img.complete && img.naturalWidth > 0));
+        await markPart(page, "exploration-references", ["[data-canvas-world]"]);
+      },
+    },
+    {
+      name: `handoff-sent-${theme}`,
+      part: "handoff-send",
+      facts: sendFacts,
+      label: `Send pressed with an agent listening: Sent to Claude and its count, ${theme}`,
+      act: async (page, settle) => {
+        await withListening(page);
+        await inTheme(page, settle, theme);
+        await tab(page, "Grouped Screens");
+        await settle();
+        await holdConfirmations(page);
+        await page.locator('[data-canvas-toolbar] [data-canvas-handoff-send="rest"]').click();
+        await page.waitForSelector('[data-canvas-toolbar] [data-canvas-handoff-send="sent"]');
+        await settle();
+        await rasterSendAfresh(page);
+        await markPart(page, "handoff-send", SEND_PARTS);
+      },
+    },
+    {
+      name: `handoff-copied-${theme}`,
+      part: "handoff-send",
+      facts: sendFacts,
+      label: `Copy Prompt pressed with no agent listening: Prompt Copied, ${theme}`,
+      act: async (page, settle) => {
+        await inTheme(page, settle, theme);
+        await tab(page, "Grouped Screens");
+        await settle();
+        await holdConfirmations(page);
+        await page.locator('[data-canvas-toolbar] [data-canvas-handoff-send="copy"]').click();
+        await page.locator('[data-canvas-toolbar] [data-canvas-handoff-send="copy"]', { hasText: /^Prompt Copied$/ }).waitFor();
+        await settle();
+        await rasterSendAfresh(page);
+        await markPart(page, "handoff-send", SEND_PARTS);
+      },
+    },
+    {
+      name: `open-progress-${theme}`,
+      part: "open-progress",
+      label: `A frame's Open in its new tab: the canvas server's progress page while the page loads, ${theme}`,
+      act: (page, settle) => openProgress(page, settle, { project, theme, hold: true }),
+    },
+    {
+      name: `open-failed-${theme}`,
+      part: "open-progress",
+      label: `A frame's Open in its new tab when the app is not running, ${theme}`,
+      act: (page, settle) => openProgress(page, settle, { project, theme, hold: false }),
+    },
+    {
+      name: `note-attachments-${theme}`,
+      part: "note-attachments",
+      label: `A new comment open with two pictures attached under its words, ${theme}`,
+      act: async (page, settle) => {
+        await withAttachments(page);
+        await inTheme(page, settle, theme);
+        await tab(page, "Grouped Screens");
+        await settle();
+        await call(page, "goTo", "home");
+        await settle();
+        await page.locator('[data-canvas-pin="c4"]').first().click();
+        await page.waitForSelector('[data-canvas-new="note-attachments"] img');
+        await settle();
+        await page.waitForFunction(() => [...document.querySelectorAll('[data-canvas-new="note-attachments"] img')].every((img) => img.complete && img.naturalWidth > 0));
+        await markPart(page, "note-attachments", ['[data-canvas-pin-open="c4"]']);
+      },
+    },
+    {
+      name: `note-attachments-edit-${theme}`,
+      part: "note-attachments",
+      label: `The same comment being edited: its pictures inside the text field, at its top, ${theme}`,
+      act: async (page, settle) => {
+        await withAttachments(page);
+        await inTheme(page, settle, theme);
+        await tab(page, "Grouped Screens");
+        await settle();
+        await call(page, "goTo", "home");
+        await settle();
+        await page.locator('[data-canvas-pin="c4"]').first().click();
+        await page.waitForSelector('[data-canvas-pin-open="c4"]');
+        await settle();
+        await page.locator('[data-canvas-pin-open="c4"] button', { hasText: /^Edit$/ }).click();
+        await page.waitForSelector("[data-canvas-picture-draft] img");
+        await page.waitForFunction(() => [...document.querySelectorAll("[data-canvas-picture-draft] img")].every((img) => img.complete && img.naturalWidth > 0));
+        await settle();
+        await markPart(page, "note-attachments", ['[data-canvas-pin-open="c4"]']);
+      },
+    },
+  ]);
+
+/**
+ * The review row in what the sample never shows: a question waiting, its count holding it, and the review stepped onto the comments
+ * when every one waiting holds the agent's question, so Approve All has nothing to take.
+ */
+const reviewRowStates = () =>
+  THEMES.flatMap((theme) => [
+    {
+      name: `review-question-${theme}`,
+      part: "review-row",
+      label: `The review row with comments waiting, one of them holding the agent's question, ${theme}`,
+      act: async (page, settle) => {
+        await withQuestions(page, ["c4"]);
+        await inTheme(page, settle, theme);
+        await tab(page, "Grouped Screens");
+        await settle();
+        await markPart(page, "review-row", ["[data-canvas-review-row]"]);
+      },
+    },
+    {
+      name: `review-mass-empty-${theme}`,
+      part: "review-row",
+      label: `The review row on the comments when each one waiting holds the agent's question: no Approve All, ${theme}`,
+      act: async (page, settle) => {
+        await withQuestions(page, ["c1", "c2", "c3", "c4"]);
+        await inTheme(page, settle, theme);
+        await tab(page, "Grouped Screens");
+        await settle();
+        await page.locator('[data-canvas-review-kind="comments"]').click();
+        await settle();
+        await markPart(page, "review-row", ["[data-canvas-review-row]"]);
+      },
+    },
+  ]);
+
 const HOME_COUNTS = [1, 8, 33, 100];
 /* No title or address of the fixture holds this word. */
 const HOME_NOTHING = "Warranty";
@@ -393,6 +865,55 @@ export const PART_STATES = [
   ...HOME_STATES,
 ];
 
+/**
+ * Hand Off open, reached on its tab (in `theme` where given) with the menu opened by a click on the arrow that no pointer makes,
+ * and marked only once the menu is open and still. A pointer click leaves the pointer on the arrow until the state is drawn; still
+ * there when the menu opens, it leaves three edge pixels of the button's corner rastered differently. A mark put on while the menu
+ * was still on its way in took it into the part in some runs and not in others, renumbering the button's elements: the menu is
+ * waited for until it reports itself open and every animation on the page has finished, so the button and the menu are always
+ * marked together.
+ */
+const handoffOpen = (label, theme) => async (page, settle) => {
+  if (theme) await inTheme(page, settle, theme);
+  await tab(page, label);
+  await settle();
+  await page.locator('[data-canvas-toolbar] [aria-label="More send options"]').evaluate((arrow) => arrow.click());
+  await page.waitForSelector('[data-canvas-toolbar] [data-canvas-send-menu][data-open="true"]');
+  await settle();
+};
+
+/** Hand Off open in the light theme: the reference draws it in dark only. */
+const HANDOFF_LIGHT_STATES = [
+  { name: "handoff-light", label: "Hand Off open, light", act: handoffOpen("Grouped Screens", "light") },
+  { name: "exploration-handoff-light", label: "Exploration, Hand Off open, light", act: handoffOpen("Exploration", "light") },
+];
+
+/**
+ * Reference states that also show an approved part, and what of each is that part's: marked after the state is reached, as the
+ * cover states mark theirs (`markPart`). `act`, where given, reaches the state in place of the reference's own steps.
+ */
+const PART_MARKS = {
+  handoff: { part: "handoff-send", selectors: SEND_PARTS, act: handoffOpen("Grouped Screens") },
+  "exploration-handoff": { part: "handoff-send", selectors: SEND_PARTS, act: handoffOpen("Exploration") },
+  "handoff-light": { part: "handoff-send", selectors: SEND_PARTS },
+  "exploration-handoff-light": { part: "handoff-send", selectors: SEND_PARTS },
+  "handoff-paste": { part: "handoff-send", selectors: SEND_PARTS },
+};
+const withMarks = (state) => {
+  const marks = PART_MARKS[state.name];
+  if (!marks) return state;
+  return {
+    ...state,
+    act: async (page, settle) => {
+      await (marks.act ?? state.act)(page, settle);
+      await markPart(page, marks.part, marks.selectors);
+    },
+  };
+};
+
+/** Every state today's canvas is rendered in: the reference's, the approved parts', and the cover states. */
+export const currentStates = (project) => [...[...STATES, ...PART_STATES, ...HANDOFF_LIGHT_STATES].map(withMarks), ...coverStates(project), ...reviewRowStates()];
+
 export async function renderCurrent({ port, out, only, extras = false }) {
   const project = sampleProject({ extras });
   try {
@@ -402,12 +923,16 @@ export async function renderCurrent({ port, out, only, extras = false }) {
       only,
       name: "current",
       styles: { known: vocabulary(readStylesFile(REFERENCE_DIR)), marks: true },
-      states: [...STATES, ...PART_STATES],
+      states: currentStates(project),
       start: async () => {
         const server = await startCanvas({ port, project });
         return {
           url: `${server.base}/design-canvas/sample`,
-          reset: async () => project.resetComments(),
+          /* The comments as the sample has them, and no app address (only the Open states give the sample one). */
+          reset: async () => {
+            project.resetComments();
+            rmSync(path.join(project.canvasDir, "settings.json"), { force: true });
+          },
           close: server.close,
         };
       },

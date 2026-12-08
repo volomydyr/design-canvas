@@ -8,21 +8,23 @@
  *       with --shots, each page's pictures saved in the same pass, after it is measured: `<page>.png` (the first screenful) and
  *       `<page>-full.png` (the whole page), <page> as `explore-map.mjs --beside` names it (built/<direction>/<page>.png)
  *   node <skill>/tool/craft-check.mjs --frames <in.json> [<out.json>]
- *       the frames a file names (`{ base, frames: [{ id, label, route, steps, viewport, device, look }] }`, with `root`, `canvasDir`,
+ *       the frames a file names (`{ base, frames: [{ id, label, route, steps, viewport, device, look, kind }] }`, kind "today" for today's app, with `root`, `canvasDir`,
  *       `slug` and `runtime: true` for frames the canvas runtime draws); with <out.json> the results are written there as JSON
  *       (the round's way in), else printed
  *   For a plain web app (tool/stack.mjs), these two forms read the app's own origin (its appUrl, or `base`) from its served folder
  *   on disk, so nothing needs to listen there; requests to other origins (fonts, icon packs) load from the network as before.
- *   node <skill>/tool/craft-check.mjs --url <address> [--device phone|tablet|desktop] [--viewport <w>x<h>] [--steps '<json>'] [--label <name>] [--shots <dir>] [--look <name>]
+ *   node <skill>/tool/craft-check.mjs --url <address> [--device phone|tablet|desktop] [--viewport <w>x<h>] [--steps '<json>'] [--label <name>] [--shots <dir>] [--look <name>] [--today]
  *       one page of any app: with --shots, `<label>.png` (the first screenful) and `<label>-full.png` (the whole page) saved into
- *       <dir>, the label "page" when none is given. The viewport is the device's as the project's canvases declare it
+ *       <dir>, the label "page" when none is given. With --today, or a --shots folder named `today` and no --look, the page is
+ *       today's app, the baseline the options are shown beside: it is photographed and never judged (no refusals, no CRAFT FAIL),
+ *       one line names it as today's app and the last line is `today's app photographed (...)`, exit 0. The viewport is the device's as the project's canvases declare it
  *       (desktop 1440x900), else 402x874. Run inside a
  *       project with a canvas, the page opens as a frame of that device does: the settings' saved session, storage, clock and
  *       devices (a phone taken by touch when `devices.phone.touch` is set), and a plain app's own origin (its appUrl) read from disk.
  *   --no-detector, in any form: Impeccable's detector is not run (explore-look.mjs runs it only on the run that would pass).
  *   --quality, in any form: the quality floor of option-quality.mjs refuses too (4.5 to 1 contrast for all words and placeholders, 3 to 1 for icons,
- *       gradient text, a gradient no reference names, more than two typefaces, and Impeccable's findings of the same faults); the
- *       round passes it, a builder's own runs do not.
+ *       7 to 1 under 14 px, gradient text and a gradient no reference shows, more than two typefaces, and Impeccable's findings of
+ *       the same faults); the builder's look check (explore-look.mjs) and the round pass it alike, so the same rules judge both.
  *   Every form opens a page as the canvas's capture does, `navigator.webdriver` reading false.
  *
  * Measured, each line naming the element or elements (their words and a short selector), what was measured and the value needed
@@ -48,6 +50,10 @@
  *     as shown, through the browser's DevTools port;
  *   - on a phone or tablet page, a control under 44 by 44 CSS px, its padding and a pressable parent counted; more than 8 type
  *     sizes, more than 3 typefaces, spacing under 8 px a pixel apart; Impeccable not installed, or its detector failing on a page.
+ * When the page marks an option's part (`data-explore-state`, an option drawn in the app's slot), the measures of single elements
+ * (contrast, small type, controls under 44 px, cut text, anything past the edge, emoji, empty pictures, edges, radii, spacing) look
+ * only inside it: the app's own parts around it are not the option's to fix. Every CSS color form a browser reports is read
+ * (css-color.mjs); words in a color that cannot be read are not judged.
  * Refused are only the broken things: cut text, anything past the screen's edge, emoji as interface, an empty picture, canvas or
  * svg, a direction that did not apply. Every other measure is a note (`RULES.noteRules`), to be judged by eye on the pictures: a
  * few lines per kind per screen, the largest groups first, the rest counted.
@@ -58,11 +64,13 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { rgbaOf } from "./css-color.mjs";
 
 /* ------------------------------------------------------------------ the thresholds, all of them */
 
@@ -118,6 +126,15 @@ export const RULES = {
   /** A whole-screen direction drawing this share of today's screen unchanged did not apply (sameness.mjs `SAME_AS_TODAY`). */
   unapplied: { share: 0.4, fewest: 8, whole: 0.75 },
   /**
+   * A chart area: a canvas, an svg or a container named as a chart, at least `minW` by `minH` CSS px. On its picture, a data mark is
+   * a bar (`barCols` CSS px of neighboring columns, each painted at least `barPx` CSS px or `barShare` of the area's height in one
+   * color) or a line that crosses `lineBins` of `bins` across the area and rises or falls `lineShare` of its height, the `lineTrim` highest and
+   * lowest stretches left out. A painted pixel
+   * differs from the area's own background by more than `ink` (summed over red, green and blue); a color with less than `fewest`
+   * of the area's pixels is an edge's blur.
+   */
+  chart: { minW: 120, minH: 80, barPx: 16, barShare: 0.15, barCols: 4, bins: 12, lineBins: 8, lineTrim: 2, lineShare: 0.15, ink: 60, fewest: 0.002 },
+  /**
    * The rules that are notes, never refusals: measured values a person judges by eye on the pictures. Refused stay only the broken
    * things: cut text, content past the screen's edge, emoji as interface, an empty picture, canvas or svg, a direction that did not
    * apply.
@@ -129,13 +146,9 @@ export const RULES = {
 
 /* ------------------------------------------------------------------ colors */
 
-/** A CSS color as `[r, g, b, a]`, or null. */
-export function rgbaOf(text) {
-  const hit = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)/.exec(String(text ?? ""));
-  if (!hit) return String(text ?? "").trim() === "transparent" ? [0, 0, 0, 0] : null;
-  const alpha = hit[4] === undefined ? 1 : hit[4].endsWith("%") ? Number.parseFloat(hit[4]) / 100 : Number(hit[4]);
-  return [Number(hit[1]), Number(hit[2]), Number(hit[3]), alpha];
-}
+/* Every color the page reports (rgb, hex, hsl, hwb, lab, lch, oklab, oklch, color(), color-mix()) is read as sRGB by one reader;
+   a color it cannot read is null, and the measures that need it skip the element. */
+export { rgbaOf };
 /** A color laid over an opaque one. */
 export const over = (top, base) => (top[3] >= 1 ? [top[0], top[1], top[2], 1] : [0, 1, 2].map((k) => top[k] * top[3] + base[k] * (1 - top[3])).concat(1));
 const luminance = ([r, g, b]) => {
@@ -294,18 +307,22 @@ export function craftProblems(model, { touch = false, rules = RULES, detected = 
 
   /* Words inside an svg are painted by their fill at the drawing's scale: a chart's labels are judged by the chart. */
   const texts = els.filter((el) => el.text && !el.inSvg && drawn(el) && !visuallyHidden(el) && opacityOf(el) > 0.05);
+  /* The per-element measures look only inside the option's marked part when the page has one; the screen-wide ones (body size,
+     type sizes, typefaces, the page's own width, a direction that did not apply, Impeccable) read the whole page. */
+  const judged = judgedOf(model);
+  const judgedTexts = texts.filter(judged);
 
   /*
    * Words against what is behind them, by size. One line per text color and need: one new color value fixes every element using
    * it, on every ground it sits on, so each selector and ground is named.
    */
   const verdicts = new Map();
-  for (const el of texts) {
+  for (const el of judgedTexts) {
     if (disabled(el)) continue;
     const verdict = contrastOf(el, { ancestors, opacity: opacityOf(el), rules });
     if (!verdict || verdict.ratio >= verdict.need - 0.005) continue;
     /* Words the quality check refuses (option-quality.mjs, `refusedBelow` its AA needs) are said there once, not noted here too. */
-    if (refusedBelow && verdict.ratio < (verdict.large ? refusedBelow.large : refusedBelow.normal) - 0.005) continue;
+    if (refusedBelow && verdict.ratio < (verdict.large ? refusedBelow.large : verdict.small ? (refusedBelow.small ?? refusedBelow.normal) : refusedBelow.normal) - 0.005) continue;
     const key = `${hexOf(verdict.color)}|${verdict.need}`;
     if (!verdicts.has(key)) verdicts.set(key, []);
     verdicts.get(key).push(verdict);
@@ -334,7 +351,7 @@ export function craftProblems(model, { touch = false, rules = RULES, detected = 
   /* What a person presses, on a phone or tablet page. */
   if (touch)
     for (const el of els) {
-      if (!isControl(el) || !drawn(el) || disabled(el) || opacityOf(el) <= 0.05 || el.a?.type === "hidden") continue;
+      if (!judged(el) || !isControl(el) || !drawn(el) || disabled(el) || opacityOf(el) <= 0.05 || el.a?.type === "hidden") continue;
       /* A link inside running text is sized by its sentence. */
       if (el.tag === "a" && parent(el)?.text) continue;
       let [w, h] = [el.rect[2], el.rect[3]];
@@ -357,7 +374,7 @@ export function craftProblems(model, { touch = false, rules = RULES, detected = 
     }
 
   /* The smallest type, on every page. */
-  for (const el of texts) {
+  for (const el of judgedTexts) {
     const size = Number(el.s?.fs) || 0;
     if (!(size > 0 && size < rules.text.min - 0.01) || ICON_FONT.test(firstFamily(el.s?.ff))) continue;
     const rest = rules.sources.small;
@@ -383,7 +400,7 @@ export function craftProblems(model, { touch = false, rules = RULES, detected = 
   /* Words cut off by a box that hides what overflows. */
   const hides = (value) => value === "hidden" || value === "clip";
   const scrolls = (value) => value === "auto" || value === "scroll";
-  for (const el of texts) {
+  for (const el of judgedTexts) {
     if (!el.textRect || el.scrollX || ICON_FONT.test(firstFamily(el.s?.ff))) continue;
     let clipper = null;
     for (const box of [el, ...ancestors(el)]) {
@@ -426,16 +443,19 @@ export function craftProblems(model, { touch = false, rules = RULES, detected = 
     return wider || paints(el);
   });
   const outermost = outside.filter((el) => !outside.includes(parent(el)));
+  /* Of what reaches past the edge inside the marked part, the outermost of it is named. */
+  const outsideJudged = outside.filter(judged);
+  const outermostJudged = outsideJudged.filter((el) => !outsideJudged.includes(parent(el)));
   if (wider && outermost.length === 0)
     add("wide", "page", null, () => `the page is ${Math.round(model.scrollWidth)} px wide on a ${vw} px screen. Nothing reaches past the screen's edge unless it scrolls sideways on purpose (data-scroll-x)`);
-  for (const el of outermost) {
+  for (const el of outermostJudged) {
     const reach = Math.round(el.rect[0] + el.rect[2]);
     const tail = `past its edge${wider ? `, and the page scrolls sideways (${Math.round(model.scrollWidth)} px wide)` : ""}. Fit it to the screen, or mark a row that scrolls sideways on purpose with data-scroll-x`;
     add("wide", `${el.sel}|${reach}`, el, grouped("elements", el, `reach ${reach} px on a ${vw} px screen, ${tail}`, `${named(el)} reaches ${reach} px on a ${vw} px screen, ${tail}`));
   }
 
   /* Emoji as interface. */
-  for (const el of texts) {
+  for (const el of judgedTexts) {
     if (!EMOJI.test(el.text)) continue;
     const short = el.text.replace(/\s/g, "").length <= 4;
     const inControl = isControl(el) || [...ancestors(el)].slice(0, 3).some(isControl);
@@ -445,7 +465,13 @@ export function craftProblems(model, { touch = false, rules = RULES, detected = 
   /* Space taken by a picture, canvas or svg that draws nothing. */
   const big = (el) => el.rect[2] >= rules.empty.min && el.rect[3] >= rules.empty.min;
   for (const el of els) {
-    if (!drawn(el) || !big(el) || opacityOf(el) <= 0.05) continue;
+    /* A pack icon (`<PackIcon>`, explore-assets.mjs) whose address is not saved draws nothing at any size: its address was built
+       in code or not written out, so the look run could not save it. */
+    if (el.tag === "svg" && el.svg?.pack && el.svg.empty && judged(el) && drawn(el) && opacityOf(el) > 0.05) {
+      add("empty", `pack|${el.svg.pack}`, el, () => `the pack icon ${el.svg.pack} draws nothing: its file is not saved in the project. Write its address out in full in the option file (never built from parts) and run the look again, which saves it`);
+      continue;
+    }
+    if (!judged(el) || !drawn(el) || !big(el) || opacityOf(el) <= 0.05) continue;
     const size = `${Math.round(el.rect[2])} by ${Math.round(el.rect[3])} px`;
     if (el.tag === "img" && (el.img?.broken || el.img?.nosrc))
       add("empty", `${el.sel}|${size}`, el, () => `the picture ${named(el)} takes ${size} and draws nothing (${el.img?.nosrc ? "it names no picture" : "its picture did not load"}). Give it a picture that loads, or take its space away`);
@@ -465,7 +491,7 @@ export function craftProblems(model, { touch = false, rules = RULES, detected = 
     );
 
   /* Content edges a few pixels apart in one column. */
-  for (const one of edgeProblems({ els, vw, rules, ancestors, related, drawn, visuallyHidden, opacityOf, paintsBox, parent }))
+  for (const one of edgeProblems({ els, vw, rules, ancestors, related, drawn, visuallyHidden, opacityOf, paintsBox, parent, judged }))
     add("edges", one.key, null, () => one.line(named));
 
   /* Corner radii a pixel apart, and spacing a pixel apart once both values are big enough to be chosen rather than nudged. */
@@ -473,7 +499,7 @@ export function craftProblems(model, { touch = false, rules = RULES, detected = 
   const firstOf = new Map();
   const radiusOf = new Map();
   for (const el of els) {
-    if (!drawn(el) || el.inSvg || !(Number(el.s?.rad) > 0) || !(paintsBox(el) || el.tag === "img")) continue;
+    if (!judged(el) || !drawn(el) || el.inSvg || !(Number(el.s?.rad) > 0) || !(paintsBox(el) || el.tag === "img")) continue;
     /* A pill or a circle draws the same with any radius past half its side. */
     if (Number(el.s.rad) >= Math.min(el.rect[2], el.rect[3]) / 2 - 0.5) continue;
     const value = Math.round(Number(el.s.rad) * 2) / 2;
@@ -485,7 +511,7 @@ export function craftProblems(model, { touch = false, rules = RULES, detected = 
     add("radii", run.join("|"), null, () => `corner radii ${run.map(px).join(", ")} sit a pixel apart (${each(run, (v) => `${px(v)} on ${named(radiusOf.get(v))}`)}): use one value`);
   const small = [];
   for (const el of els) {
-    if (!drawn(el) || el.inSvg || el.tag === "html" || el.tag === "body") continue;
+    if (!judged(el) || !drawn(el) || el.inSvg || el.tag === "html" || el.tag === "body") continue;
     const sides = ["top", "right", "bottom", "left"];
     const values = [...(el.s?.pad ?? []).map((v, k) => [`padding-${sides[k]}`, v]), ...(el.s?.mar ?? []).map((v, k) => [`margin-${sides[k]}`, v]), ...(el.s?.gap ? [["gap", el.s.gap]] : [])];
     for (const [prop, v] of values) {
@@ -569,7 +595,7 @@ export function craftProblems(model, { touch = false, rules = RULES, detected = 
  * `[{ key, line(named) }]`, one per pair of neighboring edge positions `rules.edges.min` to `max` px apart, each position used by
  * `uses` or more elements none of which is the other's ancestor.
  */
-export function edgeProblems({ els, vw, rules, ancestors, related, drawn, visuallyHidden, opacityOf, paintsBox, parent }) {
+export function edgeProblems({ els, vw, rules, ancestors, related, drawn, visuallyHidden, opacityOf, paintsBox, parent, judged = () => true }) {
   const children = new Map();
   for (const el of els) {
     if (el.p < 0) continue;
@@ -606,7 +632,7 @@ export function edgeProblems({ els, vw, rules, ancestors, related, drawn, visual
   };
   const marks = [];
   for (const el of els) {
-    if (el.tag === "html" || el.tag === "body" || el.inSvg || ["svg", "canvas", "img", "video", "picture"].includes(el.tag)) continue;
+    if (!judged(el) || el.tag === "html" || el.tag === "body" || el.inSvg || ["svg", "canvas", "img", "video", "picture"].includes(el.tag)) continue;
     if (!drawn(el) || visuallyHidden(el) || opacityOf(el) <= 0.05 || sideways(el)) continue;
     const [x, , w, h] = el.rect;
     if (x < -0.5 || x + w > vw + 0.5) continue;
@@ -731,6 +757,8 @@ export function groundOf(el, ancestors) {
   for (const box of [el, ...ancestors(el)]) {
     if (box.s?.bgi === true) return null;
     const fill = rgbaOf(box.s?.bg);
+    /* A fill in a color that cannot be read leaves the ground unknown. */
+    if (!fill && box.s?.bg) return null;
     if (fill && fill[3] > 0) {
       layers.push(fill);
       if (fill[3] >= 1) break;
@@ -739,6 +767,17 @@ export function groundOf(el, ancestors) {
   let ground = [255, 255, 255, 1];
   for (const layer of layers.reverse()) ground = over(layer, ground);
   return ground;
+}
+
+/**
+ * Whether an element is judged by the per-element rules: inside the part of the page an option redesigned when the page marks one
+ * (`data-explore-state`, read by `COLLECT` as `inOption`, the same mark visual-world.mjs reads as its region), else anywhere on the
+ * page. The app's own parts around a marked option are not the option's to fix. `model.marked` says the page carries the mark; a
+ * page read before it was recorded counts as marked when any element is inside it.
+ */
+export function judgedOf(model) {
+  const marked = model?.marked ?? (model?.els ?? []).some((el) => el.inOption);
+  return marked ? (el) => Boolean(el?.inOption) : () => true;
 }
 
 /** Pairs of distinct values that sit a pixel apart (or within `nearShare` of each other, past 24 px), each pair once. */
@@ -756,7 +795,8 @@ export function nearDuplicates(values, rules = RULES) {
 
 /**
  * Run in the page: every element of the body read into plain data (see `craftProblems`), each tagged with `data-craft-i` so the
- * DevTools snapshot can say which ones the page listens to clicks on. Returns `{ viewport, scrollWidth, els }`.
+ * DevTools snapshot can say which ones the page listens to clicks on. Returns `{ viewport, scrollWidth, marked, els }`, `marked`
+ * when the page carries an option's mark (`data-explore-state`), each element's `inOption` saying it is inside it.
  */
 export function COLLECT() {
   const EMPTY_SVG_TAGS = new Set(["defs", "title", "desc", "style", "script", "metadata", "lineargradient", "radialgradient", "clippath", "mask", "pattern", "filter", "symbol"]);
@@ -841,6 +881,7 @@ export function COLLECT() {
         disp: cs.display,
         sxs: (cs.overflowX === "auto" || cs.overflowX === "scroll") && el.scrollWidth > el.clientWidth + 1,
         bw: px(cs.borderTopWidth) + px(cs.borderRightWidth) + px(cs.borderBottomWidth) + px(cs.borderLeftWidth),
+        bc: cs.borderTopWidth !== "0px" ? cs.borderTopColor : cs.borderBottomWidth !== "0px" ? cs.borderBottomColor : cs.borderLeftColor,
         sh: cs.boxShadow !== "none",
         clip: (cs.clip && cs.clip !== "auto") || /inset\(50%|rect\(0/.test(cs.clipPath || ""),
         pad: [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(px),
@@ -887,11 +928,11 @@ export function COLLECT() {
         empty = false;
       }
       if (empty) empty = ![...el.querySelectorAll("*")].some((one) => !EMPTY_SVG_TAGS.has(one.tagName.toLowerCase()) && (one.getBoundingClientRect().width > 0 || one.tagName.toLowerCase() === "use" || one.tagName.toLowerCase() === "image"));
-      record.svg = { empty };
+      record.svg = { empty, pack: el.getAttribute("data-pack-icon") };
     }
     els.push(record);
   }
-  return { viewport: { w: window.innerWidth, h: window.innerHeight }, scrollWidth: document.documentElement.scrollWidth, els };
+  return { viewport: { w: window.innerWidth, h: window.innerHeight }, scrollWidth: document.documentElement.scrollWidth, marked: Boolean(document.querySelector("[data-explore-state]")), els };
 }
 
 /** The elements whose words are judged on the page's own pixels: those the colors around them fail, or cannot settle. */
@@ -901,8 +942,9 @@ export function pixelSuspects(model, rules = RULES) {
     for (let up = byIndex.get(el.p); up; up = byIndex.get(up.p)) yield up;
   };
   const out = [];
+  const judged = judgedOf(model);
   for (const el of model.els) {
-    if (!el.text || el.inSvg || !el.textRect || el.textRect[2] < 2 || el.textRect[3] < 2) continue;
+    if (!judged(el) || !el.text || el.inSvg || !el.textRect || el.textRect[2] < 2 || el.textRect[3] < 2) continue;
     let opacity = Number(el.s?.op ?? 1);
     for (const up of ancestors(el)) opacity *= Number(up.s?.op ?? 1);
     if (opacity <= 0.05) continue;
@@ -1044,10 +1086,12 @@ const freePort = () =>
 /**
  * Impeccable's detector on the page the browser at `port` shows, scanned as shown (it neither navigates nor resizes): `{ findings }`
  * or `{ problem }`, never thrown. The detector exits 2 when it finds something, so its exit code says nothing here; its JSON does.
+ * It runs in the project's folder with the project's own Impeccable settings (`.impeccable/config.json`), so a value the project
+ * settled there (`detector.ignoreValues`) is not found again.
  */
 export function runDetector(bin, { port, target = null, cwd = process.cwd(), timeoutMs = RULES.impeccable.timeoutMs }) {
   return new Promise((done) => {
-    const args = ["detect", "--cdp", String(port), "--json", "--no-config", "--no-advisory", ...(target ? ["--target", target] : [])];
+    const args = ["detect", "--cdp", String(port), "--json", "--no-advisory", ...(target ? ["--target", target] : [])];
     execFile(bin, args, { cwd, encoding: "utf8", timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error?.killed) return done({ problem: `it did not finish within ${Math.round(timeoutMs / 1000)} s` });
       try {
@@ -1141,6 +1185,8 @@ export async function checkFrames({ base, frames, settings = {}, root = null, ca
   const { runSteps } = await import("./steps.mjs");
   const { closeBrowser } = await import("./browser-lifecycle.mjs");
   const { sameness } = await import("./sameness.mjs");
+  const { trackRequests } = await import("./network.mjs");
+  const { waitForData, todayPart } = await import("./visual-world.mjs");
   /* The guards read the project's own lists, as every capture does (`loadSettings`): an app that checks its saved session with a
      POST it lists in `allowWrites` otherwise shows its login page here and nowhere else. */
   {
@@ -1150,7 +1196,7 @@ export async function checkFrames({ base, frames, settings = {}, root = null, ca
   }
   const dismissals = canvasDir && slug ? loadDismissals(canvasDir, slug, "craft-check") : { seeds: {}, clicks: [] };
   /* Impeccable's detector reads the page through Chromium's DevTools port, which Safari's engine (a Tauri app) does not have. */
-  const detector = impeccable === false || engine === "webkit" ? null : (impeccable ?? impeccableOf(root));
+  const detector = impeccable === false || engine === "webkit" || frames.every(isTodayFrame) ? null : (impeccable ?? impeccableOf(root));
   const port = detector ? await freePort() : null;
   const browser = await launchBrowser(await pageBrowser(root, settings), { who: "craft-check", storageState: settings.storageState, camera: false, extraArgs: port ? [`--remote-debugging-port=${port}`] : [] });
   /* One page of a frame in a context of its own, its address loaded and its steps done; `look` switched on when named. Returns
@@ -1188,8 +1234,11 @@ export async function checkFrames({ base, frames, settings = {}, root = null, ca
       await seedDismissals(context, dismissals.seeds ?? {});
       if (runtime) await context.addInitScript({ content: runtimeScript(runtime, { storage: { session: storage?.session ?? {} } }) });
       const page = await context.newPage();
+      const tracker = trackRequests(page);
       await page.goto(new URL(route, base).href, { waitUntil: "load", timeout: 30_000 });
-      if (frame.steps?.length) await runSteps(page, frame.steps, { dismissals });
+      /* A step that met its control only by the start of the control's name says which control, in the frame's lines. */
+      const stepNotes = [];
+      if (frame.steps?.length) await runSteps(page, frame.steps, { dismissals, onNote: (line) => stepNotes.push(line) });
       if (frame.mark && route === frame.route) await page.waitForSelector(`[data-explore-state^="${frame.mark}"]`, { timeout: 15_000 }).catch(() => undefined);
       if (look) {
         const said = await page
@@ -1211,7 +1260,9 @@ export async function checkFrames({ base, frames, settings = {}, root = null, ca
         }
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))).catch(() => undefined);
       }
-      await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
+      /* The page's data, as the capture waits for it (visual-world.mjs `waitForData`): its requests quiet, no loading mark, and its
+         charts drawn with data, so a slow machine is waited for and a chart is never judged before its data came. */
+      await waitForData(page, { tracker, ready: async () => (await measureCharts(page, RULES)).every((one) => one.data) });
       await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
       await page.waitForTimeout(300);
       /* A dev server's error overlay (a build or runtime error) is not the screen: measured, it would pass as one. */
@@ -1220,7 +1271,7 @@ export async function checkFrames({ base, frames, settings = {}, root = null, ca
         await context.close().catch(() => undefined);
         return { problem: `the page shows the dev server's error overlay, not the screen: ${overlay}` };
       }
-      return { page, context };
+      return { page, context, stepNotes };
     } catch (error) {
       await context.close().catch(() => undefined);
       return { problem: String(error?.message ?? error).split("\n")[0] };
@@ -1234,6 +1285,18 @@ export async function checkFrames({ base, frames, settings = {}, root = null, ca
         out[frame.id] = { problem: opened.problem };
         continue;
       }
+      /* Today's app is the baseline beside the options: photographed only, its craft never judged. */
+      if (isTodayFrame(frame)) {
+        try {
+          if (shots) await shootFrame(opened.page, frame, shots);
+          out[frame.id] = { today: true, refusals: [], notes: [], counts: {}, steps: opened.stepNotes };
+        } catch (error) {
+          out[frame.id] = { problem: `the pictures of this page could not be saved: ${String(error?.message ?? error).split("\n")[0]}` };
+        } finally {
+          await opened.context.close().catch(() => undefined);
+        }
+        continue;
+      }
       try {
         const model = await measurePage(opened.page, RULES, { icons: Boolean(floor) });
         const said = [];
@@ -1245,23 +1308,37 @@ export async function checkFrames({ base, frames, settings = {}, root = null, ca
           else said.push(`Impeccable's detector did not run on this page: ${ran.problem}`);
         }
         if (shots) await shootFrame(opened.page, frame, shots).catch((error) => said.push(`the pictures of this page could not be saved: ${String(error?.message ?? error).split("\n")[0]}`));
+        let todayFound = [];
         /* Today's screen the same way, the direction left off: a whole-screen direction drawing it unchanged did not apply. */
         const todayRoute = todayRouteOf(frame.route);
         if (frame.today !== false && (frame.look || todayRoute !== frame.route)) {
           const kept = todayCache ? path.join(todayCache, `${todayKey(base, frame, todayRoute, settings)}.json`) : null;
           let todayModel = kept ? readJsonFile(kept) : null;
-          if (!todayModel) {
+          /* A kept measure from before today's actions and charts were measured is measured again. */
+          if (!todayModel || !Array.isArray(todayModel.actions) || !Array.isArray(todayModel.charts)) {
+            todayModel = null;
             const today = await open(frame, { route: todayRoute, look: null });
             if (!today.problem) {
               try {
                 todayModel = await today.page.evaluate(COLLECT);
+                todayModel.actions = await today.page.evaluate(ACTIONS, false);
+                todayModel.charts = await measureCharts(today.page);
                 if (kept) writeJsonFile(kept, todayModel);
               } finally {
                 await today.context.close().catch(() => undefined);
               }
             }
           }
-          if (todayModel) model.sameAsToday = sameAsToday(model, todayModel, { whole: Boolean(frame.look) || optionCovers(model) >= RULES.unapplied.whole, sameness });
+          if (todayModel) model.sameAsToday = sameAsToday(model, todayModel, { whole: Boolean(frame.look) || optionCovers(model) >= RULES.unapplied.whole, sameness, todayPart });
+          /* A direction's page against today's: the actions it no longer offers and its charts drawn with no data. */
+          if (todayModel && typeof frame.plan === "string") {
+            const option = {
+              controls: await opened.page.evaluate(ACTIONS, true),
+              words: await opened.page.evaluate(() => (document.body?.innerText ?? "").split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean)),
+              charts: await measureCharts(opened.page),
+            };
+            todayFound = againstToday({ option, today: todayModel, plan: frame.plan });
+          }
         }
         if (floor) {
           /* The quality floor: its refusals join the craft check's, and Impeccable's findings that measure the same faults with them. */
@@ -1274,7 +1351,11 @@ export async function checkFrames({ base, frames, settings = {}, root = null, ca
             out[frame.id].counts[`quality-${one.rule}`] = (out[frame.id].counts[`quality-${one.rule}`] ?? 0) + 1;
           }
         } else out[frame.id] = craftProblems(model, { touch: touchFrame(frame), detected });
-        out[frame.id].notes.push(...said);
+        for (const one of todayFound) {
+          out[frame.id].refusals.push(one);
+          out[frame.id].counts[one.rule] = (out[frame.id].counts[one.rule] ?? 0) + 1;
+        }
+        out[frame.id].notes.push(...opened.stepNotes, ...said);
       } catch (error) {
         out[frame.id] = { problem: String(error?.message ?? error).split("\n")[0] };
       } finally {
@@ -1284,11 +1365,12 @@ export async function checkFrames({ base, frames, settings = {}, root = null, ca
   } finally {
     await closeBrowser(browser).catch(() => undefined);
   }
+  const judged = frames.filter((frame) => !isTodayFrame(frame));
   if (!detector && impeccable !== false && engine === "webkit") {
-    const first = frames.map((frame) => out[frame.id]).find((one) => one?.notes);
+    const first = judged.map((frame) => out[frame.id]).find((one) => one?.notes);
     first?.notes.push("Impeccable's detector reads pages through Chromium, and this Tauri app's pages are checked in Safari's engine, so it did not run");
   } else if (!detector && impeccable !== false) {
-    const first = frames.map((frame) => out[frame.id]).find((one) => one?.notes);
+    const first = judged.map((frame) => out[frame.id]).find((one) => one?.notes);
     first?.notes.push("Impeccable is not installed (.claude/skills/impeccable/scripts/impeccable in the project or the home folder), so its detector did not run");
   }
   return out;
@@ -1348,12 +1430,234 @@ export function todayRouteOf(route) {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+/* ------------------------------------------------------------------ what today's screen does that the option no longer does */
+
+/**
+ * The actions a page offers: its visible controls (buttons, links, tabs, menu items, switches, fields), each by its visible words or
+ * its accessible name. `rows`: false leaves out controls inside rows of data (a table's body, the items of a long list) and names
+ * with a digit (a row's own content), which the mock data decides; true lists every control's name. Self-contained: it runs in the
+ * page.
+ */
+export const ACTIONS = (rows) => {
+  const shown = (el) => {
+    const box = el.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
+  };
+  const inRows = (el) => {
+    if (el.closest("tbody, [role=row]") && !el.closest("thead, th, [role=columnheader]")) return true;
+    const item = el.closest("li");
+    return Boolean(item?.parentElement && item.parentElement.children.length > 3);
+  };
+  const selector =
+    'button,a[href],[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=switch],[role=radio],[role=combobox],input:not([type=hidden]),select,textarea';
+  const out = [];
+  for (const el of document.querySelectorAll(selector)) {
+    if (!shown(el)) continue;
+    let text = (el.innerText || "").replace(/\s+/g, " ").trim();
+    if (!text) text = (el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("placeholder") || "").replace(/\s+/g, " ").trim();
+    const label = (el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+    if (rows) {
+      for (const one of [text, label]) if (one) out.push(one);
+      continue;
+    }
+    if (!text || text.length > 40 || !/\p{L}/u.test(text) || /\d/.test(text) || inRows(el)) continue;
+    out.push(text);
+  }
+  return [...new Set(out)];
+};
+
+const FILLER = new Set(["the", "a", "an", "of", "to", "and", "or", "for", "in", "on", "your", "my", "all"]);
+const plainWords = (text) => String(text ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+
+/** The words a plan gives one page of a direction: every string under the page's entry in directions.json, lower-cased. */
+export function pagePlanText(entry, page) {
+  const out = [];
+  const walk = (value) => {
+    if (typeof value === "string") out.push(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object") Object.values(value).forEach(walk);
+  };
+  walk(entry?.pages?.[page]);
+  return plainWords(out.join(" \n "));
+}
+
+/** Whether a plan names an action: every word of its name (filler words aside) is in the plan, a plural counted as the word. */
+export function planNames(plan, name) {
+  const words = plainWords(name).split(/[^\p{L}]+/u).filter((one) => one.length > 1 && !FILLER.has(one));
+  if (!words.length || !plan) return false;
+  return words.every((one) => new RegExp(`(?<!\\p{L})${one.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:s|es)?(?!\\p{L})`, "u").test(plan));
+}
+
+/**
+ * Today's actions the option no longer offers: those of `today` that neither an option's control (`controls`) nor a line it prints
+ * (`words`) names, and that the page's plan (`plan`, pagePlanText) does not name, since a plan that says where an action now lives or
+ * why it is dropped has decided it.
+ */
+export function lostActions({ today, controls = [], words = [], plan = "" }) {
+  const kept = new Set([...controls, ...words].map(plainWords));
+  const phrase = (text) => ` ${plainWords(text).replace(/[^\p{L}\p{N}$€£¥₴]+/gu, " ").trim()} `;
+  const names = controls.map(phrase).filter((one) => one.trim());
+  /* The same action under a longer or shorter name: a control whose name holds today's ("Jul July" in "Jul July New"), or one that
+     is today's name's first words ("Export" of "Export history") or two or more of its words ("Add another amount"). */
+  const renamed = (one) => {
+    const mine = phrase(one);
+    if (!mine.trim()) return false;
+    return names.some((name) => name.includes(mine) || (mine.includes(name) && (mine.startsWith(name) || name.trim().split(" ").length > 1)));
+  };
+  return (today ?? []).filter((one) => !kept.has(plainWords(one)) && !renamed(one) && !planNames(plan, one));
+}
+
+/** The line of a lost action. */
+export const lostActionLine = (names) =>
+  `today's screen offers ${names.map((one) => `"${one}"`).join(", ")} and this page no longer does: show ${names.length > 1 ? "each" : "it"} where a person finds it, or write in this page's plan in directions.json where it now lives or why it is dropped`;
+
+/**
+ * The chart areas of a page, each marked `data-craft-chart="<n>"` so its picture can be taken: canvases and top svgs of at least
+ * RULES.chart's size outside controls, and containers named as a chart (class, aria-label) holding neither, with little text of
+ * their own. Returns `[{ at, w, h, name }]`. Self-contained: it runs in the page.
+ */
+export const CHART_AREAS = ({ minW, minH }) => {
+  const big = (el) => {
+    const box = el.getBoundingClientRect();
+    if (box.width < minW || box.height < minH) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity) > 0.05;
+  };
+  const picked = [];
+  for (const el of document.querySelectorAll("canvas, svg")) {
+    if (!big(el) || el.closest("button, a[href], [role=button]")) continue;
+    if (el.tagName.toLowerCase() === "svg" && el.parentElement?.closest("svg")) continue;
+    picked.push(el);
+  }
+  for (const el of document.querySelectorAll('[class*="chart" i], [class*="graph" i], [aria-label*="chart" i], [aria-label*="graph" i]')) {
+    if (!big(el) || el.querySelector("canvas, svg") || picked.some((one) => one.contains(el) || el.contains(one))) continue;
+    if ((el.innerText || "").replace(/\s+/g, "").length > 40) continue;
+    picked.push(el);
+  }
+  return picked.map((el, at) => {
+    el.setAttribute("data-craft-chart", String(at));
+    const box = el.getBoundingClientRect();
+    const label = el.getAttribute("aria-label") || el.closest("[aria-label]")?.getAttribute("aria-label") || "";
+    return { at, w: Math.round(box.width), h: Math.round(box.height), name: `${el.tagName.toLowerCase()}${label ? ` "${label}"` : el.className && typeof el.className === "string" ? `.${el.className.trim().split(/\s+/)[0]}` : ""}` };
+  });
+};
+
+/**
+ * Whether a chart area's picture (`{ w, h, data }`, RGBA) draws data: a bar or a line that follows values, by RULES.chart. Axes,
+ * grid lines, flat or dashed baselines, end dots and tick labels are not data. `scale` is the picture's pixels per CSS px.
+ */
+export function chartDrawsData({ w, h, data }, { scale = 1, rules = RULES } = {}) {
+  const r = rules.chart;
+  const counts = new Map();
+  for (let k = 0; k < w * h; k += 1) if (data[k * 4 + 3] > 0) {
+    const key = (data[k * 4] << 16) | (data[k * 4 + 1] << 8) | data[k * 4 + 2];
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  let bg = 0;
+  let most = -1;
+  for (const [key, n] of counts) if (n > most) [bg, most] = [key, n];
+  const [br, bgr, bb] = [(bg >> 16) & 255, (bg >> 8) & 255, bg & 255];
+  /* Painted pixels by color, eight steps per channel, so the blur at a mark's edge joins its mark. */
+  const colors = new Map();
+  for (let y = 0; y < h; y += 1)
+    for (let x = 0; x < w; x += 1) {
+      const k = (y * w + x) * 4;
+      if (data[k + 3] === 0) continue;
+      if (Math.abs(data[k] - br) + Math.abs(data[k + 1] - bgr) + Math.abs(data[k + 2] - bb) <= r.ink) continue;
+      const key = ((data[k] >> 5) << 6) | ((data[k + 1] >> 5) << 3) | (data[k + 2] >> 5);
+      let one = colors.get(key);
+      if (!one) colors.set(key, (one = { n: 0, cols: new Uint16Array(w), binN: new Uint32Array(r.bins), rows: Array.from({ length: r.bins }, () => new Uint16Array(h)) }));
+      one.n += 1;
+      one.cols[x] += 1;
+      const bin = Math.min(r.bins - 1, Math.floor((x * r.bins) / w));
+      one.binN[bin] += 1;
+      one.rows[bin][y] += 1;
+    }
+  const tall = Math.max(r.barPx * scale, r.barShare * h);
+  const wide = Math.max(1, Math.round(r.barCols * scale));
+  for (const one of colors.values()) {
+    if (one.n < r.fewest * w * h) continue;
+    let run = 0;
+    for (let x = 0; x < w; x += 1) {
+      run = one.cols[x] >= tall ? run + 1 : 0;
+      if (run >= wide) return true;
+    }
+    /* Per stretch across, the row this color paints most; a few stretches where a label of the same color wins are left out. */
+    const heights = [];
+    for (let b = 0; b < r.bins; b += 1) {
+      if (one.binN[b] < 2 * scale) continue;
+      let best = 0;
+      for (let y = 1; y < h; y += 1) if (one.rows[b][y] > one.rows[b][best]) best = y;
+      heights.push(best);
+    }
+    if (heights.length < r.lineBins) continue;
+    heights.sort((a, b) => a - b);
+    const cut = r.lineTrim;
+    if (heights[heights.length - 1 - cut] - heights[cut] >= r.lineShare * h) return true;
+  }
+  return false;
+}
+
+/** Each chart area of an open page with whether it draws data: `[{ name, w, h, data }]`; an area whose picture fails is left out. */
+export async function measureCharts(page, rules = RULES) {
+  const areas = await page.evaluate(CHART_AREAS, { minW: rules.chart.minW, minH: rules.chart.minH }).catch(() => []);
+  if (!areas.length) return [];
+  const { decodePng } = await import("./device-look.mjs");
+  /* Bars and buttons fixed over the page would land on an area's picture as it scrolls under them: hidden while the pictures are taken. */
+  const hide = () => {
+    for (const el of document.querySelectorAll("body *")) {
+      const at = getComputedStyle(el).position;
+      if ((at === "fixed" || at === "sticky") && !el.querySelector("[data-craft-chart]")) {
+        el.setAttribute("data-craft-hidden", el.style.visibility);
+        el.style.visibility = "hidden";
+      }
+    }
+  };
+  const show = () => {
+    for (const el of document.querySelectorAll("[data-craft-hidden]")) {
+      el.style.visibility = el.getAttribute("data-craft-hidden");
+      el.removeAttribute("data-craft-hidden");
+    }
+  };
+  await page.evaluate(hide).catch(() => undefined);
+  const out = [];
+  for (const area of areas) {
+    try {
+      const picture = decodePng(await page.locator(`[data-craft-chart="${area.at}"]`).first().screenshot({ timeout: 10_000 }));
+      out.push({ name: area.name, w: area.w, h: area.h, data: chartDrawsData(picture, { scale: picture.w / Math.max(1, area.w), rules }) });
+    } catch {
+      /* Not photographed: not judged. */
+    }
+  }
+  await page.evaluate(show).catch(() => undefined);
+  return out;
+}
+
+/** The line of a chart drawn without data where today's screen draws its charts with data. */
+export const emptyChartLine = (chart) =>
+  `the chart ${chart.name} (${chart.w} by ${chart.h} px) draws no data: only axes, grid lines, flat or dashed baselines and labels, while today's screen draws its charts with data. Draw the values as bars or as a line that follows them`;
+
+/**
+ * The refusals of an option page measured against today's screen: today's actions it no longer offers, and its charts drawn with no
+ * data while today's draws data. `option` and `today`: `{ actions, controls, words, charts }`. Returns `[{ rule, line }]`.
+ */
+export function againstToday({ option, today, plan = "" }) {
+  const out = [];
+  const lost = lostActions({ today: today?.actions, controls: option?.controls, words: option?.words, plan });
+  if (lost.length) out.push({ rule: "lost-action", line: lostActionLine(lost) });
+  if ((today?.charts ?? []).some((one) => one.data))
+    for (const chart of option?.charts ?? []) if (!chart.data) out.push({ rule: "empty-chart", line: emptyChartLine(chart) });
+  return out;
+}
+
 /** The drawn text blocks of a page read by COLLECT, as sameness.mjs reads a page: `{ text, tag, size, bold, left, right, width, top, heading }`. */
 export function blocksOf(model) {
   const width = Math.max(1, model.viewport?.w ?? 1);
   return (model.els ?? [])
     .filter((el) => el.text && el.rect && el.rect[2] > 0 && el.rect[3] > 0 && el.s?.vis !== "hidden" && Number(el.s?.op ?? 1) > 0)
-    .map((el) => ({ text: el.text, tag: el.tag, size: Number(el.s?.fs) || 0, bold: Number(el.s?.fw) >= 600, left: el.rect[0] / width, right: (el.rect[0] + el.rect[2]) / width, width: el.rect[2] / width, top: el.rect[1], heading: /^h[1-6]$/.test(el.tag) }))
+    .map((el) => ({ text: el.text, tag: el.tag, size: Number(el.s?.fs) || 0, bold: Number(el.s?.fw) >= 600, left: el.rect[0] / width, right: (el.rect[0] + el.rect[2]) / width, width: el.rect[2] / width, top: el.rect[1], heading: /^h[1-6]$/.test(el.tag), region: Boolean(el.inOption) }))
     .sort((a, b) => (Math.abs(a.top - b.top) > 12 ? a.top - b.top : a.left - b.left));
 }
 
@@ -1363,14 +1667,32 @@ export function optionCovers(model) {
   return texts.length ? texts.filter((el) => el.inOption).length / texts.length : 0;
 }
 
-/** How much of today's screen the option's page draws unchanged (sameness.mjs `sameness`), for the "did not apply" refusal. */
-export function sameAsToday(model, todayModel, { whole, sameness }) {
-  const today = blocksOf(todayModel);
-  const found = sameness(blocksOf(model), today);
+/**
+ * How much of today's screen the option's page draws unchanged (sameness.mjs `sameness`), for the "did not apply" refusal. An
+ * option in the app's slot (its page marks its part and draws words outside it) is measured on its part against today's same part
+ * (visual-world.mjs `todayPart`): the frame around the slot is the app's, drawn alike by every option, and not the option's to change.
+ */
+export function sameAsToday(model, todayModel, { whole, sameness, todayPart = null }) {
+  let today = blocksOf(todayModel);
+  let option = blocksOf(model);
+  if (todayPart && option.some((block) => block.region) && option.some((block) => !block.region)) {
+    today = todayPart({ blocks: today }, { blocks: option });
+    option = option.filter((block) => block.region);
+  }
+  const found = sameness(option, today);
   return { share: found.share, first: found.run?.first ?? "", todayBlocks: today.length, whole };
 }
 
-/** The lines a set of results prints, per frame: its refusals, then its notes. Returns `{ lines, refused, notes, problems }`. */
+/** Whether a frame is today's app, the baseline the options are shown beside: photographed, never judged. */
+export const isTodayFrame = (frame) => frame?.kind === "today";
+
+/** The one line a frame of today's app prints: named as today's app, never as something to fix. */
+export const todayLine = (name) => `${name}: today's app as it is, photographed as the baseline beside the options; the craft check judges only what the exploration builds, so nothing here is to fix`;
+
+/**
+ * The lines a set of results prints, per frame: its refusals, then its notes; a frame of today's app one line naming it as today's.
+ * Returns `{ lines, refused, notes, problems }`.
+ */
 export function resultLines(frames, results) {
   const lines = [];
   let refused = 0;
@@ -1382,7 +1704,12 @@ export function resultLines(frames, results) {
     if (!result) continue;
     if (result.problem) {
       problems += 1;
-      lines.push(`${name}: could not be measured: ${result.problem}`);
+      lines.push(isTodayFrame(frame) ? `${name}: today's app could not be photographed: ${result.problem}` : `${name}: could not be measured: ${result.problem}`);
+      continue;
+    }
+    if (isTodayFrame(frame)) {
+      lines.push(todayLine(name));
+      for (const one of result.steps ?? []) lines.push(`${name}: ${one}`);
       continue;
     }
     refused += Object.values(result.counts ?? {}).reduce((sum, n) => sum + n, 0);
@@ -1428,9 +1755,10 @@ export async function directionFrames({ root, canvasDir, slug, id, look = null }
   /* After the option file's own look: the look name the directions file gives this direction (its "lookName", else its id without
      the number), as the other tools read it. */
   let planned = null;
+  let entry = null;
   try {
     const { readDirections, lookNameOf } = await import("./directions.mjs");
-    const entry = (readDirections(canvasDir, slug).directions ?? []).find((one) => one?.id === id);
+    entry = (readDirections(canvasDir, slug).directions ?? []).find((one) => one?.id === id) ?? null;
     planned = entry ? lookNameOf(entry) : null;
   } catch {
     planned = null;
@@ -1441,7 +1769,7 @@ export async function directionFrames({ root, canvasDir, slug, id, look = null }
     const size = screen?.viewport ?? questionViewport(question, devices) ?? fallback;
     const label = `${question.surface ?? question.id} / ${id}`;
     if (screen) {
-      frames.push({ id: screen.id, label, route: screen.route, steps: screen.steps ?? [], viewport: size, device: screen.device ?? question.device, mark: `${slug}/${question.id}/${id}:`, page: question.id });
+      frames.push({ id: screen.id, label, route: screen.route, steps: screen.steps ?? [], viewport: size, device: screen.device ?? question.device, mark: `${slug}/${question.id}/${id}:`, page: question.id, plan: pagePlanText(entry, question.id) });
       continue;
     }
     const file = path.join(canvasDir, "project", "explore", slug, question.id);
@@ -1463,13 +1791,14 @@ export async function directionFrames({ root, canvasDir, slug, id, look = null }
         device: question.device,
         mark: `${slug}/${question.id}/${id}:`,
         page: question.id,
+        plan: pagePlanText(entry, question.id),
         component: true,
       });
       continue;
     }
     if (!question.today?.route) continue;
     const name = look ?? (own ? lookOfFile(path.join(file, own)) : null) ?? planned ?? id.replace(/^\d+-/, "");
-    frames.push({ id: `${question.id}-${id}`, label, route: question.today.route, steps: (question.today.steps ?? []).filter((step) => !("waitText" in step)), viewport: size, device: question.device, look: name, page: question.id });
+    frames.push({ id: `${question.id}-${id}`, label, route: question.today.route, steps: (question.today.steps ?? []).filter((step) => !("waitText" in step)), viewport: size, device: question.device, look: name, page: question.id, plan: pagePlanText(entry, question.id) });
   }
   if (frames.length === 0) return { problem: `the ${slug} map plans no page for "${id}" that can be opened: name the direction by its option file's name, on pages with a "today" route` };
   /* Frames the canvas runtime draws (a plain app's options) get the runtime, as their capture does; a component option is compiled
@@ -1510,20 +1839,50 @@ export async function runtimeOf({ root, canvasDir, slug }) {
 }
 
 /** The round's lines from a set of results: `{ refused, notes }`, each line naming its frame; a frame not measured is refused. */
-export function craftLinesOf(frames, results) {
-  const refused = [];
+export function craftLinesOf(frames, results, { canvasDir = null, slug = null, passed = passedLookOf } = {}) {
   const notes = [];
+  /* What is left to fix, by option: listed in the hand-over, never a reason to keep the round off the canvas. */
+  const left = {};
   for (const frame of frames) {
     const result = results?.[frame.id];
     const name = frame.label ?? frame.id;
-    if (!result) refused.push(`${name}: the craft check did not measure it`);
-    else if (result.problem) refused.push(`${name}: the craft check could not measure it: ${result.problem}`);
+    if (isTodayFrame(frame) && !result?.problem) continue;
+    const leave = (line) => (left[name] ??= []).push(line);
+    if (!result) leave("the craft check did not measure it");
+    else if (result.problem) leave(`the craft check could not measure it: ${result.problem}`);
     else {
-      for (const one of result.refusals) refused.push(`${name}: ${one.line}`);
+      /* A direction whose look check passed on these same files was measured clean under these same rules: a line now is the
+         round's page, not the direction's work, so it is not handed back to its builder. */
+      const clean = canvasDir && slug ? passed({ canvasDir, slug, frameId: frame.id }) : false;
+      if (!clean) for (const one of result.refusals) leave(one.line);
       for (const one of result.notes) notes.push(`${name}: ${one}`);
     }
   }
-  return { refused, notes };
+  return { refused: [], left, notes: [...notes, ...Object.entries(left).flatMap(([name, lines]) => lines.map((line) => `left to fix in ${name}: ${line}`))] };
+}
+
+/**
+ * Whether the direction a round frame belongs to (`<page>-<direction id>`) passed its look check on the files it has now: its
+ * record (`look-<id>.json`, written only by a clean run) is newer than every option file of that direction.
+ */
+export function passedLookOf({ canvasDir, slug, frameId }) {
+  const explore = path.join(canvasDir, "project", "explore", slug);
+  let ids = [];
+  try {
+    const parsed = JSON.parse(readFileSync(path.join(explore, "directions.json"), "utf8"));
+    ids = (Array.isArray(parsed) ? parsed : (parsed?.directions ?? [])).map((one) => one?.id).filter((one) => typeof one === "string");
+  } catch {
+    return false;
+  }
+  const id = ids.find((one) => String(frameId).endsWith(`-${one}`));
+  if (!id) return false;
+  const record = path.join(canvasDir, "rounds", slug, `look-${id}.json`);
+  if (!existsSync(record)) return false;
+  const at = statSync(record).mtimeMs;
+  for (const question of readdirSync(explore, { withFileTypes: true }).filter((one) => one.isDirectory()))
+    for (const file of readdirSync(path.join(explore, question.name)))
+      if (file.startsWith(`${id}.`) && statSync(path.join(explore, question.name, file)).mtimeMs > at) return false;
+  return true;
 }
 
 /* ------------------------------------------------------------------ the command line */
@@ -1555,9 +1914,14 @@ async function main() {
   const finish = (frames, results) => {
     const { lines, refused, notes, problems } = resultLines(frames, results);
     for (const line of lines) console.log(line);
+    const onlyToday = frames.every(isTodayFrame);
     if (problems) {
-      console.log(`CRAFT FAIL (${problems} screen(s) could not be measured; their lines say why)`);
+      console.log(onlyToday ? `today's app: ${problems} screen(s) could not be photographed; their lines say why` : `CRAFT FAIL (${problems} screen(s) could not be measured; their lines say why)`);
       process.exit(2);
+    }
+    if (onlyToday) {
+      console.log(`today's app photographed (${frames.length} screen(s), the baseline beside the options, not judged)`);
+      process.exit(0);
     }
     console.log(refused ? `CRAFT FAIL (${refused} line(s) to fix on ${frames.length} screen(s); ${notes} note(s))` : `CRAFT PASS (${frames.length} screen(s) measured; ${notes} note(s))`);
     process.exit(refused ? 1 : 0);
@@ -1629,10 +1993,13 @@ async function main() {
       const steps = argOf("steps") ? JSON.parse(argOf("steps")) : [];
       const label = argOf("label") ?? "page";
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(label)) stop("--label names the pictures: letters, digits, dots, dashes and underscores");
-      const frame = { id: "page", label, page: label, route: `${address.pathname}${address.search}${address.hash}`, steps, viewport: { w, h }, device: device ?? undefined, look: argOf("look") ?? undefined };
       const shots = argOf("shots") ? path.resolve(argOf("shots")) : null;
-      finish([frame], await checkFrames({ base: address.origin, frames: [frame], settings, root, canvasDir, files, shots, impeccable: detectorOff ? false : undefined, quality }));
-    } else stop("reads --canvas <slug> --direction <id> [--shots <dir>] [--no-detector], --frames <in.json> [<out.json>], or --url <address> [--look <name>] [--viewport <w>x<h>] [--device phone|tablet|desktop] [--steps '<json>'] [--label <name>] [--shots <dir>] [--no-detector]; any form takes --quality");
+      /* Today's pictures go to a folder named `today` (evidence/<slug>/today): that run is today's app, not an option. */
+      if (argv.includes("--today") && argOf("look")) stop("--today photographs today's app as it is, and --look switches on a direction: leave one off");
+      const today = argv.includes("--today") || (!argOf("look") && Boolean(shots) && path.basename(shots) === "today");
+      const frame = { id: "page", label, page: label, route: `${address.pathname}${address.search}${address.hash}`, steps, viewport: { w, h }, device: device ?? undefined, look: argOf("look") ?? undefined, ...(today ? { kind: "today" } : {}) };
+      finish([frame], await checkFrames({ base: address.origin, frames: [frame], settings, root, canvasDir, files, shots, impeccable: detectorOff || today ? false : undefined, quality: quality && !today }));
+    } else stop("reads --canvas <slug> --direction <id> [--shots <dir>] [--no-detector], --frames <in.json> [<out.json>], or --url <address> [--look <name>] [--viewport <w>x<h>] [--device phone|tablet|desktop] [--steps '<json>'] [--label <name>] [--shots <dir>] [--today] [--no-detector]; any form takes --quality");
   } catch (error) {
     stop(String(error?.message ?? error).split("\n")[0]);
   }

@@ -13,6 +13,7 @@
  *   /dialog     a dialog fixed over the whole window in one flat color, so a picture can show whether the page was laid out at the
  *               full height of its viewport (`#123456` to the last row) or at a shorter one (white under it)
  *   /plain      two lines of text
+ *   /report     a page that reads `/api/rest/trips` and shows none of it, so held, emptied or failed it looks as it does at rest
  *   /goals      two buttons whose names share a word, for an origin named by a Playwright selector
  *   /dev-badge  a dev server's indicator: a red badge in the shadow root of a <nextjs-portal>
  *   /account    a session read from localStorage and checked with a POST (`/api/session/verify`); without it, off to /login
@@ -123,6 +124,8 @@ const pages = (apiPort) => ({
       `<p>The page behind the dialog</p><div role="dialog" aria-label="Full" style="position:fixed;inset:0;background:#123456;color:#fff;padding:40px;font-size:24px">Dialog over the whole window</div>`,
     ),
   "/plain": () => shell("Plain", `<p>Nothing else is on this page</p>`),
+  /* A page that reads data and shows none of it: held, emptied or failed, it looks the same as at rest. */
+  "/report": () => shell("Report", `<h2>Weekly Report</h2><p>Visitors this week</p>`, `fetch("/api/rest/trips").then((r) => r.json()).catch(() => {});`),
   "/marker": () => shell("Marker", `<div><p>A card</p>/* design-canvas:local */</div>`),
   /* A session kept in localStorage and checked with a POST on every load, as many apps do: no session, or a check that does not
      come back, sends the page to the sign-in route. */

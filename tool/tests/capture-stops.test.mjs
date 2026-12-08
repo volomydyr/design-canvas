@@ -3,8 +3,9 @@
  *
  *   node --test tool/tests/capture-stops.test.mjs
  *
- * 1. A run stopped before it finished (a signal, or its browser killed under it, which is what a stopped round's watchdog does)
- *    records none of the frames it did not finish as failed (`rounds/<slug>/last-run.json`).
+ * 1. A run stopped before it finished (a signal, or its browser killed under it once the round that started it is gone, which is
+ *    what a stopped round's watchdog does) records none of the frames it did not finish as failed (`rounds/<slug>/last-run.json`).
+ *    A browser killed while its run goes on (the system ending it for memory) is opened again once and every frame is taken.
  * 2. A page that does not open on the first visit to its route in a run (a cold dev server compiling it) is opened once more
  *    and the frame taken again, alone, before it counts as failed.
  * 3. A frame with a good picture whose retake fails keeps showing the good picture: a retake that never holds still is not
@@ -83,12 +84,12 @@ function project(screens, { shots = [] } = {}) {
 }
 
 /** `capture.mjs` run for real: resolves to `{ code, out }`; `child` and `soFar()` for a test that acts while it runs. */
-function capture({ root, screensFile }, extra = []) {
+function capture({ root, screensFile }, extra = [], env = {}) {
   let out = "";
   const child = spawn(
     process.execPath,
     [path.join(TOOL, "capture.mjs"), "--canvas", "stops", "--screens-file", screensFile, "--url", base, "--no-warm", "--no-login-check", "--no-delta", "--lanes", "1", ...extra, "--project", root],
-    { cwd: root, env: { ...process.env, CLAUDECODE: "" } },
+    { cwd: root, env: { ...process.env, CLAUDECODE: "", ...env } },
   );
   child.stdout.on("data", (chunk) => (out += chunk));
   child.stderr.on("data", (chunk) => (out += chunk));
@@ -132,17 +133,38 @@ test("a run stopped by a signal while a page is opening records no failed frame"
   assert.equal(lastRun(one.canvas)?.failed?.includes("hang-signal") ?? false, false, out);
 });
 
-test("a run whose browser is killed under it records the frames it did not finish as stopped, never as failed", skip, async () => {
+test("a run whose browser is killed after the round that started it is gone records the frames it did not finish as stopped, never as failed", skip, async () => {
   const one = project([frame("hang-killed", "/hang", "Never")]);
-  const run = capture(one);
+  /* A stand-in for the round that started the capture (`CANVAS_OWNER_PID`): gone before the browser, as when a round is stopped. */
+  const owner = spawn("sleep", ["60"]);
+  const run = capture(one, [], { CANVAS_OWNER_PID: String(owner.pid) });
   await until(() => /capturing 1 screen/.test(run.soFar()), "the capture to start its frames");
   let browser = null;
   await until(() => (browser = browserOf(run.child.pid)) !== null, "the capture's browser");
   await new Promise((resolve) => setTimeout(resolve, 500));
+  owner.kill("SIGKILL");
+  await new Promise((resolve) => setTimeout(resolve, 300));
   process.kill(-browser, "SIGKILL");
   const { out } = await run.done;
   assert.deepEqual(lastRun(one.canvas)?.failed ?? [], [], out);
   assert.match(out, /hang-killed/);
+  assert.doesNotMatch(out, /it is opened again/, "a stopped run's browser is never opened again");
+});
+
+test("a browser killed while its run goes on is opened again once and every frame is taken", skip, async () => {
+  const frames = Array.from({ length: 8 }, (_, n) => frame(`alive-${n}`, `/page-${n}`, "Cold Route"));
+  const one = project(frames);
+  const run = capture(one);
+  await until(() => /^ok\s+alive-/m.test(run.soFar()), "a first frame taken");
+  let browser = null;
+  await until(() => (browser = browserOf(run.child.pid)) !== null, "the capture's browser");
+  process.kill(-browser, "SIGKILL");
+  const { code, out } = await run.done;
+  assert.match(out, /capture: the browser closed under the run \(its process was killed \(SIGKILL\)[^\n]*it is opened again/, out);
+  assert.equal(out.match(/it is opened again/g).length, 1, out);
+  assert.equal(code, 0, out);
+  assert.deepEqual(lastRun(one.canvas)?.failed ?? [], [], out);
+  assert.deepEqual(manifest(one.canvas).shots.map((shot) => shot.screenId).sort(), frames.map((one) => one.id).sort(), out);
 });
 
 /* ------------------------------------------------------------------ 2. a cold first visit */

@@ -161,7 +161,8 @@ test("buildHeapMb starts the build with that heap, and the server is started wit
   assert.equal(app.error, undefined, app.error);
   assert.deepEqual(builds(root).map((one) => one.heap), ["10240"], "one build, with the asked heap");
   assert.equal(said.some((line) => /ran out of memory/.test(line)), false);
-  assert.doesNotMatch(JSON.parse(readFileSync(path.join(root, "serve-env.json"), "utf8")).NODE_OPTIONS ?? "", /max-old-space-size/);
+  /* The server the run starts gets the same asked heap as the build. */
+  assert.match(JSON.parse(readFileSync(path.join(root, "serve-env.json"), "utf8")).NODE_OPTIONS ?? "", /max-old-space-size=10240/);
 });
 
 test("a build that runs out of memory is built once more with a larger heap, in one line naming the setting", async () => {

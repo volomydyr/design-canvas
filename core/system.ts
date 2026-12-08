@@ -669,7 +669,7 @@ function groupRank(group: string, first: number, tokens: boolean): number {
   if (token >= 0) return token - 1000;
   /* A group of design code the list does not name still comes before the parts, in declared order. */
   if (tokens) return first - 500;
-  const known = [...SYSTEM_GROUPS, ...SYSTEM_MORE_GROUPS].indexOf(group);
+  const known = ([...SYSTEM_GROUPS, ...SYSTEM_MORE_GROUPS] as readonly string[]).indexOf(group);
   if (known >= 0) return known;
   if (group === SYSTEM_OTHER) return Number.MAX_SAFE_INTEGER;
   return SYSTEM_GROUPS.length + SYSTEM_MORE_GROUPS.length + first;
@@ -1286,14 +1286,14 @@ function typeSheet(rows: SystemRow[], index: TokenIndex, room: number): Sheet {
   }
   const ordered = [...steps.values()].sort((a, b) => b.style.size - a.style.size || b.style.weight - a.style.weight);
   const marks: FoundationMark[] = [];
-  let y = F.padY;
+  let y: number = F.padY;
   let w = 0;
   const sample = "The quick brown fox jumps";
   /* The ramp reads largest first down each column, then on into the next, as many columns as the width holds. */
   const columnW = F.rampLabel + F.rampGap + Math.max(0, ...ordered.map((step) => widthOf(sample, step.style.size, 0.62)));
   const columns = Math.max(1, Math.min(Math.floor((room - F.padX * 2 + F.columnGap) / (columnW + F.columnGap)), Math.ceil(ordered.length / 5)));
   const perColumn = Math.ceil(ordered.length / columns);
-  let bottom = y;
+  let bottom: number = y;
   ordered.forEach((step, i) => {
     const x0 = F.padX + Math.floor(i / perColumn) * (columnW + F.columnGap);
     if (i % perColumn === 0) y = F.padY;
@@ -1359,10 +1359,10 @@ function scaleSheet(rows: SystemRow[], index: TokenIndex, radius: boolean, unit:
   const columns = Math.max(1, Math.min(fits, Math.ceil(steps.length / F.stepsPerColumn)));
   const perColumn = Math.ceil(steps.length / columns);
   const marks: FoundationMark[] = [];
-  let bottom = F.padY;
+  let bottom: number = F.padY;
   for (let c = 0; c < columns; c += 1) {
     const x = F.padX + c * (columnW + F.columnGap);
-    let y = F.padY;
+    let y: number = F.padY;
     for (const [n, names] of steps.slice(c * perColumn, (c + 1) * perColumn)) {
       const lines = wrapWords(names.join(", "), F.code, F.namesW);
       const shapeH = radius ? 56 : 12;

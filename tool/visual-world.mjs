@@ -19,6 +19,8 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { rgbaOf } from "./css-color.mjs";
+
 /** The computed styles a snapshot keeps for each drawn node. */
 export const SNAP_STYLES = [
   "display",
@@ -103,13 +105,8 @@ export function treeOf(snap) {
 
 /* ------------------------------------------------------------------ colors */
 
-/** A CSS color as `[r, g, b, a]` (0-255, alpha 0-1), or null. */
-export function rgbaOf(text) {
-  const hit = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)/.exec(String(text ?? ""));
-  if (!hit) return String(text ?? "").trim() === "transparent" ? [0, 0, 0, 0] : null;
-  const alpha = hit[4] === undefined ? 1 : hit[4].endsWith("%") ? Number.parseFloat(hit[4]) / 100 : Number(hit[4]);
-  return [Number(hit[1]), Number(hit[2]), Number(hit[3]), alpha];
-}
+/* Every color the page reports (rgb, hex, hsl, hwb, lab, lch, oklab, oklch, color(), color-mix()) is read as sRGB by one reader. */
+export { rgbaOf };
 /** A color laid over another (alpha over an opaque base). */
 const over = (top, base) => (top[3] >= 1 ? top : [0, 1, 2].map((k) => top[k] * top[3] + base[k] * (1 - top[3])).concat(1));
 /** Relative luminance (WCAG). */
@@ -156,6 +153,8 @@ const LETTER = /[\p{L}\p{N}]/u;
  *   boxes       every container: a box that paints itself (a fill other than what is behind it, a border or a shadow) and is wide
  *               enough to hold content: `{ id, left, width, top, height, fill, radius, shadow, border, region }`
  *   icons       every small picture: `{ sig, size, region }`, `sig` naming the drawing (its file, its path data, or "emoji")
+ *   marks       every wordless thing drawn: a picture, a small painted shape, a control with no words of its own:
+ *               `{ kind: "picture" | "paint" | "control", w, h, x, y, region }`, in CSS px
  *   faults      `{ kind: "unseen" | "broken", text, region }`: words in the color of their ground, a word broken across lines
  */
 export function readPage(tree, { region = null } = {}) {
@@ -170,6 +169,7 @@ export function readPage(tree, { region = null } = {}) {
   const blocks = [];
   const boxes = [];
   const icons = [];
+  const marks = [];
   const faults = [];
   const inRegion = (node) => (region ? region(node) : true);
   const shown = (node) => {
@@ -207,17 +207,26 @@ export function readPage(tree, { region = null } = {}) {
       const small = w > 0 && h > 0 && w <= 64 && h <= 64;
       const url = (value) => /url\(["']?([^"')]+)["']?\)/.exec(String(value ?? ""))?.[1] ?? null;
       const art = url(styles["mask-image"]) ?? url(styles["-webkit-mask-image"]) ?? (small ? url(styles["background-image"]) : null);
-      if (small && node.tag === "svg") icons.push({ sig: `svg:${svgSignature(node)}`, size: Math.round(Math.max(w, h)), region: here });
-      else if (small && node.tag === "img" && node.attrs.src) icons.push({ sig: `img:${packOf(node.attrs.src)}`, size: Math.round(Math.max(w, h)), region: here });
-      else if (art) icons.push({ sig: `art:${packOf(art)}`, size: Math.round(Math.max(w, h)), region: here });
+      const at = { left: x / width, top: y };
+      if (small && node.tag === "svg") icons.push({ sig: `svg:${svgSignature(node)}`, size: Math.round(Math.max(w, h)), region: here, ...at });
+      else if (small && node.tag === "img" && node.attrs.src) icons.push({ sig: `img:${packOf(node.attrs.src)}`, size: Math.round(Math.max(w, h)), region: here, ...at });
+      else if (art) icons.push({ sig: `art:${packOf(art)}`, size: Math.round(Math.max(w, h)), region: here, ...at });
+      /* A wordless thing drawn: a picture of any size, a small painted shape (a dot, a pill, a bar), or a pressable control with no
+         words of its own (an arrow, a dot that is a button). A part whose change is wordless (how a gallery is moved through) is
+         told apart from today's by these, never by its words. */
+      const wordless = !node.children.some((child) => child.type === 3 && String(child.value ?? "").trim());
+      const pressable = ["button", "a"].includes(node.tag) || ["button", "tab", "link", "slider"].includes(String(node.attrs?.role ?? ""));
+      const kind = node.tag === "img" || node.tag === "svg" || node.tag === "picture" || node.tag === "video" ? "picture" : wordless && pressable ? "control" : wordless && small && (differs || border || shadow) ? "paint" : null;
+      if (kind && w >= 2 && h >= 2) marks.push({ kind, w: Math.round(w), h: Math.round(h), x, y, region: here });
     }
     let text = squeeze(node.children.filter((child) => child.type === 3).map((child) => child.value).join(" "));
     if (!text && node.tag === "input") text = squeeze(node.input?.value || node.attrs?.placeholder || "");
     if (text && !gone && shown(node)) {
       const [x, y, w, h] = node.layout.box;
-      const color = over(rgbaOf(styles.color) ?? [0, 0, 0, 1], groundHere);
+      const read = rgbaOf(styles.color);
+      const color = over(read ?? [0, 0, 0, 1], groundHere);
       const pictograph = EMOJI.test(text) && text.replace(/\s/g, "").length <= 4;
-      if (pictograph) icons.push({ sig: "emoji", size: Math.round(Math.max(w, h)), region: here });
+      if (pictograph) icons.push({ sig: "emoji", size: Math.round(Math.max(w, h)), region: here, left: x / width, top: y });
       else {
         blocks.push({
           text,
@@ -237,8 +246,9 @@ export function readPage(tree, { region = null } = {}) {
           region: here,
         });
         /* Words in the color of what is behind them: unseen. */
-        /* Words in the color of what is behind them: a suspect here, confirmed on the page's own pixels (`confirmFaults`). */
-        if (contrast(color, groundHere) < 1.35 || !knownHere) {
+        /* Words in the color of what is behind them: a suspect here, confirmed on the page's own pixels (`confirmFaults`); words
+           in a color that cannot be read are left to the pixels too. */
+        if (!read || contrast(color, groundHere) < 1.35 || !knownHere) {
           const runs = node.children.filter((child) => child.type === 3).flatMap((child) => child.lines ?? []).map((line) => line.box);
           const box = runs.length
             ? [Math.min(...runs.map((b) => b[0])), Math.min(...runs.map((b) => b[1])), Math.max(...runs.map((b) => b[0] + b[2])) - Math.min(...runs.map((b) => b[0])), Math.max(...runs.map((b) => b[1] + b[3])) - Math.min(...runs.map((b) => b[1]))]
@@ -268,7 +278,7 @@ export function readPage(tree, { region = null } = {}) {
   /* A page whose own background is a gradient or a picture (on html or body) has no one color behind its words either. */
   const plainPage = [html, body].every((node) => String(node?.layout?.styles?.["background-image"] ?? "none") === "none");
   visit(body, background, 0, region ? false : true, false, plainPage);
-  return { width, background: hex(background), blocks, boxes, icons, faults };
+  return { width, background: hex(background), blocks, boxes, icons, marks, faults };
 }
 
 /**
@@ -402,7 +412,9 @@ export function worldOf(read) {
     text: most(blocks.map((block) => [block.color, weight(block)])),
     accent,
     accents,
-    icons: [...new Set(read.icons.map((icon) => icon.sig))],
+    /* The icons a design draws: inside its region when the page marks one (a direction drawn in the app's slot keeps the app's
+       own frame around it, a sidebar or a top bar, whose icons are not the design's), else on the whole page. */
+    icons: [...new Set((read.icons.some((icon) => icon.region) ? read.icons.filter((icon) => icon.region) : read.icons).map((icon) => icon.sig))],
     corners: { radius, boxed: Math.round(boxed * 100) / 100 },
   };
 }
@@ -534,7 +546,88 @@ export function todayPart(today, option) {
     if (at === -1) break;
     to = at;
   }
-  return today.blocks.slice(from, to).map((block) => ({ ...block, region: true }));
+  /* A frame beside the part (a sidebar) reads in among the part's rows: its words, where the option's page draws them outside its
+     part at the same place, are the frame's, not the part's. */
+  const frame = (block) => outside.some((one) => one.text === block.text && Math.abs(one.top - block.top) <= 12 && Math.abs(one.left - block.left) <= 0.06);
+  return today.blocks.slice(from, to).filter((block) => !frame(block)).map((block) => ({ ...block, region: true }));
+}
+
+/**
+ * Whether a read marks the option's part and draws words outside it too: an option in the app's slot, with the app's own frame
+ * (a sidebar, a top bar, a header above the slot) around it. That frame is not the option's to change, so nothing about it is
+ * judged as the option's.
+ */
+export const framedBySlot = (read) => Boolean(read?.blocks?.some((block) => block.region) && read.blocks.some((block) => !block.region));
+
+/** The color most of a set of words sits on (by how many letters), or `fallback`. */
+const groundOf = (blocks, fallback) => {
+  const tally = new Map();
+  for (const block of blocks) if (block.ground) tally.set(block.ground, (tally.get(block.ground) ?? 0) + Math.max(1, block.text.length));
+  return [...tally].sort((a, b) => b[1] - a[1])[0]?.[0] ?? fallback;
+};
+
+/**
+ * An option's read cut to its part (`region`): its words, containers and icons there, and as its page color the color its words sit
+ * on there, which the option paints or leaves; the page's own color around the slot is the app's.
+ */
+export function regionRead(read) {
+  const blocks = read.blocks.filter((one) => one.region);
+  return { ...read, blocks, boxes: read.boxes.filter((one) => one.region), icons: read.icons.filter((one) => one.region), background: groundOf(blocks, read.background) };
+}
+
+/** How far a container or an icon of today's part may reach past the words of that part: its padding, as a share across and in px down. */
+const PART_REACH = { across: 0.04, down: 48 };
+
+/**
+ * Today's read cut to the part an option takes (`todayPart`, today's page marking no part): its words there, the containers and
+ * icons inside the area those words span, and the color those words sit on, read the same way as `regionRead` reads the option.
+ */
+export function todayRegionRead(today, option) {
+  const blocks = todayPart(today, option);
+  if (!blocks.length) return today;
+  const left = Math.min(...blocks.map((one) => one.left)) - PART_REACH.across;
+  const right = Math.max(...blocks.map((one) => one.left + one.width)) + PART_REACH.across;
+  const top = Math.min(...blocks.map((one) => one.top)) - PART_REACH.down;
+  const bottom = Math.max(...blocks.map((one) => one.top + (one.height ?? 0))) + PART_REACH.down;
+  const inside = (one) => one.left >= left && one.left + (one.width ?? 0) <= right && one.top >= top && one.top + (one.height ?? 0) <= bottom;
+  return {
+    ...today,
+    blocks,
+    boxes: today.boxes.filter(inside).map((one) => ({ ...one, region: true })),
+    icons: today.icons.filter((one) => typeof one.left === "number" && inside(one)).map((one) => ({ ...one, region: true })),
+    background: groundOf(blocks, today.background),
+  };
+}
+
+/**
+ * The wait before a page is judged, as the capture waits for a frame: its requests quiet (network.mjs, the capture's `QUIET_MS`),
+ * no loading mark drawn (shoot.mjs `VISIBLE_LOADING`), and whatever `ready` asks for present (a chart drawn with data, say). A
+ * machine under load answers slowly, so the wait goes on while the page still asks for data or shows a loading mark, up to
+ * `capMs`; a page whose requests have been quiet for `stillMs` while `ready` still says no has nothing more coming, and is judged
+ * as it is. `stillMs` and `capMs` are the capture's own loading hold (`LOADING_IDLE_MS`, `LOADING_CEILING_MS`).
+ */
+export const DATA_WAIT = { quietMs: 400, stillMs: 4_000, capMs: 20_000, pollMs: 200 };
+
+/**
+ * Wait on `page` as `DATA_WAIT` says. `tracker` is network.mjs `trackRequests(page)`, put on before the page was opened; `ready()` an
+ * optional async check that the data is drawn. Returns `{ settled, loading, waited }`: `settled` false when the cap ended the wait,
+ * `loading` the loading mark still drawn then (or null).
+ */
+export async function waitForData(page, { tracker, ready = null, wait = DATA_WAIT, sleep = (ms) => page.waitForTimeout(ms) } = {}) {
+  const { LOADING_MARKS, VISIBLE_LOADING } = await import("./shoot.mjs");
+  const started = Date.now();
+  const left = () => Math.max(0, wait.capMs - (Date.now() - started));
+  const loadingNow = () => page.evaluate(VISIBLE_LOADING, { selector: LOADING_MARKS }).catch(() => null);
+  for (;;) {
+    const quiet = tracker ? await tracker.quiet({ quietMs: wait.quietMs, capMs: left() }) : { quiet: true };
+    const loading = await loadingNow();
+    const drawn = !loading && quiet.quiet && (ready ? await ready().catch(() => true) : true);
+    if (drawn) return { settled: true, loading: null, waited: Date.now() - started };
+    if (left() === 0) return { settled: false, loading, waited: Date.now() - started };
+    /* Not drawn yet with nothing asked for a while and no loading mark: nothing more is coming. */
+    if (!loading && quiet.quiet && tracker && (await tracker.quiet({ quietMs: wait.stillMs, capMs: 0 })).quiet) return { settled: true, loading: null, waited: Date.now() - started };
+    await sleep(Math.min(wait.pollMs, left()));
+  }
 }
 
 /**
@@ -549,6 +642,7 @@ export async function readFrames({ base, frames, settings, root, canvasDir, slug
   const { parseClock } = await import("./runtime/canvas-runtime.js");
   const { runSteps } = await import("./steps.mjs");
   const { LOADING_MARKS, VISIBLE_LOADING } = await import("./shoot.mjs");
+  const { trackRequests } = await import("./network.mjs");
   const { closeBrowser } = await import("./browser-lifecycle.mjs");
   const dismissals = loadDismissals(canvasDir, slug, who);
   const browser = await launchBrowser(chromium, { who, storageState: settings.storageState, camera: false });
@@ -593,10 +687,12 @@ export async function readFrames({ base, frames, settings, root, canvasDir, slug
           }, storage.local);
         await seedDismissals(context, dismissals.seeds ?? {});
         const page = await context.newPage();
+        const tracker = trackRequests(page);
         await page.goto(new URL(frame.route, base).href, { waitUntil: "load", timeout: 30_000 });
         if (frame.steps?.length) await runSteps(page, frame.steps, { dismissals });
         if (frame.mark) await page.waitForSelector(`[data-explore-state^="${frame.mark}"]`, { timeout: 15_000 }).catch(() => undefined);
-        await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
+        /* The page's data, as the capture waits for it: a slow machine is waited for, never read half loaded. */
+        await waitForData(page, { tracker });
         await page.evaluate(() => document.fonts?.ready).catch(() => undefined);
         await page.waitForTimeout(300);
         const tree = await snapshotOf(page);
@@ -620,15 +716,31 @@ export async function readFrames({ base, frames, settings, root, canvasDir, slug
   return out;
 }
 
+/**
+ * The wordless marks of a read (`readPage` `marks`) inside the area a part's words span (`blocks`, reaching past them by
+ * `PART_REACH`), and the part's top left in CSS px (`origin`), or null when the part has no words to place it by.
+ */
+export function marksIn(read, blocks) {
+  if (!blocks?.length || !Array.isArray(read?.marks)) return null;
+  const width = Math.max(Number(read.width) || 1, 1);
+  const left = (Math.min(...blocks.map((one) => one.left)) - PART_REACH.across) * width;
+  const right = (Math.max(...blocks.map((one) => one.left + (one.width ?? 0))) + PART_REACH.across) * width;
+  const top = Math.min(...blocks.map((one) => one.top)) - PART_REACH.down;
+  const bottom = Math.max(...blocks.map((one) => one.top + (one.height ?? 0))) + PART_REACH.down;
+  const marks = read.marks.filter((one) => one.x >= left && one.x + one.w <= right && one.y >= top && one.y + one.h <= bottom);
+  return { marks, origin: { x: Math.min(...blocks.map((one) => one.left)) * width, y: Math.min(...blocks.map((one) => one.top)) } };
+}
+
 /* ------------------------------------------------------------------ one screen's options, judged */
 
 /**
  * Every check of one screen's options on what their pages draw: the structure (sameness.mjs), the visual world for the
  * exploration's kind, and the faults. `today` is `{ blocks, read }` (today's part as blocks, today's whole page read), `options`
  * `[{ n, label, file, blocks, read }]`, `whole` whether the options take the whole screen, `kind` "new design" or "restructure".
- * Each line names the option's file. Returns `{ problems, scores }`.
+ * Each line names the option's file. `only: "world"` judges the visual world alone (the builder's look check). Returns
+ * `{ problems, scores }`.
  */
-export async function judgeOptions({ screen, kind, whole, today, options: all, rel = (file) => file }) {
+export async function judgeOptions({ screen, kind, whole, today, options: all, rel = (file) => file, only = null }) {
   const { samenessProblems } = await import("./sameness.mjs");
   const named = (line, one) => (one?.file ? `${rel(one.file)}: ${line}` : line);
   /* A page read while it still said it was loading is no evidence of a design: it is named as that, and left out of every
@@ -640,18 +752,40 @@ export async function judgeOptions({ screen, kind, whole, today, options: all, r
   const loadingLines = all.filter((one) => loadingOf(one.read)).map((one) => named(stillLoading(`option ${one.n} (${one.label})`, loadingOf(one.read)), one));
   const options = all.filter((one) => !loadingOf(one.read));
   const byN = new Map(options.map((one) => [one.n, one]));
-  const structure = samenessProblems({ screen, today: today.blocks ?? [], whole, options: options.map((one) => ({ n: one.n, label: one.label, blocks: one.blocks ?? [] })) });
+  /* An option in the app's slot is judged on what it can change: its part, against today's same part, never the frame around the
+     slot, which every option and today's screen draw alike. */
+  const framed = Boolean(today.read) && options.length > 0 && options.every((one) => framedBySlot(one.read));
+  const todayBlocks = framed ? todayPart(today.read, options[0].read) : (today.blocks ?? []);
+  const blocksOf = (one) => (framed ? one.read.blocks.filter((block) => block.region) : (one.blocks ?? []));
+  /* In a part, its wordless drawing (`marks`) is judged beside its words, each side cut to the area its part's words span. */
+  const partMarks = (read, blocks) => (whole || !Array.isArray(read?.marks) ? null : marksIn(read, blocks));
+  const todayMarks = partMarks(today.read, todayBlocks);
+  const structure =
+    only === "world"
+      ? { problems: [], scores: [] }
+      : samenessProblems({
+          screen,
+          today: todayBlocks,
+          whole,
+          ...(todayMarks ? { todayMarks: todayMarks.marks, todayOrigin: todayMarks.origin } : {}),
+          options: options.map((one) => {
+            const blocks = blocksOf(one);
+            const own = todayMarks ? partMarks(one.read, blocks) : null;
+            return { n: one.n, label: one.label, blocks, ...(own ? { marks: own.marks, origin: own.origin } : {}) };
+          }),
+        });
   const problems = structure.problems.map((line) => named(line, byN.get(Number(/option (\d+)/.exec(line)?.[1]))));
   const scores = structure.scores.map((one) => ({ ...one, measure: "structure" }));
   /* A whole screen is judged for the exploration's kind; a part of a screen (a slot) only for a restructure, on what it draws. */
-  const partOf = (read) => (whole ? read : { ...read, blocks: read.blocks.filter((one) => one.region), boxes: read.boxes.filter((one) => one.region), icons: read.icons.filter((one) => one.region) });
+  const partOf = (read) => (whole ? (framed ? regionRead(read) : read) : { ...read, blocks: read.blocks.filter((one) => one.region), boxes: read.boxes.filter((one) => one.region), icons: read.icons.filter((one) => one.region) });
   if ((whole || kind === "restructure") && today.read && options.every((one) => one.read)) {
     const palette = { fonts: [...new Set(today.read.blocks.map((block) => block.family))], colors: [...new Set([today.read.background, ...today.read.blocks.map((block) => block.color), ...today.read.boxes.map((box) => box.fill)])] };
-    const worlds = worldProblems({ screen, kind: kind === "new design" ? "new" : "restructure", today: worldOf(today.read), options: options.map((one) => ({ n: one.n, label: one.label, world: worldOf(partOf(one.read)) })), palette });
+    const todayWorld = worldOf(framed && whole ? todayRegionRead(today.read, options[0].read) : today.read);
+    const worlds = worldProblems({ screen, kind: kind === "new design" ? "new" : "restructure", today: todayWorld, options: options.map((one) => ({ n: one.n, label: one.label, world: worldOf(partOf(one.read)) })), palette });
     problems.push(...worlds.problems.map((line) => named(line, byN.get(Number(/option (\d+)/.exec(line)?.[1])))));
     scores.push(...worlds.scores.map((one) => ({ ...one, measure: "world" })));
   }
-  for (const one of options) if (one.read) problems.push(...faultLines({ screen, n: one.n, label: one.label, read: one.read }).map((line) => named(line, one)));
+  for (const one of options) if (one.read && only !== "world") problems.push(...faultLines({ screen, n: one.n, label: one.label, read: one.read }).map((line) => named(line, one)));
   return { problems: [...loadingLines, ...problems], scores };
 }
 

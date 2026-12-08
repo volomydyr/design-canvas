@@ -74,7 +74,7 @@ import { pathToFileURL } from "node:url";
 
 import { filesReachedFrom } from "./closure.mjs";
 import { CUT_OUT } from "./copy-crops.mjs";
-import { closeBrowser, hideDevOverlay, launchBrowser, openContext, requireStorageState, SETUP_EXIT, stableShot } from "./browser-guards.mjs";
+import { closeBrowser, hideDevOverlay, launchBrowser, onSignInRoute, openContext, requireStorageState, SETUP_EXIT, stableShot } from "./browser-guards.mjs";
 import { appAddress, loadSettings, requireAppUrl } from "./project-settings.mjs";
 import { coreFile, projectFrom } from "./project-root.mjs";
 import { elementLook } from "./drawn-parts.mjs";
@@ -629,6 +629,39 @@ try {
       return image;
     };
 
+    /**
+     * Wait up to `timeout` for the specimen's declaration (`#canvas-system`) on the page `response` opened: true once it is there,
+     * false at the timeout. A page that went to the app's sign-in page, or answered with an error, never draws it, so either ends
+     * the wait at once with an error that says which.
+     */
+    const specimenAppears = async (response, at, timeout) => {
+      let status = response?.status() ?? 0;
+      const onResponse = (one) => {
+        try {
+          if (one.request().isNavigationRequest() && one.frame() === page.mainFrame()) status = one.status();
+        } catch {
+          /* A response of a page already gone: nothing to read. */
+        }
+      };
+      page.on("response", onResponse);
+      const appeared = page.waitForSelector("#canvas-system", { state: "attached", timeout }).then(() => true, () => false);
+      try {
+        for (;;) {
+          const done = await Promise.race([appeared, new Promise((resolve) => setTimeout(() => resolve(null), 250))]);
+          if (done !== null) return done;
+          const landed = new URL(page.url());
+          if (onSignInRoute(landed.href, settings.loginRoute))
+            throw new Error(
+              `the Design System page went to the app's sign-in page (${landed.pathname}) instead of drawing its parts: the browser is signed out` +
+                (storageState ? ", although a saved session is set" : ", and no saved session is set (\"storageState\" in design-canvas/settings.json)"),
+            );
+          if (status >= 400) throw new Error(`the Design System page ${decodeURIComponent(at)} answered with an error (${status}) instead of drawing its parts: open ${base}${at} to see it`);
+        }
+      } finally {
+        page.off("response", onResponse);
+      }
+    };
+
     /* One part, or a batch of them on one page (`a,b,c`): a batch is loaded once and every cell on it photographed from it. */
     const describe = async (set, { timeout = 240000 } = {}) => {
       const at = specimenAddress(ADAPTER, set);
@@ -642,12 +675,12 @@ try {
       /* A dev server compiling the page under load has taken longer than a minute. A specimen drawn in the app's page slot is on the
          app's own page, which has loaded by now: one that does not appear soon is a page slot that is not there. */
       if (pageAddressOf(ADAPTER) === "query") {
-        const drawn = await page.waitForSelector("#canvas-system", { state: "attached", timeout: Math.min(timeout, SLOT_WAIT_MS) }).then(() => true, () => false);
+        const drawn = await specimenAppears(response, at, Math.min(timeout, SLOT_WAIT_MS));
         if (!drawn)
           throw new Error(
             `the app drew no Design System specimen at ${decodeURIComponent(at)}: its page slot is not mounted (the two design-canvas:local lines around the router outlet that install-canvas.mjs names), or the app's canvas pins are off in this build`,
           );
-      } else await page.waitForSelector("#canvas-system", { state: "attached", timeout });
+      } else if (!(await specimenAppears(response, at, timeout))) throw new Error(`the Design System page ${decodeURIComponent(at)} drew nothing in ${timeout / 1000} s`);
       await waitReady(decodeURIComponent(at));
       return JSON.parse(await page.$eval("#canvas-system", (node) => node.textContent ?? "{}"));
     };

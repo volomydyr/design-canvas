@@ -35,7 +35,20 @@ export const APPROVED_PARTS = {
   "part-flash": ["part-flash"],
   "part-uses": ["design-system", "part-uses", "cleanup", "cleanup-uses"],
   cleanup: ["cleanup", "cleanup-uses"],
-  "handoff-send": ["handoff", "exploration-handoff", "handoff-paste"],
+  /* The Send button and its menu (marked by the harness in these states only): the menu open on two tabs in both themes (the
+     reference's own two states are the dark ones), after Copy, and both press confirmations in both themes. */
+  "handoff-send": ["handoff", "exploration-handoff", "handoff-light", "exploration-handoff-light", "handoff-paste", ...["dark", "light"].flatMap((theme) => [`handoff-sent-${theme}`, `handoff-copied-${theme}`])],
+  /* Reference pictures in an exploration: options as journeys of three frames under a row of pictures, and options drawn by
+     option, each frame with its own pictures. The whole world in view. */
+  "exploration-references": ["dark", "light"].flatMap((theme) => [`exploration-references-${theme}`, `exploration-by-option-${theme}`]),
+  /* The canvas server's page a frame's Open shows in its new tab, loading and with the app not running. */
+  "open-progress": ["dark", "light"].flatMap((theme) => [`open-progress-${theme}`, `open-failed-${theme}`]),
+  /* A comment open with pictures attached, saved (under its words) and being edited (inside the field, at its top): the whole box,
+     so where the pictures sit in it is held too. */
+  "note-attachments": ["dark", "light"].flatMap((theme) => [`note-attachments-${theme}`, `note-attachments-edit-${theme}`]),
+  /* The review row with a question waiting and counted, and on the comments when every waiting one holds a question (no
+     Approve All slot or divider, left edge held). */
+  "review-row": ["dark", "light"].flatMap((theme) => [`review-question-${theme}`, `review-mass-empty-${theme}`]),
   "system-outline": ["system-outline"],
   "device-tablet": ["grouped"],
   "comment-rounds": ["comment-rounds", "comment-rounds-open"],
@@ -533,6 +546,93 @@ export function compareState(reference, current, picture) {
   const pixels = pixelDifference(decodePng(reference.picture), decodePng(picture), { masks });
   return { problems, parts: match.parts.map((key) => ({ key, ...cur[key] })), restyled, masks, pixels };
 }
+
+/* ---------- rules on what a state measures of its own drawing ---------- */
+
+/**
+ * Rules a state's measured facts must keep (`facts` on a state in current.mjs), whatever the lock holds: each returns the
+ * problems, none when the drawing keeps it. They hold what a relock could otherwise carry over unseen.
+ */
+const within = (a, b, by = 1) => Math.abs(a - b) <= by;
+/* The empty room a Send confirmation may leave after its words, past the padding, in whole pixels: the approved Sent and Prompt
+   Copied leave 3 and 4. */
+export const SEND_SLACK = 4;
+export const FACT_RULES = {
+  /* A reference picture is as tall as the option's frame, its row starts where the option's first frame starts, and the option's
+     later frames follow at one frame gap, never pushed right by a row of pictures wider than the first frame. */
+  "references-row": ({ options }) => [
+    ...options.flatMap(({ id, frames, references }) => {
+      const out = [];
+      if (references.length < 2) out.push(`${id}: ${references.length} reference pictures drawn, the sample has 2`);
+      const first = frames[0];
+      const rowEnd = Math.max(...references.map((one) => one.x + one.w));
+      if (!(rowEnd > first.x + first.w)) out.push(`${id}: the reference row is no wider than the first frame, so the sample cannot show a push`);
+      for (const one of references) if (!within(one.h, first.h)) out.push(`${id}: a reference picture is ${one.h}px tall, the frame ${first.h}px`);
+      if (references.length && !within(references[0].x, first.x)) out.push(`${id}: the reference row starts at ${references[0].x}, the frame at ${first.x}`);
+      const gaps = frames.slice(1).map((one, at) => one.x - (frames[at].x + frames[at].w));
+      if (gaps.some((gap) => !within(gap, gaps[gaps.length - 1]))) out.push(`${id}: the gaps between its frames are ${gaps.join(", ")}, not one gap`);
+      if (frames.some((one) => !within(one.y, first.y))) out.push(`${id}: its frames are not on one line`);
+      /* Spaced as the frames are: side by side at the frames' gap, and each name as far above its picture as a caption above its
+         frame. */
+      const pictureGaps = references.slice(1).map((one, at) => one.x - (references[at].x + references[at].w));
+      for (const gap of pictureGaps) if (gaps.length && !within(gap, gaps[0])) out.push(`${id}: ${Math.round(gap)}px between its reference pictures, ${Math.round(gaps[0])}px between its frames`);
+      const captionGap = first.y - (first.caption.y + first.caption.h);
+      for (const one of references) {
+        const nameGap = one.y - (one.name.y + one.name.h);
+        if (!within(nameGap, captionGap)) out.push(`${id}: ${Math.round(nameGap)}px from a reference name to its picture, ${Math.round(captionGap)}px from the caption to its frame`);
+      }
+      return out;
+    }),
+    /* The air from one option's pictures down to its frames is the air from the option above's frames down to these pictures, so
+       the pictures read as a row of the panel like any other. */
+    ...options.slice(1).flatMap(({ id, frames, references }, at) => {
+      if (!references.length) return [];
+      const below = frames[0].y - Math.max(...references.map((one) => one.y + one.h));
+      const above = Math.min(...references.map((one) => one.y)) - Math.max(...options[at].frames.map((one) => one.y + one.h));
+      return within(below, above) ? [] : [`${id}: ${Math.round(below)}px from its reference pictures to its frames, ${Math.round(above)}px from the frames above to the pictures`];
+    }),
+  ],
+  /* An option's row drawn by option: its frames on one line at one gap, never pushed right by the pictures above them, every
+     picture as tall as the frames, and the row's pictures in frame order at the frames' gap, each frame's starting at the frame or
+     past the pictures before them. */
+  "by-option-row": ({ options }) =>
+    options.flatMap(({ id, frames }) => {
+      const out = [];
+      const gaps = frames.slice(1).map((one, at) => one.x - (frames[at].x + frames[at].w));
+      if (frames.some((one) => one.references.length < 2)) return [`${id}: a frame shows fewer than the sample's 2 reference pictures`];
+      /* The frame gap, read where nothing can push it: between one frame's own two pictures. */
+      const [one, two] = frames[0].references;
+      const gap = two.x - (one.x + one.w);
+      if (gaps.some((each) => !within(each, gap))) out.push(`${id}: the gaps between its frames are ${gaps.map(Math.round).join(", ")}, the frames' gap is ${Math.round(gap)}`);
+      if (frames.some((each) => !within(each.y, frames[0].y))) out.push(`${id}: its frames are not on one line`);
+      const pictures = frames.flatMap((one) => one.references);
+      for (const one of pictures) if (!within(one.h, frames[0].h)) out.push(`${id}: a reference picture is ${Math.round(one.h)}px tall, the frames ${Math.round(frames[0].h)}px`);
+      const pictureGaps = pictures.slice(1).map((one, at) => one.x - (pictures[at].x + pictures[at].w));
+      if (pictureGaps.some((each) => !within(each, gap))) out.push(`${id}: the gaps between its reference pictures are ${pictureGaps.map(Math.round).join(", ")}, the frames' gap is ${Math.round(gap)}`);
+      for (const [at, one] of frames.entries()) {
+        const first = one.references[0];
+        if (!first) continue;
+        const start = at === 0 ? one.x : Math.max(one.x, frames[at - 1].references.at(-1).x + frames[at - 1].references.at(-1).w + gap);
+        if (!within(first.x, start)) out.push(`${id}: frame ${at + 1}'s pictures start at ${Math.round(first.x)}, not at ${Math.round(start)}`);
+      }
+      return out;
+    }),
+  /* A confirmation on the Send button keeps the width the press held, and its words fill it: they start at the padding, and
+     end no more than `SEND_SLACK` past the padding before the arrow (a shorter confirmation in the held width). */
+  "send-fill": ({ words, left, right, width, pressedWidth, contentLeft, contentRight, paddingLeft, paddingRight }) => {
+    const out = [];
+    if (typeof pressedWidth !== "number") out.push(`"${words}": the width at the press was not measured`);
+    else if (!within(width, pressedWidth, 0.5)) out.push(`"${words}": ${width}px wide, the pressed button was ${pressedWidth}px`);
+    if (!within(contentLeft - left, paddingLeft)) out.push(`"${words}": ${Math.round(contentLeft - left)}px before its words, the padding is ${paddingLeft}px`);
+    /* In whole pixels: the words' own width carries a fraction of a pixel. */
+    const after = Math.round(right - contentRight);
+    if (after < paddingRight - 1 || after > paddingRight + SEND_SLACK) out.push(`"${words}": ${Math.round(after)}px after its words, the padding is ${paddingRight}px and at most ${SEND_SLACK}px more is allowed`);
+    return out;
+  },
+};
+
+/** The problems of one state's facts, by its rule. */
+export const factProblems = (facts) => (facts && FACT_RULES[facts.rule] ? FACT_RULES[facts.rule](facts) : facts ? [`no rule named ${facts.rule}`] : []);
 
 /* ---------- the lint for new parts ---------- */
 

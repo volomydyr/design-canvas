@@ -22,6 +22,8 @@ export const COVER_SIZE = { w: 640, h: 400 };
 const THEME_KEY = "design-canvas:theme";
 const WAIT_MS = 20_000;
 const LANES = 4;
+/** Sent with every request of the cover browser, so the canvas never takes it for a person's visit (`machineVisit` in core/comments-route.ts). */
+export const MACHINE_HEADER = "x-design-canvas-machine";
 
 /**
  * Photographs `slugs` from the canvas server at `base` and writes their covers under `canvasDir/shots/<slug>/`. Returns
@@ -34,7 +36,7 @@ export async function takeCovers({ base, canvasDir, slugs }) {
   const browser = await chromium.launch();
   try {
     for (const theme of COVER_THEMES) {
-      const context = await browser.newContext({ viewport: { width: COVER_SIZE.w, height: COVER_SIZE.h }, deviceScaleFactor: 1 });
+      const context = await browser.newContext({ viewport: { width: COVER_SIZE.w, height: COVER_SIZE.h }, deviceScaleFactor: 1, extraHTTPHeaders: { [MACHINE_HEADER]: "cover" } });
       await context.addInitScript(([key, value]) => window.localStorage.setItem(key, value), [THEME_KEY, theme]);
       const queue = [...slugs];
       const lane = async () => {

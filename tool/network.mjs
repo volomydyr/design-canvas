@@ -599,17 +599,90 @@ export const isOutsidePart = (request, { origins = [] } = {}) => judgeRead(reque
 
 /** Is `url` on another host: not this machine, not the host of an address in `origins` or of an app, not listed in `allowReads`? */
 function isOtherHost(url, origins) {
+  if (!awayHost(url, origins)) return false;
+  return !readHosts.allowed.some((entry) => entryNames(entry, url));
+}
+
+/** Is `url` on another host, `allowReads` aside: not this machine, not the host of an address in `origins` or of an app? */
+function awayHost(url, origins) {
   const hostname = url.hostname.toLowerCase();
   if (isLoopback(hostname)) return false;
-  const own = [...origins, ...readHosts.apps].some((one) => {
+  return ![...origins, ...readHosts.apps].some((one) => {
     try {
       return (String(one).includes("://") ? new URL(one).hostname : String(one)).toLowerCase() === hostname;
     } catch {
       return false;
     }
   });
-  if (own) return false;
-  return !readHosts.allowed.some((entry) => (entry.includes(":") ? entry === url.host.toLowerCase() : entry === hostname));
+}
+
+/** Does one `allowReads` entry name this address's host: with a port that port only, without one the host on any port? */
+const entryNames = (entry, url) => {
+  const name = String(entry).toLowerCase();
+  return name.includes(":") ? name === url.host.toLowerCase() : name === url.hostname.toLowerCase();
+};
+
+/**
+ * The host (with its port) of an address on another host, `allowReads` aside, or null: what the explorer records of the hosts its
+ * pages reach (`outsideKinds` in explore.mjs), whether or not the settings let them read now.
+ */
+export function foreignHost(address, origins = []) {
+  let url;
+  try {
+    url = new URL(address);
+  } catch {
+    return null;
+  }
+  if (!/^(?:https?|wss?):$/.test(url.protocol)) return null;
+  return awayHost(url, origins) ? url.host.toLowerCase() : null;
+}
+
+/** The request types that only change how a page looks, never which states or presses it has: a picture and a font. */
+export const LOOK_ONLY_KINDS = new Set(["image", "font"]);
+
+/**
+ * Do two `allowReads` lists differ only in hosts the pages load nothing but pictures and fonts from? `kinds` is the explorer's record
+ * of the other hosts its pages reached, host (with its port) to the request types sent there (`foreignHost`); an entry added or
+ * removed that names no recorded host changed nothing a page sent. Returns `{ lookOnly, entries }`: the entries added or removed, and
+ * whether every one is such a host. Without a record (`kinds` null) nothing can be told, so `lookOnly` is false.
+ */
+export function readsChangeLookOnly(before = [], now = [], kinds = null) {
+  const norm = (list) => new Set((Array.isArray(list) ? list : []).map((one) => String(one).toLowerCase()));
+  const was = norm(before);
+  const is = norm(now);
+  const entries = [...new Set([...was, ...is])].filter((one) => was.has(one) !== is.has(one)).sort();
+  if (!kinds || typeof kinds !== "object") return { lookOnly: false, entries };
+  const lookOnly = entries.every((entry) =>
+    Object.entries(kinds).every(([host, types]) => {
+      let url;
+      try {
+        url = new URL(`http://${host}`);
+      } catch {
+        return true;
+      }
+      return !entryNames(entry, url) || (Array.isArray(types) && types.every((type) => LOOK_ONLY_KINDS.has(type)));
+    }),
+  );
+  return { lookOnly, entries };
+}
+
+/**
+ * The hosts of `sources` (image addresses) that an entry of `hosts` (`allowReads`) names, sorted and each once: what a picture holding
+ * those images was taken under, so a change of the setting for exactly those hosts puts the picture out of date (`changedSince` in
+ * capture.mjs).
+ */
+export function allowedHostsOf(sources = [], hosts = []) {
+  const out = new Set();
+  for (const source of sources) {
+    let url;
+    try {
+      url = new URL(source);
+    } catch {
+      continue;
+    }
+    if ((hosts ?? []).some((entry) => entryNames(entry, url))) out.add(url.host.toLowerCase());
+  }
+  return [...out].sort();
 }
 
 function judgeRead(request, { origins = [] } = {}) {
@@ -633,6 +706,64 @@ function judgeRead(request, { origins = [] } = {}) {
   if (given && READ_METHODS.has(String(given).toUpperCase()) && /^https?:$/.test(url.protocol) && request.resourceType?.() !== "websocket") return { refuse: false, outside: true };
   const method = String(given ?? "GET").toUpperCase();
   return { refuse: true, host: url.host, label: `${method} ${url.host}${url.pathname}` };
+}
+
+/* ------------------------------------------------------------------ pictures from other hosts that never draw */
+
+/**
+ * Why a picture from another host never draws, from what its request came to, or null when it is a picture: `failed` is the
+ * browser's error text when it never got an answer, else `status`, `contentType` and `bytes` (the body's length) of the answer.
+ * Returns `{ how, detail }`: "cut" (the read guard stopped waiting for its host, `servePart` in outside-reads.mjs), "failed" (no
+ * answer for another reason), "empty" (an answer with no body) or "not-image" (an answer of text, a page or data). An answer with an
+ * error status that still carries a picture draws (an icon service's placeholder), so the status alone decides nothing.
+ */
+export function imageFault({ failed = null, status = null, contentType = "", bytes = null } = {}) {
+  if (failed) return /timed ?out|ERR_TIMED_OUT/i.test(String(failed)) ? { how: "cut", detail: "it did not answer in time" } : { how: "failed", detail: String(failed) };
+  const type = String(contentType ?? "").split(";")[0].trim().toLowerCase();
+  const said = [status, type].filter(Boolean).join(", ");
+  if (bytes === 0) return { how: "empty", detail: `an empty answer${said ? ` (${said})` : ""}` };
+  if (type && !type.startsWith("image/") && type !== "application/octet-stream" && type !== "binary/octet-stream") return { how: "not-image", detail: `an answer that is not a picture (${said})` };
+  return null;
+}
+
+/**
+ * What an answer the run's store of answers from other hosts kept (outside-reads.mjs: `{ status, headers, body }` with the body in
+ * base64, or `{ failed }`) says of a picture: `imageFault` on it.
+ */
+export const keptImageFault = (answer) =>
+  answer?.failed
+    ? imageFault({ failed: answer.failed })
+    : imageFault({ status: answer?.status ?? null, contentType: answer?.headers?.["content-type"] ?? "", bytes: typeof answer?.body === "string" ? Buffer.from(answer.body, "base64").length : null });
+
+/**
+ * The closing lines for pictures from other hosts that never drew, one per host and kind (`records`: `{ url, host, how, detail,
+ * routes }`). A picture its host answered with nothing drawable is shown broken by the app itself: `brokenImages` is the fix, and
+ * `allowReads` would change nothing. One the read guard cut is let through by listing its host in `allowReads` (`allowed`, the
+ * entries now: a host already listed was not cut by the guard). `prefix` starts each line ("explore: ").
+ */
+export function brokenImageLines(records = [], { allowed = [], prefix = "", earlier = false } = {}) {
+  const groups = new Map();
+  for (const one of records) {
+    let url;
+    try {
+      url = new URL(one.url);
+    } catch {
+      continue;
+    }
+    const how = one.how === "cut" && allowed.some((entry) => entryNames(entry, url)) ? "failed" : one.how;
+    const key = `${one.host}|${how}`;
+    if (!groups.has(key)) groups.set(key, { host: one.host, hostname: url.hostname, how, detail: one.detail, urls: new Set(), routes: new Set() });
+    groups.get(key).urls.add(one.url);
+    for (const route of one.routes ?? []) groups.get(key).routes.add(route);
+  }
+  const listed = (set, cap) => `${[...set].sort().slice(0, cap).join(", ")}${set.size > cap ? `, and ${set.size - cap} more` : ""}`;
+  const when = earlier ? "in the last run, " : "";
+  return [...groups.values()].map((group) => {
+    const what = `${when}${group.urls.size} picture(s) from ${group.host} never drew (${listed(group.urls, 3)}), on ${listed(group.routes, 3)}`;
+    if (group.how === "cut")
+      return `${prefix}${what}: the read guard stopped waiting for its host. List it in design-canvas/settings.json as "allowReads": ["${group.hostname}"] so they load, or declare brokenImages naming their address if the app really shows them broken`;
+    return `${prefix}${what}: its host answered with ${group.how === "failed" ? `no picture (${group.detail})` : group.detail}, so the app shows them broken wherever they appear and "allowReads" would not change that. ${group.how === "failed" ? "Declare brokenImages naming their address on the frames that show them" : "The capture and the check take them as the app shows them and say so once, so no brokenImages is needed"}`;
+  });
 }
 
 /* ------------------------------------------------------------------ a session refresh */
@@ -679,6 +810,55 @@ export function isSessionRefresh(label) {
     const operation = /^(?:mutation|unknown) (\S+)$/.exec(one);
     return Boolean(operation && REFRESH_NAME.test(squash(operation[1])));
   });
+}
+
+/** A name that says it checks the session: one of these words inside it, or `me` alone (`/api/users/me`). */
+const CHECK_WORD = /verify|validate|session|refresh|whoami/;
+/** A name that signs in, signs up or signs out: a write by its name, never offered as a read. */
+const SIGN_NAME = /^(?:login|signin|logon|logout|signout|logoff|signoff|signup|register)$/;
+const checkWordOf = (name) => {
+  const word = squash(String(name ?? "")).replace(/[^a-z0-9]/g, "");
+  if (!word || SIGN_NAME.test(word)) return null;
+  return word === "me" ? "me" : (CHECK_WORD.exec(word)?.[0] ?? null);
+};
+
+/**
+ * Does a request the write guard held say, by its own name or its body, that it only checks the session? The word that says so
+ * (`verify`, `session`, `me`, `refresh`, `validate`, `whoami`), or null. Read from the address's parts (`/api/auth/verify`,
+ * `/api/users/me`), a GraphQL operation's name in the label (`mutation VerifySession`), and the body's own names: a JSON body's
+ * keys and its short word values, a form's field names. A request whose address or body names a sign-in, sign-up or sign-out is
+ * never one. Nothing of the body is kept or printed: a session check's body is often the token itself.
+ */
+export function readsByName(label, body = null) {
+  const text = String(label ?? "");
+  const address = /^[A-Z]+ [^/\s]+(\/\S*)$/.exec(text);
+  const names = address
+    ? address[1]
+        .split("/")
+        .filter((part) => part && !/^v\d+$/.test(part))
+        .reverse()
+    : text.split(", ").map((one) => /^(?:mutation|unknown|query) (\S+)$/.exec(one)?.[1] ?? "");
+  if (typeof body === "string" && body.length > 0 && body.length <= 20_000) {
+    try {
+      const walk = (value, depth) => {
+        if (depth > 2 || value === null || typeof value !== "object") return;
+        for (const [key, inner] of Object.entries(value)) {
+          names.push(key);
+          if (typeof inner === "string" && /^[A-Za-z][A-Za-z_-]{1,31}$/.test(inner)) names.push(inner);
+          walk(inner, depth + 1);
+        }
+      };
+      walk(JSON.parse(body), 0);
+    } catch {
+      for (const pair of body.split("&")) if (/^[A-Za-z][\w-]{0,40}=/.test(pair)) names.push(pair.split("=")[0]);
+    }
+  }
+  if (names.some((name) => SIGN_NAME.test(squash(name).replace(/[^a-z0-9]/g, "")))) return null;
+  for (const name of names) {
+    const word = checkWordOf(name);
+    if (word) return word;
+  }
+  return null;
 }
 
 /** What the server would have said, for an `answer` or a `fail`: a GraphQL payload, or for a rule on an address the body itself. */

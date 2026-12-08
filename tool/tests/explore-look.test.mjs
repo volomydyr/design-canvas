@@ -116,7 +116,7 @@ test("the order: base, build under the lock, the craft check with pictures while
   assert.deepEqual(w.gate.calls, ["lock", "waitReaders", "remember null", "read", "release", "craft-check.mjs", "leave", "explore-map.mjs"]);
   assert.equal(w.calls[0].opts.shell, true);
   assert.equal(w.calls[0].opts.cwd, "/project");
-  assert.deepEqual(w.calls[1].args.slice(1), ["--canvas", "main", "--project", "/project", "--direction", "1-ledger", "--shots", SHOTS, "--no-detector"]);
+  assert.deepEqual(w.calls[1].args.slice(1), ["--canvas", "main", "--project", "/project", "--direction", "1-ledger", "--shots", SHOTS, "--no-detector", "--quality"], "the builder's check runs the round's quality rules");
   assert.deepEqual(w.calls[2].args.slice(-2), ["--beside", "1-ledger"]);
   assert.equal(w.said.filter((one) => /^the shared base is still being finished \(\d+ s\)$/.test(one)).length, 2, "one line every 30 s while it waited 65 s");
   assert.ok(!w.said.some((one) => /^Open each picture/.test(one)), "the beside step's own advice is left out");
@@ -149,6 +149,7 @@ test("a clean run passes only when its pictures changed since the previous clean
   assert.equal(moved.written.length, 1, "the new clean run is the one the next is compared with");
   assert.deepEqual(moved.calls.map((one) => one.name), ["craft-check.mjs", "explore-map.mjs", "craft-check.mjs", "option-lint.mjs"], "the run that would pass runs the option check and the full craft check");
   assert.ok(!moved.calls[2].args.includes("--no-detector") && !moved.calls[2].args.includes("--shots"), "the full craft check runs Impeccable's detector and saves no pictures");
+  assert.ok(moved.calls[2].args.includes("--quality"), "the full craft check runs the round's quality rules too");
   assert.deepEqual(passed.judge, ["Budget (1-ledger): Impeccable: AI color palette: Cyan gradient background (section.hero)"], "Impeccable's notes are judged on the passing run");
 
   /* The option check finding a problem on the run that would pass: LOOK FAIL with its lines, nothing recorded, and the next clean run checks again. */

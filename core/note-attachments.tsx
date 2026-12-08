@@ -8,8 +8,8 @@
  * words are being written: the pictures are staged by the save (`stageAttachment`, the file's own bytes streamed by the browser),
  * and a picture taken out before saving never reaches the disk.
  *
- * The pictures show as one line of thumbnails that scrolls sideways, so the box never grows with their number. Pressing one opens it
- * large in the canvas's lightbox (`EvidenceLarge`), where a picture being written with can also be removed.
+ * The pictures show as one line of thumbnails that scrolls sideways, so the box never grows with their number; while words are
+ * written they sit inside the text field, at its top, over the words. Pressing one opens it large in the canvas's lightbox (`EvidenceLarge`), where a picture being written with can also be removed.
  *
  * A drop anywhere else on the canvas does nothing: the browser never opens the file in place of the page.
  */
@@ -45,6 +45,8 @@ export const SURFACE_TAKING =
 const THUMB = 56;
 /** The box's padding: the line of thumbnails reaches past it to the box's edge, so the last one shown is cut by that edge. */
 const BOX_PADDING = 14;
+/** The text field's side padding (`px-4`): the line drawn inside the field keeps to it. */
+const FIELD_PADDING = 16;
 /** The box's quiet error line (the one under the answer field). */
 const LINE = "mt-2 text-[0.75rem] font-medium leading-snug text-[hsl(0_84.2%_60.2%)]";
 /** The same line when it only asks to wait: the box's quiet grey, 5.3:1 on its surface (its light twin 7:1 on white). */
@@ -376,6 +378,7 @@ function PictureLine({
   disabled = false,
   className,
   mark,
+  inField = false,
 }: {
   canvas: string;
   pictures: Shown[];
@@ -387,7 +390,10 @@ function PictureLine({
   className?: string;
   /** The line's own mark, for the tests: `data-canvas-picture-draft` or `data-canvas-pictures`. */
   mark: Record<string, string>;
+  /** Drawn at the top of the text field being written in, inside the field's own padding, rather than reaching the box's edge. */
+  inField?: boolean;
 }) {
+  const pad = inField ? FIELD_PADDING : BOX_PADDING;
   const line = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [sizes, setSizes] = useState<Record<string, { w: number; h: number }>>({});
@@ -440,8 +446,8 @@ function PictureLine({
     const area = node.getBoundingClientRect();
     const box = tile.getBoundingClientRect();
     const scale = area.width / Math.max(1, node.offsetWidth) || 1;
-    const pad = BOX_PADDING * scale;
-    const by = box.left < area.left + pad ? box.left - area.left - pad : box.right > area.right - pad ? box.right - area.right + pad : 0;
+    const edge = pad * scale;
+    const by = box.left < area.left + edge ? box.left - area.left - edge : box.right > area.right - edge ? box.right - area.right + edge : 0;
     if (Math.abs(by) < 1) return;
     /* A scroller without `scrollBy` (an older engine, a test's document) still moves, without the glide. */
     if (typeof node.scrollBy === "function") node.scrollBy({ left: by / scale, behavior: "smooth" });
@@ -461,12 +467,12 @@ function PictureLine({
   };
 
   return (
-    <div className={cn("mt-2.5", className)} style={{ marginInline: -BOX_PADDING }} data-canvas-new="note-attachments" {...mark}>
+    <div className={cn(inField ? null : "mt-2.5", className)} style={inField ? undefined : { marginInline: -BOX_PADDING }} data-canvas-new="note-attachments" {...mark}>
       <div
         ref={line}
         /* Room above for the remove buttons, which sit over each thumbnail's corner, and for their focus ring. */
-        className="flex gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain pb-0.5 pt-2"
-        style={{ paddingInline: BOX_PADDING, scrollPaddingInline: BOX_PADDING }}
+        className={cn("flex gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain pb-0.5", inField ? "pt-3" : "pt-2")}
+        style={{ paddingInline: pad, scrollPaddingInline: pad }}
         data-canvas-picture-line=""
       >
         {pictures.map((one, at) => (
@@ -565,30 +571,61 @@ function PictureLine({
   );
 }
 
-/** The pictures being written with, in their line, and the refusal line under them. */
-export function PictureRow({ draft }: { draft: PictureDraft }) {
-  if (draft.items.length === 0 && !draft.line) return null;
+/**
+ * The pictures being written with, drawn inside the text field at its top, over the words (`PictureField` in canvas-comments.tsx).
+ * Adding one brings the field into the box's view, clear of the box's pinned action row, so the pictures are never left under a
+ * scroll.
+ */
+export function FieldPictures({ draft }: { draft: PictureDraft }) {
+  const box = useRef<HTMLDivElement | null>(null);
+  const count = useRef(0);
+  const shown = draft.items.length;
+  useLayoutEffect(() => {
+    const grew = shown > count.current;
+    count.current = shown;
+    const node = box.current;
+    if (!grew || !node) return;
+    const scroller = node.closest<HTMLElement>("[data-canvas-note-scroll]");
+    if (!scroller) return;
+    const area = scroller.getBoundingClientRect();
+    const scale = area.height / Math.max(1, scroller.offsetHeight) || 1;
+    const pinned = scroller.querySelector<HTMLElement>("[data-canvas-pinned-row]");
+    const bottom = pinned ? Math.min(area.bottom, pinned.getBoundingClientRect().top) : area.bottom;
+    /* The whole field when it fits, so the words under the pictures show too; else its top, the pictures. */
+    const own = (node.closest<HTMLElement>("[data-canvas-field]") ?? node).getBoundingClientRect();
+    const by = own.top < area.top ? own.top - area.top : own.bottom > bottom ? Math.min(own.bottom - bottom, own.top - area.top) : 0;
+    if (Math.abs(by) >= 1) scroller.scrollTop += by / scale;
+  }, [shown]);
+  if (shown === 0) return null;
   return (
-    <div data-canvas-new="note-attachments">
+    <div ref={box}>
       <PictureLine
         canvas={draft.canvas}
         pictures={draft.items.map((one) => ({ key: one.key, src: one.url, name: one.name, width: one.kept?.width, height: one.kept?.height }))}
         onRemove={draft.remove}
         onEmpty={draft.focusField}
         disabled={draft.saving}
+        inField
         mark={{ "data-canvas-picture-draft": "" }}
       />
-      {draft.line ? (
-        draft.line === WAIT_FOR_SAVE ? (
-          <p role="status" className={WAIT_LINE} data-canvas-picture-words="" data-canvas-picture-wait="">
-            {draft.line}
-          </p>
-        ) : (
-          <p role="alert" className={LINE} data-canvas-picture-words="">
-            {draft.line}
-          </p>
-        )
-      ) : null}
+    </div>
+  );
+}
+
+/** The line under the field when a picture is refused, or when it must wait for a save to end. */
+export function PictureWords({ draft }: { draft: PictureDraft }) {
+  if (!draft.line) return null;
+  return (
+    <div data-canvas-new="note-attachments">
+      {draft.line === WAIT_FOR_SAVE ? (
+        <p role="status" className={WAIT_LINE} data-canvas-picture-words="" data-canvas-picture-wait="">
+          {draft.line}
+        </p>
+      ) : (
+        <p role="alert" className={LINE} data-canvas-picture-words="">
+          {draft.line}
+        </p>
+      )}
     </div>
   );
 }

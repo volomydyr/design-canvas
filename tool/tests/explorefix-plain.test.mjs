@@ -199,6 +199,38 @@ test("4b. the check waits for a stylesheet that is slow to arrive before it read
   }
 });
 
+test("4d. the check waits for data a look fetches late and for what the page draws from it, so two reads of one page agree", { skip: NO_SKILL_DEPS }, async () => {
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    /* The check's pages count their short timers (`HOLD_SLOW_TIMERS`), which the wait reads. */
+    const { HOLD_SLOW_TIMERS, SLOW_TIMER_MS } = await import("../shoot.mjs");
+    await page.addInitScript(HOLD_SLOW_TIMERS, SLOW_TIMER_MS);
+    plain.watchSheets(page);
+    await page.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === "/icons.json") {
+        await new Promise((resolve) => setTimeout(resolve, 3_600));
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ add: "<svg viewBox='0 0 4 4'><rect width='4' height='4'/></svg>" }) });
+      }
+      return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><html><body><button class=pill><i class=ic data-icon=add></i>Add</button></body></html>" });
+    });
+    await page.goto("http://localhost:4999/");
+    /* An icon set fetched once the page is up, then each icon slot filled a moment later, as a look's icon loader does. */
+    await page.evaluate(() => {
+      fetch("/icons.json")
+        .then((answer) => answer.json())
+        .then((pack) => setTimeout(() => document.querySelectorAll("[data-icon]").forEach((slot) => (slot.innerHTML = pack[slot.dataset.icon])), 300));
+    });
+    await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => undefined);
+    await plain.settleSheets(page);
+    assert.equal(await page.evaluate(() => document.querySelectorAll("i svg").length), 1, "the icon drawn from the late data is on the page when it is read");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("4c. sheets are matched to today's by owner and content, in any order", () => {
   const node = (i, backend) => ({ i, backend, type: 1 });
   const todayTree = { nodes: [node(0, 10), node(1, 11)] };

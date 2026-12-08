@@ -9,6 +9,8 @@
  * DELETE WITH: the design-canvas/ folder.
  */
 
+import { useSyncExternalStore } from "react";
+
 import { useAgentStatus } from "./agent-status";
 
 /** The button's words while the agent waits for the reviewer's answers: a status, in the white button. */
@@ -35,6 +37,47 @@ export function onOpenComment(listener: (id: string) => void): () => void {
   };
   window.addEventListener(OPEN_COMMENT, handle);
   return () => window.removeEventListener(OPEN_COMMENT, handle);
+}
+
+/**
+ * The questions this page answered, per canvas, whose answer the server took: the button stops asking for them at once, without
+ * waiting for the agent's state to be read again; once that state no longer lists one, it is forgotten (`settleAnswered`).
+ */
+const answeredHere = new Map<string, ReadonlySet<string>>();
+const answeredListeners = new Set<() => void>();
+const NO_ANSWERS: ReadonlySet<string> = new Set();
+
+/** Records that the server took this page's answer to a note's question. */
+export function answeredOnPage(canvas: string, id: string) {
+  const was = answeredHere.get(canvas) ?? NO_ANSWERS;
+  if (was.has(id)) return;
+  answeredHere.set(canvas, new Set([...was, id]));
+  for (const listener of answeredListeners) listener();
+}
+
+/**
+ * Forgets the answers the server no longer lists as open (`open`, the agent's state): its own state says it now, and a question
+ * asked later on the same note is asked for again.
+ */
+export function settleAnswered(canvas: string, open: readonly string[]) {
+  const was = answeredHere.get(canvas);
+  if (!was) return;
+  const still = [...was].filter((id) => open.includes(id));
+  if (still.length === was.size) return;
+  answeredHere.set(canvas, new Set(still));
+  for (const listener of answeredListeners) listener();
+}
+
+/** The questions this page answered on a canvas (`answeredOnPage`). */
+export function useAnsweredOnPage(canvas: string): ReadonlySet<string> {
+  return useSyncExternalStore(
+    (listener) => {
+      answeredListeners.add(listener);
+      return () => answeredListeners.delete(listener);
+    },
+    () => answeredHere.get(canvas) ?? NO_ANSWERS,
+    () => NO_ANSWERS,
+  );
 }
 
 /** The one line under a question in its box: asked again, or left for later; nothing otherwise. */

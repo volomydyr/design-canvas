@@ -217,6 +217,74 @@ async function briefShots(SHOTS: string, slug: string, at: At = AS_IS): Promise<
   return shots;
 }
 
+/** A Claude session's listening record on a canvas (`rounds/<slug>/listening-<pid>.json`), as the mod and the waiter keep it. */
+const LISTENING_RECORD = /^listening-(\d+)\.json$/;
+/** A listener refreshes its record every second; one older than this belongs to a listener that no longer runs. */
+const LISTENING_FRESH_MS = 5000;
+
+/**
+ * Whether a Claude session listens on any canvas of the project: a listening record refreshed within `LISTENING_FRESH_MS`, naming
+ * its own pid, of a live process of this user. Read only: records are never removed here (the comments route tidies them).
+ */
+async function anyListening(canvasDir: string): Promise<boolean> {
+  const rounds = path.join(canvasDir, "rounds");
+  const folders = await fs.readdir(rounds, { withFileTypes: true }).catch(() => []);
+  for (const folder of folders) {
+    if (!folder.isDirectory() || folder.name.startsWith("_")) continue;
+    const names = await fs.readdir(path.join(rounds, folder.name)).catch(() => [] as string[]);
+    for (const name of names) {
+      const pid = Number(LISTENING_RECORD.exec(name)?.[1]);
+      if (!Number.isSafeInteger(pid) || pid <= 1) continue;
+      const file = path.join(rounds, folder.name, name);
+      const stat = await fs.stat(file).catch(() => null);
+      if (!stat || Date.now() - stat.mtimeMs >= LISTENING_FRESH_MS) continue;
+      try {
+        process.kill(pid, 0);
+      } catch {
+        continue;
+      }
+      const record = await fs.readFile(file, "utf8").then((text) => JSON.parse(text) as { pid?: unknown }).catch(() => null);
+      if (record?.pid === pid) return true;
+    }
+  }
+  return false;
+}
+
+/** A snap run in progress, in the words the mod's row shows: what it does, how far it is, when it began. */
+export type RunProgress = { label: string; done?: number; total?: number; startedAt: string | null };
+
+/**
+ * The project's last snap run, from its progress record (`rounds/_passed/snap-run.json`, written by tool/passed-state.mjs):
+ * `run`, the run under way, or null when none is recorded, it ended, or its process is gone; `stopped`, whether the last run ended
+ * without being ready, and then `listening`, whether a Claude session listens on the project to fix it. Read as the mod reads it (`snapRunOf` in hooks/canvas-mod.tsx): `done` stays below `total` until the run
+ * ends.
+ */
+async function lastRun(canvasDir: string): Promise<{ run: RunProgress | null; stopped: boolean; listening?: boolean }> {
+  const none = { run: null, stopped: false };
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(await fs.readFile(path.join(canvasDir, "rounds", "_passed", "snap-run.json"), "utf8"));
+  } catch {
+    return none;
+  }
+  if (!raw || typeof raw !== "object") return none;
+  if (raw.endedAt) return raw.ready === false ? { run: null, stopped: true, listening: await anyListening(canvasDir) } : none;
+  const pid = raw.pid;
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 1) return none;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    /* Another user's live process answers EPERM; anything else means the run is gone. */
+    if ((error as { code?: unknown } | null)?.code !== "EPERM") return none;
+  }
+  const count = (value: unknown) => (Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null);
+  const done = count(raw.done);
+  const total = count(raw.total);
+  const label = typeof raw.label === "string" && raw.label.trim() ? raw.label.trim().slice(0, 120) : "Exploring the app";
+  const startedAt = typeof raw.startedAt === "string" && !Number.isNaN(Date.parse(raw.startedAt)) ? raw.startedAt : null;
+  return { run: { label, ...(done !== null && total !== null && total > 0 ? { done: Math.min(done, total - 1), total } : {}), startedAt }, stopped: false };
+}
+
 async function manifest(SHOTS: string, slug: string, at: At = AS_IS): Promise<CanvasShotManifest | null> {
   try {
     return JSON.parse(
@@ -540,6 +608,13 @@ export function shotsRoute(
         );
         return Response.json({ canvases });
       }
+
+      /**
+       * `?run=1`: the snap run under way on this project, in the words the mod's row shows, or null when none runs; whether the
+       * last run stopped without being ready, and then whether a Claude session listens to fix it. The canvas list reads it while
+       * it has no canvas to show.
+       */
+      if (params.get("run") === "1") return Response.json(await lastRun(dir), { headers: { "cache-control": "no-store" } });
 
       const found = resolve(registry, params.get("canvas"));
       if ("error" in found)

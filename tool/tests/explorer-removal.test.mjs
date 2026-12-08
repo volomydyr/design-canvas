@@ -27,7 +27,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { explorerProblems } from "../check-canvas.mjs";
-import { emptyCanvasLines, explorerRemovals, removeEmptyCanvas, withoutRemoved, writeExplored } from "../explorer-removals.mjs";
+import { emptyCanvasLines, explorerRemovals, removeCanvas, withoutRemoved, writeExplored } from "../explorer-removals.mjs";
 import { snapVerdict } from "../snap.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -269,7 +269,7 @@ test("a canvas left with no screens says so and what can be done; a new empty ca
   assert.deepEqual(emptyCanvasLines({ canvasDir, slug: "main", screens: [{ id: "account-hand" }] }), [], "a canvas still showing a screen is not empty");
 });
 
-test("--remove-canvas sets aside only a canvas with no screens left and no note waiting, keeping everything", async () => {
+test("--remove-canvas sets aside a canvas once no note waits, keeping everything", async () => {
   const { canvasDir } = project({ ...ONE_PAGE, flows: [] });
   writeFileSync(path.join(canvasDir, "generated", "main.removed.json"), JSON.stringify({ removed: [{ id: "settings-account", route: "/settings/account", steps: [] }] }));
   mkdirSync(path.join(canvasDir, "project", "canvases"), { recursive: true });
@@ -280,11 +280,10 @@ test("--remove-canvas sets aside only a canvas with no screens left and no note 
   const removed = { id: "c9", screenId: "settings-account", note: "Remove this screen", removedAt: SENT, consumedAt: SENT };
   writeFileSync(path.join(canvasDir, "comments", "main.json"), JSON.stringify({ comments: [removed, { id: "c8", screenId: "settings-account", note: "Smaller" }] }));
   const now = new Date("2026-11-18T10:00:00.000Z");
-  assert.match((await removeEmptyCanvas({ canvasDir, slug: "main", screens: [{ id: "account-hand" }], now })).error, /still shows 1 screen\(s\)/);
-  assert.match((await removeEmptyCanvas({ canvasDir, slug: "main", screens: [], now })).error, /still holds the reviewer's note\(s\) c8, not yet approved/);
+  assert.match((await removeCanvas({ canvasDir, slug: "main", now })).error, /still holds the reviewer's note\(s\) c8, not yet approved/);
   /* c8 approved and gone from the file: the closed c9 does not hold the canvas. */
   writeFileSync(path.join(canvasDir, "comments", "main.json"), JSON.stringify({ comments: [removed] }));
-  const out = await removeEmptyCanvas({ canvasDir, slug: "main", screens: [], now });
+  const out = await removeCanvas({ canvasDir, slug: "main", now });
   assert.equal(out.error, undefined);
   assert.equal(out.aside, path.join(canvasDir, "rounds", "retired-main-2026-11-18"));
   for (const kept of ["main.ts.retired", "shots/manifest.json", "comments.json", "generated/main.json", "generated/main.removed.json"])
@@ -294,6 +293,53 @@ test("--remove-canvas sets aside only a canvas with no screens left and no note 
   const flows = readFileSync(path.join(canvasDir, "project", "flows.ts"), "utf8");
   assert.doesNotMatch(flows, /MainCanvas|main:/, "the canvas list no longer names it");
   assert.match(flows, /other: OtherCanvas/, "the other canvases stay");
+});
+
+test("--remove-canvas sets aside a canvas that still has screens: off the list, its declaration, pictures and records moved, nothing deleted", async () => {
+  const { canvasDir } = project(ONE_PAGE);
+  const own = (...parts) => path.join(canvasDir, ...parts);
+  mkdirSync(own("project", "canvases"), { recursive: true });
+  writeFileSync(own("project", "canvases", "trends-2.ts"), 'import explored from "../../generated/trends-2.json";\nexport const Trends2Canvas = { flows: [...explored.flows] };\n');
+  writeFileSync(own("project", "flows.ts"), 'import { TrendsCanvas } from "./canvases/trends";\nimport { Trends2Canvas } from "./canvases/trends-2";\n\nexport const CANVASES = {\n  trends: TrendsCanvas,\n  "trends-2": Trends2Canvas,\n};\n');
+  const files = {
+    "generated/trends-2.json": "{}",
+    "generated/trends-2.snap.json": "{}",
+    "shots/trends-2/manifest.json": "{}",
+    "shots/trends-2/home-trends--phone.webp": "picture",
+    "rounds/trends-2/last-run.json": "{}",
+    "rounds/_passed/trends-2/index.json": "{}",
+    "evidence/trends-2/notes.json": "{}",
+    "comments/trends-2.json": JSON.stringify({ comments: [] }),
+  };
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(own(rel)), { recursive: true });
+    writeFileSync(own(rel), text);
+  }
+  const out = await removeCanvas({ canvasDir, slug: "trends-2", now: new Date("2026-11-30T18:00:00.000Z") });
+  assert.equal(out.error, undefined, out.error);
+  assert.equal(out.aside, own("rounds", "retired-trends-2-2026-11-30"));
+  for (const kept of ["trends-2.ts.retired", "shots/manifest.json", "shots/home-trends--phone.webp", "comments.json", "generated/trends-2.json", "generated/trends-2.snap.json", "rounds/last-run.json", "passed/index.json", "evidence/notes.json"])
+    assert.ok(existsSync(path.join(out.aside, kept)), `${kept} is kept aside`);
+  for (const rel of [...Object.keys(files), "project/canvases/trends-2.ts"]) assert.equal(existsSync(own(rel)), false, `${rel} left its place`);
+  const flows = readFileSync(own("project", "flows.ts"), "utf8");
+  assert.doesNotMatch(flows, /Trends2Canvas|"trends-2"/, "the canvas list no longer names it");
+  assert.match(flows, /trends: TrendsCanvas/, "the other canvases stay");
+  assert.equal(out.moved.length, 8, "the file, pictures, review, two generated records, run records, passed round and evidence");
+  /* Run again, nothing of it is left to set aside. */
+  assert.match((await removeCanvas({ canvasDir, slug: "trends-2" })).error, /there is no trends-2 canvas/);
+  assert.match((await removeCanvas({ canvasDir, slug: "design-system" })).error, /not a canvas/);
+});
+
+test("--remove-canvas sets aside what a canvas left behind once it is already off the list", async () => {
+  const { canvasDir } = project(ONE_PAGE);
+  mkdirSync(path.join(canvasDir, "shots", "old"), { recursive: true });
+  writeFileSync(path.join(canvasDir, "shots", "old", "a.webp"), "picture");
+  writeFileSync(path.join(canvasDir, "generated", "old.json"), "{}");
+  const out = await removeCanvas({ canvasDir, slug: "old", now: new Date("2026-11-30T18:00:00.000Z") });
+  assert.equal(out.error, undefined, out.error);
+  assert.ok(existsSync(path.join(out.aside, "shots", "a.webp")));
+  assert.ok(existsSync(path.join(out.aside, "generated", "old.json")));
+  assert.equal(existsSync(path.join(canvasDir, "shots", "old")), false);
 });
 
 test("a snap run that made no canvas and checked nothing is never called ready", () => {

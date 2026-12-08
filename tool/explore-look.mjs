@@ -5,6 +5,10 @@
  *   node <skill>/tool/explore-look.mjs --canvas <slug> --direction <id> [--project <root>]
  *
  * In order:
+ *   0. the save check of the direction's option files (option-lint.mjs `directionPrecheck`), in about a second and with no browser:
+ *      a page still holding the starter the go wrote, or a file that fails the save check, ends the run with LOOK FAIL before
+ *      anything is built or photographed. A file the save check already proved as it is now is not read again, and when every
+ *      file is proved, its font lines are left to the run that would pass (step 6), which checks them over all the files;
  *   1. waits for the shared base (`explore-map.mjs --base-ready`, explore-go.mjs `readBaseReady`), up to WAIT_MS, saying so every
  *      SAY_MS, since a direction drawn on a base still being finished measures nothing true;
  *   2. runs the project's build when directions.json names one (`"build"`, a shell command run in the project root), else the
@@ -14,11 +18,14 @@
  *   3. craft-check.mjs for the direction in one browser pass (`--no-detector`): it measures every page and saves its pictures into
  *      design-canvas/evidence/<slug>/built/<id>/ (`<page>.png`, `<page>-full.png`) in the same pass; today's screen it compares
  *      with is measured once per finished base and kept (`todayCacheDir` in craft-check.mjs). While it runs, this run is registered
- *      as reading the built files, so no other run's build rewrites them under it;
+ *      as reading the built files, so no other run's build rewrites them under it. Beside it, in a direction whose plan gives it a
+ *      new look on a web app whose options are components, its pages and today's are read and judged as the round judges them
+ *      (`worldLines`): a page that keeps today's visual world is a line to fix, saying what to write into the option file;
  *   4. the direction's own .js and .css files scanned for pictures and icons drawn in code (`drawnPictures`);
  *   5. when pictures were saved, `explore-map.mjs --beside <id>`, which sets each page beside its reference pictures;
  *   6. only on the run that would say LOOK PASS: the option check of this direction (`option-lint.mjs --direction`) and the full
- *      craft check with Impeccable's detector, side by side (one browser between them). What they find makes that run LOOK FAIL;
+ *      craft check with Impeccable's detector, side by side (one browser between them), and the font lines when step 0 left them
+ *      here. What they find makes that run LOOK FAIL;
  *   7. a closing block: "== To fix (n)", numbered, only the broken things (the craft check's refusals, pictures drawn in code, the
  *      option check's problems, a failed build); "== The pictures: open every one", absolute paths; "== To judge by eye (nothing
  *      here is refused)", at most JUDGE_MAX lines, the heaviest first: the craft check's notes (Impeccable's findings on the run
@@ -27,7 +34,12 @@
  *        `LOOK FAIL (<id>: n line(s) to fix)`                                              exit 1, while anything is to fix;
  *        `LOOK AGAIN (<id>: open every picture above, fix what you see, and run this again)` exit 3, on the direction's first clean
  *            run, or when no built picture changed since its previous clean run;
- *        `LOOK PASS (<id>)`                                                                 exit 0.
+ *        `LOOK PASS (<id>)`                                                                 exit 0;
+ *        `LOOK UNCHECKED (<id>: ...)`                                                       exit 4, when a file from another host
+ *            (a font, an icon) still did not load after the check was run once more: a tool fault, never a design fault.
+ *      Before the pictures, the direction's fonts, icons and pictures from other hosts are downloaded into the project once
+ *      (explore-assets.mjs), so the checks serve them from that copy; a check that still saw one cut (`cutLine` in
+ *      outside-reads.mjs) is run once more, and that line is never a line to fix.
  *      So a pass needs two clean runs with a visible change between them (at least 0.1% of one picture's pixels, `visiblyChanged`),
  *      the second also clean under the option check and the full craft check. The record of the last clean run per direction (its
  *      built pictures' hashes, and a copy of them) is design-canvas/rounds/<slug>/look-<id>.json and look-<id>/; a run that fails
@@ -45,8 +57,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameS
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { readDirections } from "./directions.mjs";
+import { lookNameOf, readDirections } from "./directions.mjs";
 import { clockLine, readBaseReady } from "./explore-go.mjs";
+/* Loaded first, so every check this run starts shares one run of outside reads (`CANVAS_OUTSIDE_RUN`). */
+import { cutAddresses, isOutsideFaultLine, RUN_ENV, runId, saveParts } from "./outside-reads.mjs";
 
 const TOOL_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -100,9 +114,9 @@ export const JUDGE_MAX = 14;
 export const AGAIN_CODE = 3;
 
 /** A child command run to its end: `{ code, stdout, stderr }`. */
-export function runCommand(command, args, { cwd, shell = false, capMs = STEP_MS } = {}) {
+export function runCommand(command, args, { cwd, shell = false, capMs = STEP_MS, env = process.env } = {}) {
   return new Promise((done) => {
-    const child = spawn(command, args, { cwd, shell, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, { cwd, shell, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -131,9 +145,20 @@ export function runCommand(command, args, { cwd, shell = false, capMs = STEP_MS 
 const linesOf = (text) => String(text ?? "").split("\n").map((one) => one.trimEnd()).filter((one) => one.trim());
 const NOTE = /^(.+?): note: (.*)$/;
 
+/**
+ * The lines of a check's output that say a file from another host did not load in time (`cutLine` in outside-reads.mjs): a fault
+ * of the network or the tools, never of the design.
+ */
+export const outsideFaultLines = (result) => (result ? [...linesOf(result.stdout), ...linesOf(result.stderr)].filter(isOutsideFaultLine) : []);
+
+/** The verdict of a run whose pictures were taken while a file from another host was missing, even after one retry, and its exit code. */
+export const UNCHECKED_CODE = 4;
+export const uncheckedLine = (id) =>
+  `LOOK UNCHECKED (${id}: a file from another host did not load, so fonts or icons may be missing from the pictures; this is not the design's fault: run this again)`;
+
 /** The lines to fix in craft-check's output: every refusal and every page it could not open; never a note or its verdict. */
 export function craftFixLines({ code, stdout, stderr }) {
-  const fix = linesOf(stdout).filter((one) => !/^CRAFT (?:PASS|FAIL)\b/.test(one) && !NOTE.test(one));
+  const fix = linesOf(stdout).filter((one) => !/^CRAFT (?:PASS|FAIL)\b/.test(one) && !NOTE.test(one) && !isOutsideFaultLine(one));
   if (code !== 0 && code !== 1) fix.push(...linesOf(stderr).map((one) => one.replace(/^craft-check: /, "")));
   else if (code === 1 && fix.length === 0) fix.push(...(linesOf(stderr).length ? linesOf(stderr) : ["the craft check failed without naming a line: run it alone to see why"]));
   return fix.map((one) => `craft: ${one}`);
@@ -356,6 +381,117 @@ export async function drawnLines({ root, canvasDir, slug, id }) {
   }
 }
 
+/* ------------------------------------------------------------------ a new look that keeps today's visual world */
+
+/** An option counts as the whole screen when this share of its page's words is inside its part, as the round reads it. */
+export const WHOLE_SHARE = 0.75;
+
+/** What a direction of a new look changes in its option file when its page keeps today's visual world, in the builder's terms. */
+export const worldFix = ({ look = {}, lookName }) =>
+  `Write the look into the option file now: load its font (${look.font ?? "the plan's font"}) from its copy saved in the project, one <link rel="stylesheet" href="/design-canvas-fonts/<family>/font.css"> per family (assets-check's FONT SAVED lines), set its own colors and containers on the option's outermost element under data-look="${lookName}" (there, the CSS variables the product's component library and stylesheets read for the font, page and container colors, text, accent, borders and corners), and draw every icon from its pack (${look.icons ?? "the plan's icon pack"}) with the pack's own React package or <PackIcon src="<the icon file's address>" /> from design-canvas/project/explore/pack-icons.`;
+
+/** The pages of one direction and today's, read on the running app in a process of its own (visual-world.mjs `readFrames`). */
+async function readInChild({ run, root, canvasDir, slug, id, input }) {
+  const io = path.join(canvasDir, "rounds", slug, `look-world-${id}`);
+  mkdirSync(io, { recursive: true });
+  const [inFile, outFile] = [path.join(io, "in.json"), path.join(io, "out.json")];
+  writeFileSync(inFile, JSON.stringify(input));
+  rmSync(outFile, { force: true });
+  const url = (name) => JSON.stringify(new URL(name, import.meta.url).href);
+  /* The guards get the project's own lists first, as every capture's do (`loadSettings`); a guard that stops the reader ends that
+     process, never this run. */
+  const code =
+    `import { readFileSync, writeFileSync } from "node:fs"; const [input, output] = process.argv.slice(-2); const args = JSON.parse(readFileSync(input, "utf8")); ` +
+    `const { loadSettings } = await import(${url("./project-settings.mjs")}); loadSettings(args.canvasDir, "explore-look"); ` +
+    `const { readFrames } = await import(${url("./visual-world.mjs")}); writeFileSync(output, JSON.stringify(await readFrames({ ...args, who: "explore-look" }))); process.exit(0);`;
+  const ran = await run(process.execPath, ["--input-type=module", "-e", code, inFile, outFile], { cwd: root });
+  try {
+    return JSON.parse(readFileSync(outFile, "utf8"));
+  } catch {
+    return { problem: linesOf(ran.stderr).at(-1) ?? linesOf(ran.stdout).at(-1) ?? `exit ${ran.code}` };
+  }
+}
+
+/**
+ * The look check of a direction whose plan gives it a new look (`look.case` "new look" in directions.json), on a web app whose
+ * options are components: each of its pages and today's page read on the running app and judged as the round judges them
+ * (visual-world.mjs `judgeOptions`, its visual world only, `todayPart` for an option drawn in a part of the screen). A page that
+ * keeps today's visual world is a line to fix, with what to change in the option file (`worldFix`). Today's reads are kept per
+ * finished base beside the craft check's (`todayCacheDir`). A plain app's options are judged the same way by the option check,
+ * and a device app's pages are not read in a browser. `frames()` gives the direction's frames (craft-check.mjs
+ * `directionFrames`), `read(input)` the reads by frame id. Returns `{ fixes, notes, said }`: `said` one line per page, what it
+ * shares with today.
+ */
+export async function worldLines({ root, canvasDir, slug, id, run = runCommand, settings = null, stack = undefined, frames = null, read = null, todayDir = undefined }) {
+  const none = { fixes: [], notes: [], said: [] };
+  const entry = (readDirections(canvasDir, slug).directions ?? []).find((one) => one?.id === id);
+  if (entry?.look?.case !== "new look") return none;
+  if (stack === undefined) stack = (await import("./stack.mjs")).platformOf(root);
+  if (stack?.platform !== "web" || stack.stack?.kind === "plain") return none;
+  settings ??= (await import("./project-settings.mjs")).readSettingsSafe(canvasDir).settings ?? {};
+  const base = settings.appUrl;
+  if (!base) return none;
+  const { readMap } = await import("./explore-map.mjs");
+  const map = readMap(canvasDir, slug).map;
+  const { directionFrames, todayCacheDir, todayKey } = await import("./craft-check.mjs");
+  const found = frames ? await frames() : await directionFrames({ root, canvasDir, slug, id });
+  if (found.problem) return { ...none, notes: [`today's visual world was not compared: ${found.problem}`] };
+  const cache = todayDir === undefined ? todayCacheDir(canvasDir, slug, readBaseReady(canvasDir, slug)) : todayDir;
+  const pages = [];
+  const wanted = [];
+  for (const frame of found.frames ?? []) {
+    const question = (map?.questions ?? []).find((one) => one?.id === frame.page);
+    /* A page designed from nothing has no today to keep; a frame switched on by a look is a plain app's. */
+    if (!question?.today?.route || !frame.mark) continue;
+    const today = { id: `${frame.page}::today`, route: question.today.route, steps: question.today.steps ?? [], device: frame.device, viewport: frame.viewport, mark: null };
+    const kept = cache ? path.join(cache, `${todayKey(base, today, today.route, settings)}.world.json`) : null;
+    const page = { question, kept, today: kept ? readJson(kept) : null, option: { id: `${frame.page}::${id}`, route: frame.route, steps: frame.steps ?? [], device: frame.device, viewport: frame.viewport, mark: frame.mark } };
+    if (!page.today) wanted.push(today);
+    wanted.push(page.option);
+    pages.push(page);
+  }
+  if (!pages.length) return none;
+  const input = { base, frames: wanted, settings, root, canvasDir, slug };
+  const reads = read ? await read(input) : await readInChild({ run, root, canvasDir, slug, id, input });
+  if (reads?.problem) return { ...none, notes: [`today's visual world was not compared: the pages could not be read: ${reads.problem}`] };
+  const { judgeOptions, todayPart } = await import("./visual-world.mjs");
+  const rel = (file) => path.relative(root, file);
+  const lookName = lookNameOf(entry);
+  const out = { fixes: [], notes: [], said: [] };
+  for (const page of pages) {
+    const screen = page.question.surface || page.question.id;
+    if (!page.today) {
+      const fresh = reads?.[`${page.question.id}::today`];
+      if (fresh && !fresh.problem && !fresh.loading && page.kept) {
+        mkdirSync(path.dirname(page.kept), { recursive: true });
+        writeFileSync(page.kept, JSON.stringify(fresh));
+      }
+      page.today = fresh ?? { problem: "no page" };
+    }
+    const option = reads?.[page.option.id] ?? { problem: "no page" };
+    const unread = page.today.problem ? `today's screen could not be read: ${page.today.problem}` : option.problem ? `its page could not be read: ${option.problem}` : page.today.loading || option.loading ? "a page was read while it still said it was loading" : null;
+    if (unread) {
+      out.notes.push(`${screen}: today's visual world was not compared, ${unread}`);
+      continue;
+    }
+    const dir = path.join(canvasDir, "project", "explore", slug, page.question.id);
+    const own = existsSync(dir) ? readdirSync(dir).find((name) => name.startsWith(`${id}.`)) : null;
+    const whole = option.blocks.filter((block) => block.region).length / Math.max(1, option.blocks.length) >= WHOLE_SHARE;
+    const judged = await judgeOptions({
+      screen,
+      kind: "new design",
+      whole,
+      today: { blocks: whole ? page.today.blocks : todayPart(page.today, option), read: page.today },
+      options: [{ n: Number(/^\d+/.exec(id)?.[0] ?? 0), label: entry.label || id, file: own ? path.join(dir, own) : null, blocks: option.blocks.filter((block) => whole || block.region), read: option }],
+      rel,
+      only: "world",
+    });
+    for (const one of judged.scores) out.said.push(`${screen} against today's screen: ${one.same?.length ? `shares ${one.same.join(", ")}` : "shares nothing of its visual world"}`);
+    out.fixes.push(...judged.problems.map((line) => `${line} ${worldFix({ look: entry.look, lookName })}`));
+  }
+  return out;
+}
+
 /* ------------------------------------------------------------------ the shared build lock */
 
 const alive = (pid) => {
@@ -551,6 +687,8 @@ export function buildGate(canvasDir, { root, watch = null, staleMs = LOCK_STALE_
  * pictures in `look-<id>/`, which the next clean run is compared with.
  */
 export const lookRecordFile = (canvasDir, slug, id) => path.join(canvasDir, "rounds", slug, `look-${id}.json`);
+/** A direction's last look verdict (`{ at, verdict }`, verdict pass, fail, again or unchecked). */
+export const lastLookFile = (canvasDir, slug, id) => path.join(canvasDir, "rounds", slug, `look-${id}.last.json`);
 
 function fileRecord(file) {
   const dir = file.replace(/\.json$/, "");
@@ -684,10 +822,48 @@ export async function lookRun({
   compare = visiblyChanged,
   foundation = () => foundationLines({ root, canvasDir, slug, id }),
   drawn = () => drawnLines({ root, canvasDir, slug, id }),
+  world = () => worldLines({ root, canvasDir, slug, id }),
   passed = recordLookPass,
   onDevice = false,
+  save = async () => {
+    const { saveExploration } = await import("./explore-assets.mjs");
+    return saveExploration({ root, canvasDir, slug, direction: id, sheets: directionSheets });
+  },
+  glyphs = async () => {
+    const { glyphLines } = await import("./explore-assets.mjs");
+    const { shownCharacters } = await import("./option-lint.mjs");
+    return glyphLines({ root, canvasDir, slug, direction: id, sheets: directionSheets, chars: await shownCharacters(root, { slug }) });
+  },
+  saveCut = async () => {
+    const store = path.join(canvasDir, "rounds", "_outside");
+    return saveParts(cutAddresses(store, runId()), { root: store });
+  },
+  precheck = async () => {
+    const { loadAdapter, readMap } = await import("./explore-map.mjs");
+    const read = readMap(canvasDir, slug);
+    if (read.error) return { lines: [], checked: 0, proven: 0, total: 0 };
+    const { directionPrecheck } = await import("./option-lint.mjs");
+    return directionPrecheck({ root, canvasDir, slug, id, map: read.map, adapter: await loadAdapter(root).catch(() => null) });
+  },
 }) {
   const fixes = [];
+  /* Whether the save check proved every option file of the direction as it is now: its font lines are then left to the run that
+     would pass, which checks every file again. */
+  let glyphsAtSave = false;
+  /* Files from another host that still did not load after one retry: the run is unchecked, not failed. */
+  let outsideFault = [];
+  /* A check run again once when a file from another host did not load in time: by then the project holds its copy. */
+  const checkOnce = async (args) => {
+    const first = await run(process.execPath, args, { cwd: root });
+    const slow = outsideFaultLines(first);
+    if (!slow.length) return first;
+    say(`${slow[0]}: taken again from the project's copy (not the design's fault)`);
+    /* What was cut is downloaded without the page's cutoff, then the check runs as a new run of outside reads, which reads the copy. */
+    await saveCut().catch(() => null);
+    const again = await run(process.execPath, args, { cwd: root, env: { ...process.env, [RUN_ENV]: `${runId()}-again-${Date.now().toString(36)}` } });
+    outsideFault = outsideFaultLines(again);
+    return again;
+  };
   let shown = [];
   let judged = [];
   let saved = [];
@@ -711,7 +887,7 @@ export async function lookRun({
   };
   const close = async ({ measured = false } = {}) => {
     let state = null;
-    if (measured && !fixes.length) {
+    if (measured && !fixes.length && !outsideFault.length) {
       state = cleanState();
       /* The run that would pass: the option check and the full craft check (with Impeccable's detector) run only here, side by
          side, since a look before it is for the pictures. What they find makes this run LOOK FAIL; nothing is recorded, so the
@@ -723,7 +899,7 @@ export async function lookRun({
         let lint;
         try {
           [full, lint] = await Promise.all([
-            onDevice ? null : run(process.execPath, [tool("craft-check.mjs"), "--canvas", slug, "--project", root, "--direction", id], { cwd: root }),
+            onDevice ? null : checkOnce([tool("craft-check.mjs"), "--canvas", slug, "--project", root, "--direction", id, "--quality"]),
             run(process.execPath, [tool("option-lint.mjs"), "--canvas", slug, "--project", root, "--direction", id], { cwd: root }),
           ]);
         } finally {
@@ -736,6 +912,7 @@ export async function lookRun({
         say("== option check");
         for (const one of [...linesOf(lint.stdout), ...linesOf(lint.stderr)]) say(one);
         fixes.push(...(full ? craftFixLines(full) : []), ...lintFixLines(lint));
+        if (glyphsAtSave) fixes.push(...(await glyphs().catch(() => [])).map((one) => `font: ${one}`));
         const fullNotes = full ? craftJudgeLines(full) : [];
         if (!full || full.code === 0 || full.code === 1) judged = [...fullNotes, ...foundationJudged];
       }
@@ -754,7 +931,11 @@ export async function lookRun({
     if (!heaviest.length) say("(nothing measured stands out: judge the pictures)");
     let code;
     let last;
-    if (fixes.length) {
+    if (outsideFault.length) {
+      for (const one of outsideFault) say(`tool: ${one}`);
+      code = UNCHECKED_CODE;
+      last = uncheckedLine(id);
+    } else if (fixes.length) {
       code = 1;
       last = `LOOK FAIL (${id}: ${fixes.length} line(s) to fix)`;
     } else {
@@ -774,6 +955,19 @@ export async function lookRun({
     say(last);
     return { code, fixes, pictures: shown, judge: judged.map((one) => one.line), last };
   };
+
+  /* 0. The save check, before anything is built or photographed: a page still holding its starter, or an option file that fails
+     the save check, ends the run here in about a second. A file the save check proved as it is now is not read again. A device
+     app's options are checked by its own platform's check, on the run that would pass, as before. */
+  {
+    const pre = onDevice ? null : await precheck().catch(() => null);
+    if (pre?.lines?.length) {
+      say(`== the save check (${pre.lines.length} line(s); nothing was built or photographed)`);
+      fixes.push(...pre.lines.map((one) => `save: ${one}`));
+      return close();
+    }
+    glyphsAtSave = Boolean(pre && pre.total > 0 && pre.proven + pre.checked === pre.total);
+  }
 
   /* 1. The shared base. */
   const started = now();
@@ -822,15 +1016,26 @@ export async function lookRun({
   }
   const since = now();
 
+  /* The direction's fonts, icons and pictures from other hosts, downloaded into the project once, before anything is photographed. */
+  if (!onDevice) {
+    const saved = await save().catch(() => "");
+    if (saved) say(saved);
+  }
+
   /* 3. The craft check with its pictures: one browser pass, Impeccable's detector left to the run that would pass. A device app's
      pages are photographed on the phone instead (look-device.mjs), with the option drawn; the web-only measurements are skipped. */
   const shots = path.join(canvasDir, "evidence", slug, "built", id);
   const common = ["--canvas", slug, "--project", root];
   let craft;
+  /* A new look's pages against today's visual world, read beside the craft check in a browser of their own. */
+  let worldRead = null;
   try {
-    craft = onDevice
-      ? await run(process.execPath, [tool("look-device.mjs"), ...common, "--direction", id, "--shots", shots], { cwd: root })
-      : await run(process.execPath, [tool("craft-check.mjs"), ...common, "--direction", id, "--shots", shots, "--no-detector"], { cwd: root });
+    [craft, worldRead] = await Promise.all([
+      onDevice
+        ? run(process.execPath, [tool("look-device.mjs"), ...common, "--direction", id, "--shots", shots], { cwd: root })
+        : checkOnce([tool("craft-check.mjs"), ...common, "--direction", id, "--shots", shots, "--no-detector", "--quality"]),
+      onDevice ? null : world().catch((error) => ({ fixes: [], said: [], notes: [`today's visual world was not compared: ${String(error?.message ?? error).split("\n")[0]}`] })),
+    ]);
   } finally {
     leave?.();
   }
@@ -839,8 +1044,12 @@ export async function lookRun({
   for (const one of [...linesOf(craft.stdout).filter((line) => !NOTE.test(line)), ...linesOf(craft.stderr)]) say(one);
   if (craftNotes.length) say(`(${craftNotes.length} note(s): the heaviest are under "To judge by eye" below)`);
   say(onDevice ? "(the option check runs on the run that would pass)" : "(the option check and Impeccable's detector run on the run that would pass)");
+  if (worldRead && (worldRead.said.length || worldRead.notes.length || worldRead.fixes.length)) {
+    say("== a new look against today's visual world");
+    for (const one of [...worldRead.said, ...worldRead.notes]) say(one);
+  }
   /* 4. Pictures and icons drawn in the direction's own code. */
-  fixes.push(...craftFixLines(craft), ...(await drawn()).map((one) => `drawn: ${one}`));
+  fixes.push(...craftFixLines(craft), ...(worldRead?.fixes ?? []).map((one) => `look: ${one}`), ...(await drawn()).map((one) => `drawn: ${one}`), ...(glyphsAtSave ? [] : (await glyphs().catch(() => [])).map((one) => `font: ${one}`)));
   foundationJudged = await foundation();
   judged = [...craftNotes, ...foundationJudged];
 
@@ -925,5 +1134,10 @@ if (isMain) {
     onDevice = (adapter?.capabilities ?? {}).capture === "device";
   }
   const result = await lookRun({ root, canvasDir, slug, id, watch, onDevice, build: onDevice ? null : directions.build ?? (typeof prepare === "string" && prepare.trim() ? prepare : null) });
+  /* The direction's last verdict, for the designer's wait (explore-map.mjs --wait-builders). */
+  try {
+    const verdict = { 0: "pass", 1: "fail", 3: "again", 4: "unchecked" }[result.code] ?? "fail";
+    writeFileSync(lastLookFile(canvasDir, slug, id), `${JSON.stringify({ at: new Date().toISOString(), verdict })}\n`);
+  } catch {}
   process.exit(result.code);
 }

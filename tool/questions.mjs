@@ -15,6 +15,16 @@
  *     "left":       ["c9"]
  *   }
  *
+ * Every question has a kind, on its record in the review file (`question.kind`; `questionKindProblem` in core/note-state.mjs):
+ *
+ *   waits        its answer changes this round's result; `blocks` says in one line what it holds. Asked on the canvas at once
+ *                and in the chat in the same turn; while it is unanswered nothing is captured, marked worked or shown
+ *                (`roundHoldLine`: round, explore round, capture, drain, pass). Only its answer releases it.
+ *   with-result  it does not change the result: it is held from the reviewer's page until the round passes (`heldComments` in
+ *                passed-state.mjs), so it goes out with the result beside the fixed comments, and it never holds the round.
+ *
+ * A question recorded before kinds existed has none and counts as it did then: open, holding only its own note.
+ *
  * A question is open while its comment's box holds it with no answer (`asking` in core/note-state.mjs): the reviewer answers in the
  * box, or the agent records an answer given in the chat (`drain.mjs --chat-answer-file`). The batch is:
  *
@@ -28,7 +38,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { asking } from "../core/note-state.mjs";
+import { asking, holdsRound } from "../core/note-state.mjs";
 import { questionsFirstLines } from "../core/questions-first.mjs";
 
 export const batchFile = (canvasDir, slug) => path.join(canvasDir, "rounds", slug, "questions.json");
@@ -89,10 +99,13 @@ export function recordsOf(canvasDir, slug) {
  * never counts. `open` are the batch's questions still without an answer.
  */
 export function batchState({ batch, startedAt, comments }) {
-  if (!batch || !startedAt || batch.startedAt !== startedAt) return { current: false, ids: [], open: [], answered: [], reminded: [], left: [], awaiting: false };
+  if (!batch || !startedAt || batch.startedAt !== startedAt) return { current: false, ids: [], open: [], answered: [], reminded: [], left: [], withResult: [], holding: [], awaiting: false };
   const byId = new Map((comments ?? []).map((one) => [one.id, one]));
-  const open = batch.ids.filter((id) => byId.has(id) && asking(byId.get(id)));
-  const answered = batch.ids.filter((id) => !open.includes(id));
+  /* A question that goes out with the result waits on nothing in this round: it is not open, and never left for later. */
+  const withResult = (id) => byId.get(id)?.question?.kind === "with-result";
+  const open = batch.ids.filter((id) => byId.has(id) && asking(byId.get(id)) && !withResult(id));
+  const answered = batch.ids.filter((id) => !open.includes(id) && !(withResult(id) && asking(byId.get(id))));
+  const outWithResult = batch.ids.filter((id) => byId.has(id) && withResult(id) && asking(byId.get(id)));
   const closed = Boolean(batch.closedAt);
   return {
     current: true,
@@ -100,7 +113,10 @@ export function batchState({ batch, startedAt, comments }) {
     open: closed ? [] : open,
     answered,
     reminded: closed ? [] : batch.reminded.filter((id) => open.includes(id)),
-    left: closed ? batch.left.filter((id) => byId.has(id) && asking(byId.get(id))) : [],
+    left: closed ? batch.left.filter((id) => byId.has(id) && asking(byId.get(id)) && !withResult(id)) : [],
+    withResult: outWithResult,
+    /* Questions that change the result, still open: the round holds on them whatever else the batch says (`roundHoldLine`). */
+    holding: batch.ids.filter((id) => byId.has(id) && holdsRound(byId.get(id))),
     awaiting: !closed && open.length > 0 && !batch.remindedAt,
     remindedAt: batch.remindedAt,
     closed,
@@ -116,19 +132,39 @@ export function currentBatch(canvasDir, slug, startedAt) {
 const listed = (list) => (list.length <= 1 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
 
 /**
- * What holds a round or a drain while the batch awaits answers: nothing. An open question holds only its own note: a round runs,
- * captures and shows the finished work for every other note, and the note whose box still asks is left unmarked by the drain, which
- * says so in one line (`waitingLine`). Kept for its callers (round.mjs, explore-round.mjs, drain.mjs), so every one follows this
- * rule with no change of its own.
+ * The notes of a canvas whose question holds the round (`holdsRound` in core/note-state.mjs): asked as one that changes the
+ * result and not answered yet. Read from the review file itself, not from the batch, so only the answer releases the hold: asking
+ * again, a restarted waiter or a new Send leave it as it is.
  */
-export function batchHoldLine() {
-  return null;
+export function holdingIds(canvasDir, slug) {
+  return recordsOf(canvasDir, slug).filter((one) => one && holdsRound(one)).map((one) => one.id);
+}
+
+/**
+ * What holds a round, a capture, a drain or a pass while a question that changes the result waits for the reviewer's answer:
+ * the one line that says so, or null when none waits. Nothing is captured, marked or shown until the answer comes, given on the
+ * canvas or in the chat (`drain.mjs --from-chat`).
+ */
+export function roundHoldLine(canvasDir, slug) {
+  const ids = holdingIds(canvasDir, slug);
+  if (ids.length === 0) return null;
+  const records = new Map(recordsOf(canvasDir, slug).map((one) => [one.id, one]));
+  const blocks = ids.map((id) => `${id} (blocks: ${records.get(id)?.question?.blocks ?? "unstated"})`);
+  return (
+    `held: ${ids.length === 1 ? "a question waits" : `${ids.length} questions wait`} for the reviewer's answer and change${ids.length === 1 ? "s" : ""} ` +
+    `the result, ${listed(blocks)}. Nothing is captured, marked worked or shown until the answer comes, on the canvas or in the chat ` +
+    `(record a chat answer with drain.mjs --canvas ${slug} --ids <id> --from-chat "<what they answered>"); start the waiter again and wait`
+  );
 }
 
 /** The one line that names the notes whose questions still wait for the reviewer's answer, or null when none does. */
 export function waitingLine(state) {
-  if (!state?.awaiting || state.open.length === 0) return null;
-  return `still waiting for the reviewer's answer: ${listed(state.open)}, left unmarked and worked in a later round once the answer comes`;
+  const lines = [];
+  if (state?.awaiting && state.open.length > 0)
+    lines.push(`still waiting for the reviewer's answer: ${listed(state.open)}, left unmarked and worked in a later round once the answer comes`);
+  if (state?.withResult?.length > 0)
+    lines.push(`${listed(state.withResult)}: the question goes out with this round's result, beside the fixed comments, and the note is worked once it is answered`);
+  return lines.length > 0 ? lines.join("\n") : null;
 }
 
 /** The round ended: the batch closes, and the questions still open are left for later (still answerable, as a new send). */
@@ -148,6 +184,12 @@ export function closeBatch(canvasDir, slug, startedAt, { at = new Date().toISOSt
 export function batchPromptLines({ canvas, send, state }) {
   const drain = `node <skill>/tool/drain.mjs --canvas ${canvas}`;
   if (state?.current && !state.closed) {
+    if (state.holding?.length > 0)
+      return (
+        `Still waiting on ${listed(state.holding)}, which change${state.holding.length === 1 ? "s" : ""} the result: nothing is captured, ` +
+        `marked or shown until answered. Start this waiter again in the background and wait; an answer given in the chat is recorded ` +
+        `with ${drain} --ids <id> --from-chat "<what they answered>".`
+      );
     if (state.open.length === 0) return "Every question of this batch is answered: work the whole batch, then end the round.";
     if (state.remindedAt) return `Still open after asking once more: ${listed(state.open)}. Finish every other comment and end the round; those stay open on their comments.`;
     return (

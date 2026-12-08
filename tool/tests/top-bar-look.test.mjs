@@ -235,13 +235,12 @@ test("the top of the canvas: first frame, no jump, the dimmer empty tab, solid c
       });
       seen.sentSolid = await sent.evaluate(READ_SOLID);
       seen.sentPressed = pressed;
-      /* Then the pressed button again, at the same place. */
-      await sent.waitForSelector('[data-canvas-handoff-send="sent"]', { state: "detached", timeout: 5_000 });
-      await sent.waitForTimeout(400);
+      /* Past the moment: everything waiting went to the agent, which has not begun, so Sent stands, at its own width. */
+      await sent.waitForTimeout(1_800);
       seen.sentAfter = await sent.evaluate(() => {
         const main = document.querySelector("[data-canvas-handoff-send]");
         const box = document.querySelector("[data-canvas-toolbar]").getBoundingClientRect();
-        return { tag: main?.tagName ?? null, state: main?.getAttribute("data-canvas-handoff-send") ?? null, off: (box.left + box.right) / 2 - window.innerWidth / 2 };
+        return { tag: main?.tagName ?? null, state: main?.getAttribute("data-canvas-handoff-send") ?? null, width: main?.getBoundingClientRect().width ?? 0, off: (box.left + box.right) / 2 - window.innerWidth / 2 };
       });
       await sent.close();
 
@@ -372,18 +371,19 @@ test("the top of the canvas: first frame, no jump, the dimmer empty tab, solid c
     }
   });
 
-  await t.test("after a send, Send's main part is greyed text for a moment, not a button, at the pressed width, then the pressed button again", () => {
+  await t.test("after a send, Send's main part is greyed text, not a button, at the pressed width for a moment, then Sent at its own width while the agent has not begun", () => {
     assert.ok(seen.sent, "Sent is shown while its moment lasts");
     assert.equal(seen.sent.tag, "SPAN");
     assert.equal(seen.sent.tabIndex, -1);
-    assert.equal(seen.sent.words, "Sent");
+    assert.match(seen.sent.words, /^Sent to Claude\d+$/);
     assert.equal(seen.sent.color, "rgb(115, 119, 119)");
     assert.equal(seen.sent.cursor, "default");
     assert.notEqual(seen.sent.arrow, seen.sent.color);
     assert.ok(Math.abs(seen.sent.off) <= 0.5, `centered while Sent shows: off by ${seen.sent.off}`);
     assert.ok(Math.abs(seen.sent.width - seen.sentPressed.width) <= 0.5, `Sent ${seen.sent.width} wide against the pressed ${seen.sentPressed.width}`);
-    assert.deepEqual({ tag: seen.sentAfter.tag, state: seen.sentAfter.state }, { tag: "BUTTON", state: seen.sentPressed.state });
-    assert.ok(Math.abs(seen.sentAfter.off) <= 0.5, `centered once the button is back: off by ${seen.sentAfter.off}`);
+    assert.deepEqual({ tag: seen.sentAfter.tag, state: seen.sentAfter.state }, { tag: "SPAN", state: "sent" });
+    assert.ok(seen.sentAfter.width < seen.sentPressed.width - 0.5, `Sent stands at its own width: ${seen.sentAfter.width} against the pressed ${seen.sentPressed.width}`);
+    assert.ok(Math.abs(seen.sentAfter.off) <= 0.5, `centered once Sent stands: off by ${seen.sentAfter.off}`);
   });
 
   await t.test("every form of Send's main part keeps the top centered once it has slid there", () => {

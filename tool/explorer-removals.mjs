@@ -117,27 +117,45 @@ export function emptyCanvasLines({ canvasDir, slug, screens }) {
 }
 
 /**
- * Sets aside a canvas with no screens left (`emptyCanvasLines`): its file, pictures and comments as an exploration's canvas is set
- * aside (`setCanvasAside` in explore-map.mjs), and its explorer output with its record of removals and its snap record. Refused
- * while the canvas still declares a frame or holds a note the reviewer has not approved. Returns `{ aside }` or `{ error }`.
+ * Everything of a canvas outside its file, pictures and review (which `setCanvasAside` moves), as `[from, to]`: `to` is the
+ * place under the set-aside folder. Its explorer output with its record of removals and its snap record, its run records, its last
+ * passed round (what a person's page is served, so a canvas set aside is never served again) and its evidence.
  */
-export async function removeEmptyCanvas({ canvasDir, slug, screens, now = new Date() }) {
+const canvasRecords = (canvasDir, slug) => [
+  ...[`${slug}.json`, `${slug}.removed.json`, `${slug}.snap.json`].map((name) => [path.join(canvasDir, "generated", name), path.join("generated", name)]),
+  [path.join(canvasDir, "rounds", slug), "rounds"],
+  [path.join(canvasDir, "rounds", "_passed", slug), "passed"],
+  [path.join(canvasDir, "evidence", slug), "evidence"],
+];
+
+/**
+ * Sets a canvas aside on the person's word, with its screens or with none left (`emptyCanvasLines`): off the canvas list, and its
+ * file, pictures and review as an exploration's canvas is set aside (`setCanvasAside` in explore-map.mjs), and every record of it
+ * (`canvasRecords`), all moved into one folder under design-canvas/rounds/. Nothing is deleted. A canvas already off the list whose
+ * files were left behind is set aside the same way. Refused while the canvas holds a note the reviewer has not approved, so none
+ * leaves unseen. Returns `{ aside, moved }` (the paths moved, under design-canvas/) or `{ error }`.
+ */
+export async function removeCanvas({ canvasDir, slug, now = new Date() }) {
   const { notesWaiting, setCanvasAside } = await import("./explore-map.mjs");
-  if (!existsSync(path.join(canvasDir, "project", "canvases", `${slug}.ts`))) return { error: `there is no ${slug} canvas file (design-canvas/project/canvases/${slug}.ts)` };
-  if ((screens ?? []).length > 0)
-    return { error: `the ${slug} canvas still shows ${screens.length} screen(s): --remove-canvas sets aside only a canvas with no screens left` };
+  if (slug === "design-system" || slug.startsWith("_")) return { error: `${slug} is not a canvas --remove-canvas sets aside` };
+  const owned = [
+    path.join(canvasDir, "project", "canvases", `${slug}.ts`),
+    path.join(canvasDir, "shots", slug),
+    path.join(canvasDir, "comments", `${slug}.json`),
+    path.join(canvasDir, "comments", slug),
+    ...canvasRecords(canvasDir, slug).map(([from]) => from),
+  ].filter((one) => existsSync(one));
+  if (owned.length === 0) return { error: `there is no ${slug} canvas: nothing under design-canvas/ belongs to it` };
   const waiting = notesWaiting(canvasDir, slug);
   if (waiting.length > 0)
     return { error: `the ${slug} canvas still holds the reviewer's note(s) ${waiting.join(", ")}, not yet approved: the reviewer approves each on the canvas first, so none leaves unseen` };
   let aside = path.join(canvasDir, "rounds", `retired-${slug}-${now.toISOString().slice(0, 10)}`);
   for (let n = 2; existsSync(aside); n += 1) aside = path.join(canvasDir, "rounds", `retired-${slug}-${now.toISOString().slice(0, 10)}-${n}`);
   setCanvasAside({ canvasDir, slug, aside });
-  for (const name of [`${slug}.json`, `${slug}.removed.json`, `${slug}.snap.json`]) {
-    const file = path.join(canvasDir, "generated", name);
-    if (existsSync(file)) {
-      mkdirSync(path.join(aside, "generated"), { recursive: true });
-      renameSync(file, path.join(aside, "generated", name));
+  for (const [from, to] of canvasRecords(canvasDir, slug))
+    if (existsSync(from)) {
+      mkdirSync(path.dirname(path.join(aside, to)), { recursive: true });
+      renameSync(from, path.join(aside, to));
     }
-  }
-  return { aside };
+  return { aside, moved: owned.map((one) => path.relative(canvasDir, one)) };
 }

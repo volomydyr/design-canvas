@@ -22,6 +22,7 @@ import { answerMissing, findOperations, operationNamed } from "./graphql-fields.
 import { networkKey, networkSignature, parseNetwork } from "./network.mjs";
 import { stripComments } from "./component-exports.mjs";
 import { describeSteps, parseSteps } from "./steps.mjs";
+import { claimsNothing, dataStateOf } from "./data-states.mjs";
 
 /* ------------------------------------------------------------------ the declaration */
 
@@ -649,13 +650,16 @@ export function answerShape(data) {
  * the same page full, so only what it does not show tells it from a page that failed to draw its rows. A frame whose own network
  * rule answers with nothing but an empty list declares it, unless another rule of its own answers the page's other content. The
  * explorer's frames (`stateKind`) are held to it too: the explorer writes the field itself (`missingProof` in explore-pages.mjs).
- * Not held to it: an exploration's frames and befores (written from a question map, which has no field for it).
+ * Not held to it: an exploration's frames and befores (written from a question map, which has no field for it), and an empty state
+ * the explorer made that claims nothing (`stateKind`, its `dataState: "empty"` mark and one rule, `claimsNothing` in data-states.mjs): the rows it lost
+ * have no words to name, so the capture proves it by its picture against the page at rest and drops it when the two are one.
  */
 export function emptyAnswerProblems(screens) {
   const problems = [];
   for (const screen of screens ?? []) {
     if (!screen.url || screen.explain || screen.view === "exploration" || screen.view === "reference") continue;
     if ([screen.expectMissing ?? []].flat().some((one) => typeof one === "string" && one.trim())) continue;
+    if (screen.stateKind && screen.dataState === "empty" && dataStateOf(screen) && claimsNothing(screen)) continue;
     /* A refusal (`errors`) is a failed state, not an empty one. */
     const answers = (screen.network ?? [])
       .filter((rule) => rule && typeof rule === "object" && "answer" in rule && !(Array.isArray(rule.errors) && rule.errors.length > 0))

@@ -134,6 +134,18 @@ var offerOf = (comment) => {
 };
 var replyOf = (comment) => offerOf(comment)?.box.reply ?? null;
 var asking = (comment) => offerOf(comment)?.kind === "question" && offerOf(comment).waiting;
+var QUESTION_KINDS = ["waits", "with-result"];
+var BLOCKS_MAX = 160;
+function questionKindProblem(kind, blocks) {
+  if (kind === void 0) return null;
+  if (!QUESTION_KINDS.includes(kind)) return `a question's kind is "waits" or "with-result", not ${JSON.stringify(kind)}`;
+  if (kind === "waits") {
+    const line = typeof blocks === "string" ? blocks.trim() : "";
+    if (!line) return `a question that waits says in one line what it blocks ("blocks"): what its answer changes, in the reviewer's terms`;
+    if (/[\r\n]/.test(line) || line.length > BLOCKS_MAX) return `"blocks" is one line of at most ${BLOCKS_MAX} characters`;
+  } else if (blocks !== void 0) return '"blocks" goes only with a question that waits';
+  return null;
+}
 var handOffOf = (comment) => comment?.handedOffAt === void 0 ? "before hand-offs were recorded" : comment.handedOffAt;
 var askedThisHandOff = (comment) => comment?.askedFor !== void 0 && comment.askedFor !== null && comment.askedFor === handOffOf(comment);
 var handOffKey = handOffOf;
@@ -520,8 +532,9 @@ async function openHistory(dir) {
       await fs.access(path.join(dir, ".git"));
     } catch {
       await run("git", ["-C", dir, "init", "--quiet"]);
-      await run("git", ["-C", dir, "config", "user.email", "design-canvas@localhost"]);
-      await run("git", ["-C", dir, "config", "user.name", "design canvas"]);
+      await fs.access(path.join(dir, ".git"));
+      await run("git", ["--git-dir", path.join(dir, ".git"), "config", "user.email", "design-canvas@localhost"]);
+      await run("git", ["--git-dir", path.join(dir, ".git"), "config", "user.name", "design canvas"]);
     }
     return true;
   } catch {
@@ -924,6 +937,24 @@ function withVerdict(comments, verdict) {
 }
 function firstVisit(file, at) {
   return file.viewedAt ? null : { ...file, viewedAt: at, waiting: {} };
+}
+var MACHINE_HEADER = "x-design-canvas-machine";
+var VIEW_HEADER = "x-design-canvas-view";
+function machineVisit(request) {
+  const headers = request.headers;
+  if (headers.get(MACHINE_HEADER)) return `the ${MACHINE_HEADER} header (${headers.get(MACHINE_HEADER)})`;
+  if (headers.get(VIEW_HEADER)) return `the ${VIEW_HEADER} header`;
+  if (/\bHeadless/i.test(headers.get("user-agent") ?? "")) return "a headless browser";
+  const page = headers.get("referer");
+  if (page) {
+    try {
+      const query = new URL(page).searchParams;
+      if (query.has("cover")) return "the cover page";
+      if (query.has("agent")) return "a page opened for an agent";
+    } catch {
+    }
+  }
+  return null;
 }
 var queue = Promise.resolve();
 function serialized(job) {
@@ -1698,7 +1729,7 @@ function commentsRoute(options = {}) {
       ]
     });
     const keys = Object.keys(body).filter((key) => body[key] !== void 0);
-    const toolWork = keys.length > 0 && keys.every((key) => ["ids", "id", "consumed", "shownOn", "removed"].includes(key)) && body.consumed === true || keys.length > 0 && keys.every((key) => ["id", "consumed", "answer", "round", "options", "pictures", "optionPictures"].includes(key)) && typeof body.answer === "string" && (body.consumed === void 0 || body.consumed === true) || keys.length > 0 && keys.every((key) => ["id", "ask", "options", "pictures", "optionPictures"].includes(key)) && typeof body.ask === "string" || keys.length === 1 && keys[0] === "restore" || /* An answer the reviewer gave in the chat, recorded by the agent (`drain.mjs --from-chat`), marked as such. */
+    const toolWork = keys.length > 0 && keys.every((key) => ["ids", "id", "consumed", "shownOn", "removed"].includes(key)) && body.consumed === true || keys.length > 0 && keys.every((key) => ["id", "consumed", "answer", "round", "options", "pictures", "optionPictures"].includes(key)) && typeof body.answer === "string" && (body.consumed === void 0 || body.consumed === true) || keys.length > 0 && keys.every((key) => ["id", "ask", "kind", "blocks", "options", "pictures", "optionPictures"].includes(key)) && typeof body.ask === "string" || keys.length === 1 && keys[0] === "restore" || /* An answer the reviewer gave in the chat, recorded by the agent (`drain.mjs --from-chat`), marked as such. */
     keys.length > 0 && keys.every((key) => ["id", "reply"].includes(key)) && body.reply?.fromChat === true;
     if (!toolWork && !fromCanvasPage(request)) return pageOnly();
     if (body.restore !== void 0) {
@@ -1756,6 +1787,9 @@ function commentsRoute(options = {}) {
     if (body.ask !== void 0) {
       if (typeof body.ask !== "string" || !body.ask.trim() || body.ask.length > MAX_NOTE || typeof body.id !== "string" || !ID.test(body.id))
         return Response.json({ error: "a question is { id, ask, options? }: one note, the question as text" }, { status: 400 });
+      const kindProblem = questionKindProblem(body.kind, body.blocks);
+      if (kindProblem) return Response.json({ error: kindProblem }, { status: 400 });
+      const kindFields = body.kind === void 0 ? {} : body.kind === "waits" ? { kind: "waits", blocks: String(body.blocks).trim() } : { kind: "with-result" };
       const id = body.id;
       const question = body.ask.trim();
       try {
@@ -1773,7 +1807,7 @@ function commentsRoute(options = {}) {
               const shown = await placeAgentPictures(paths, comment, body.pictures, body.optionPictures);
               return {
                 ...file,
-                comments: file.comments.map((one) => one.id === id ? { ...one, question: { text: question, at, ...options2 ? { options: options2 } : {}, ...shown }, askedFor: handOffKey(one) } : one)
+                comments: file.comments.map((one) => one.id === id ? { ...one, question: { text: question, at, ...kindFields, ...options2 ? { options: options2 } : {}, ...shown }, askedFor: handOffKey(one) } : one)
               };
             },
             `asked in ${id}`
@@ -1896,6 +1930,7 @@ function commentsRoute(options = {}) {
         )
       );
     }
+    if ((body.viewed === true || Array.isArray(body.reviewed)) && machineVisit(request)) return Response.json(await readTrusted(paths));
     if (body.viewed === true) {
       return Response.json(
         await serialized(async () => {
@@ -2255,6 +2290,55 @@ async function briefShots(SHOTS, slug, at = AS_IS) {
   briefCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, shots });
   return shots;
 }
+var LISTENING_RECORD = /^listening-(\d+)\.json$/;
+var LISTENING_FRESH_MS2 = 5e3;
+async function anyListening(canvasDir) {
+  const rounds = path3.join(canvasDir, "rounds");
+  const folders = await fs3.readdir(rounds, { withFileTypes: true }).catch(() => []);
+  for (const folder of folders) {
+    if (!folder.isDirectory() || folder.name.startsWith("_")) continue;
+    const names = await fs3.readdir(path3.join(rounds, folder.name)).catch(() => []);
+    for (const name of names) {
+      const pid = Number(LISTENING_RECORD.exec(name)?.[1]);
+      if (!Number.isSafeInteger(pid) || pid <= 1) continue;
+      const file = path3.join(rounds, folder.name, name);
+      const stat = await fs3.stat(file).catch(() => null);
+      if (!stat || Date.now() - stat.mtimeMs >= LISTENING_FRESH_MS2) continue;
+      try {
+        process.kill(pid, 0);
+      } catch {
+        continue;
+      }
+      const record = await fs3.readFile(file, "utf8").then((text) => JSON.parse(text)).catch(() => null);
+      if (record?.pid === pid) return true;
+    }
+  }
+  return false;
+}
+async function lastRun(canvasDir) {
+  const none = { run: null, stopped: false };
+  let raw;
+  try {
+    raw = JSON.parse(await fs3.readFile(path3.join(canvasDir, "rounds", "_passed", "snap-run.json"), "utf8"));
+  } catch {
+    return none;
+  }
+  if (!raw || typeof raw !== "object") return none;
+  if (raw.endedAt) return raw.ready === false ? { run: null, stopped: true, listening: await anyListening(canvasDir) } : none;
+  const pid = raw.pid;
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 1) return none;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    if (error?.code !== "EPERM") return none;
+  }
+  const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const done = count(raw.done);
+  const total = count(raw.total);
+  const label = typeof raw.label === "string" && raw.label.trim() ? raw.label.trim().slice(0, 120) : "Exploring the app";
+  const startedAt = typeof raw.startedAt === "string" && !Number.isNaN(Date.parse(raw.startedAt)) ? raw.startedAt : null;
+  return { run: { label, ...done !== null && total !== null && total > 0 ? { done: Math.min(done, total - 1), total } : {}, startedAt }, stopped: false };
+}
 async function manifest(SHOTS, slug, at = AS_IS) {
   try {
     return JSON.parse(
@@ -2474,6 +2558,7 @@ function shotsRoute(declarations, options = {}) {
         );
         return Response.json({ canvases });
       }
+      if (params.get("run") === "1") return Response.json(await lastRun(dir), { headers: { "cache-control": "no-store" } });
       const found = resolve(registry, params.get("canvas"));
       if ("error" in found)
         return Response.json({ error: found.error }, { status: 400 });

@@ -14,14 +14,26 @@
  * name it in `not_found`; a missing one is followed by the nearest names a search of that set finds. A thiings.co picture exists when
  * its page answers with the picture of that thing. Every request runs at the same time.
  *
+ * A font that exists is then read for every character the product's screens show (the words and controls capture.mjs read off
+ * the product's own frames, `design-canvas/shots/<page>/manifest.json` under --project or the working folder, plus --chars; emoji
+ * and spaces left out): Google Fonts is asked as a browser asks, so it answers with the files split by `unicode-range`, and each
+ * character is looked up in the cmap of the file whose range holds it, at every weight asked. A character no file draws is
+ * MISSING with the text it was seen in, unless a --fallback family (one the look sets after the font) draws it.
+ *
  * Each item prints OK with the address to load it from, or MISSING with the nearest names the pack has. The last line is
  * `ASSETS PASS (n checked)` (exit 0), `ASSETS FAIL (n missing)` (exit 1), or, when a request could not be made,
  * `ASSETS UNCHECKED (...)` (exit 2): a network failure is never reported as a missing asset. Wrong arguments exit 2.
  *
+ * On a pass in a project with a canvas, each --font and --fallback family is saved into the folder the app serves
+ * (`saveLocalFont` in explore-assets.mjs: `FONT SAVED ... <link rel="stylesheet" href="/design-canvas-fonts/<family>/font.css" />`),
+ * the only place an option loads a font from, and each icon file into the icon module (`savePackIcons`: `<PackIcon src=... />`).
+ *
  * DELETE WITH: the design-canvas/ folder.
  */
-import { realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliDecompressSync, inflateSync } from "node:zlib";
 
 import { ICONIFY, THIINGS, thiingsPicture } from "./assets-sheet.mjs";
 
@@ -299,13 +311,374 @@ async function checkThiings(list, fetcher) {
   return { lines: results.map((one) => one.line), missing: results.reduce((sum, one) => sum + one.missing, 0), network: results.reduce((sum, one) => sum + one.network, 0) };
 }
 
+/* ------------------------------------------------------------------ the characters the product shows, in every font */
+
+/** A browser's user agent: Google Fonts serves a browser woff2 files split by `unicode-range`, the files a page really loads. */
+export const BROWSER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/** A character no font is asked for: an emoji (drawn by the system's emoji font), a space, a control, a joiner, a private-use glyph. */
+export function typeCharacter(cp, next = 0) {
+  if (next === 0xfe0f) return false;
+  const one = String.fromCodePoint(cp);
+  if (/[\p{White_Space}\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Emoji_Presentation}\p{Emoji_Modifier}\p{Regional_Indicator}]/u.test(one)) return false;
+  if (cp >= 0xfe00 && cp <= 0xfe0f) return false;
+  if (cp === 0x20e3) return false;
+  if (cp >= 0x1f000 && /\p{Extended_Pictographic}/u.test(one)) return false;
+  return true;
+}
+
+/** The characters some texts hold, each with the first text it came in: `Map<code point, text>`. */
+export function charactersOf(texts) {
+  const found = new Map();
+  for (const text of texts) {
+    const all = [...String(text ?? "")].map((one) => one.codePointAt(0));
+    all.forEach((cp, at) => {
+      if (!found.has(cp) && typeCharacter(cp, all[at + 1] ?? 0)) found.set(cp, String(text).trim().slice(0, 40));
+    });
+  }
+  return found;
+}
+
+/**
+ * The characters the product's screens show today: the words and controls capture.mjs read off every frame of the product's own
+ * screens (`design-canvas/shots/<page>/manifest.json`), never off a direction's option frames. `{ chars, frames }`.
+ */
+export function productCharacters(root) {
+  const shots = path.join(root, "design-canvas", "shots");
+  const texts = [];
+  let frames = 0;
+  for (const page of existsSync(shots) ? readdirSync(shots) : []) {
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(path.join(shots, page, "manifest.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    for (const shot of Array.isArray(manifest?.shots) ? manifest.shots : []) {
+      if (shot?.option || /[?&]explore=/.test(String(shot?.url ?? ""))) continue;
+      frames += 1;
+      for (const list of [shot.words, shot.controls]) if (Array.isArray(list)) texts.push(...list);
+    }
+  }
+  return { chars: charactersOf(texts), frames };
+}
+
+/**
+ * An address's path as a page, its ids left out: a segment that is a number, a UUID or a long hex or mixed id reads as `:id`, so
+ * the exploration's `/websites/28db...` and the canvas's `/websites/decd...` are one page.
+ */
+export const pageShape = (address) => {
+  let at = String(address ?? "");
+  try {
+    at = new URL(at, "http://x").pathname;
+  } catch {
+    at = at.split(/[?#]/)[0];
+  }
+  const parts = at.split("/").filter(Boolean).map((one) => (/^\d+$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^[0-9a-f]{16,}$|^(?=.*\d)[A-Za-z0-9_-]{20,}$/i.test(one) ? ":id" : one));
+  return `/${parts.join("/")}`;
+};
+
+/**
+ * The characters an exploration's pages show: the words and controls of the canvas's frames of today's app (design-canvas/shots)
+ * whose address is one of the pages the map explores, now or later (`today.route`, ids left out by `pageShape`). Only those pages
+ * are photographed in its rounds, so a font needs to draw only what they show: a language picker on a settings page that lists
+ * every language in its own script is not on an overview's pictures. A map with no page that matches a frame reads every frame,
+ * as the whole product. Returns `{ chars, frames, scoped }` (assets-check.mjs `charactersOf`).
+ */
+export function explorationCharacters({ root, slug }) {
+  const shots = path.join(root, "design-canvas", "shots");
+  const map = slug ? readJsonSafe(path.join(root, "design-canvas", "project", "explore", slug, "map.json")) : null;
+  const routes = new Set(
+    [...(map?.questions ?? []), ...(Array.isArray(map?.later) ? map.later : []), ...(Array.isArray(map?.newPages) ? map.newPages : [])]
+      .map((one) => (one && typeof one === "object" ? one.today?.route : null))
+      .filter((one) => typeof one === "string" && one)
+      .map(pageShape),
+  );
+  const all = [];
+  const mine = [];
+  let names = [];
+  try {
+    names = readdirSync(shots);
+  } catch {
+    names = [];
+  }
+  for (const page of names) {
+    const manifest = readJsonSafe(path.join(shots, page, "manifest.json"));
+    for (const shot of Array.isArray(manifest?.shots) ? manifest.shots : []) {
+      if (!shot || shot.option || /[?&]explore=/.test(String(shot.url ?? ""))) continue;
+      const texts = [shot.words, shot.controls].flatMap((list) => (Array.isArray(list) ? list : []));
+      all.push(texts);
+      if (routes.has(pageShape(shot.url))) mine.push(texts);
+    }
+  }
+  const scoped = mine.length > 0;
+  return { chars: charactersOf((scoped ? mine : all).flat()), frames: (scoped ? mine : all).length, scoped };
+}
+
+function readJsonSafe(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** The `U+XXXX` name of a code point. */
+export const codeName = (cp) => `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+
+/** A `unicode-range` value read: `[[from, to], ...]` (`U+0460-052F, U+20B4, U+4??`). */
+export function unicodeRanges(text) {
+  const ranges = [];
+  for (const part of String(text ?? "").split(",")) {
+    const hit = /^\s*U\+([0-9a-f?]+)(?:-([0-9a-f]+))?\s*$/i.exec(part);
+    if (!hit) continue;
+    if (hit[1].includes("?")) ranges.push([parseInt(hit[1].replace(/\?/g, "0"), 16), parseInt(hit[1].replace(/\?/g, "F"), 16)]);
+    else ranges.push([parseInt(hit[1], 16), parseInt(hit[2] ?? hit[1], 16)]);
+  }
+  return ranges;
+}
+
+/** The `@font-face` rules of a stylesheet: `[{ family, weight, style, ranges (null: every character), src: [address] }]`. */
+export function fontFaces(css) {
+  const faces = [];
+  for (const block of String(css ?? "").matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
+    const body = block[1];
+    const prop = (name) => new RegExp(`(?:^|;|\\s)${name}\\s*:\\s*([^;]+)`, "i").exec(body)?.[1]?.trim() ?? null;
+    const family = prop("font-family")?.replace(/^["']|["']$/g, "").trim();
+    if (!family) continue;
+    const range = prop("unicode-range");
+    const src = [...(prop("src") ?? "").matchAll(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi)].map((one) => one[2]);
+    const weight = prop("font-weight") ?? "400";
+    faces.push({ family, weight: weight === "normal" ? "400" : weight === "bold" ? "700" : weight, style: prop("font-style") ?? "normal", ranges: range ? unicodeRanges(range) : null, src });
+  }
+  return faces;
+}
+
+/** The known table tags of WOFF2, by index; only the ones this reader needs are named. */
+const WOFF2_TAGS = { 0: "cmap", 10: "glyf", 11: "loca" };
+
+function base128(buf, at) {
+  let value = 0;
+  for (let n = 0; n < 5; n += 1) {
+    const byte = buf[at.at++];
+    value = value * 128 + (byte & 0x7f);
+    if (!(byte & 0x80)) return value;
+  }
+  throw new Error("bad UIntBase128");
+}
+
+/** The bytes of a font file's cmap table: sfnt (TrueType, OpenType), WOFF or WOFF2. Null when the file is none of those. */
+function cmapBytes(buf) {
+  const sig = buf.subarray(0, 4).toString("latin1");
+  if (sig === "\0\x01\0\0" || sig === "OTTO" || sig === "true") {
+    const count = buf.readUInt16BE(4);
+    for (let n = 0; n < count; n += 1) {
+      const at = 12 + n * 16;
+      if (buf.subarray(at, at + 4).toString("latin1") === "cmap") return buf.subarray(buf.readUInt32BE(at + 8), buf.readUInt32BE(at + 8) + buf.readUInt32BE(at + 12));
+    }
+    return null;
+  }
+  if (sig === "wOFF") {
+    const count = buf.readUInt16BE(12);
+    for (let n = 0; n < count; n += 1) {
+      const at = 44 + n * 20;
+      if (buf.subarray(at, at + 4).toString("latin1") !== "cmap") continue;
+      const offset = buf.readUInt32BE(at + 4);
+      const packed = buf.readUInt32BE(at + 8);
+      const plain = buf.readUInt32BE(at + 12);
+      const data = buf.subarray(offset, offset + packed);
+      return packed < plain ? inflateSync(data) : data;
+    }
+    return null;
+  }
+  if (sig === "wOF2") {
+    if (buf.subarray(4, 8).toString("latin1") === "ttcf") return null;
+    const count = buf.readUInt16BE(12);
+    const packed = buf.readUInt32BE(20);
+    const at = { at: 48 };
+    const tables = [];
+    for (let n = 0; n < count; n += 1) {
+      const flags = buf[at.at++];
+      let tag = WOFF2_TAGS[flags & 0x3f] ?? `#${flags & 0x3f}`;
+      if ((flags & 0x3f) === 0x3f) {
+        tag = buf.subarray(at.at, at.at + 4).toString("latin1");
+        at.at += 4;
+      }
+      const version = (flags >> 6) & 3;
+      const plain = base128(buf, at);
+      const transformed = tag === "glyf" || tag === "loca" ? version === 0 : version !== 0;
+      tables.push({ tag, length: transformed ? base128(buf, at) : plain });
+    }
+    /* The tables sit one after another in one Brotli stream, in the directory's order, without padding. */
+    const stream = brotliDecompressSync(buf.subarray(at.at, at.at + packed));
+    let offset = 0;
+    for (const table of tables) {
+      if (table.tag === "cmap") return stream.subarray(offset, offset + table.length);
+      offset += table.length;
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Whether a font file draws a character: `(cp) => boolean`, read from its cmap's Unicode subtables (formats 4, 6 and 12), a
+ * character mapped to glyph 0 counted as absent. Null when the file is not a font this reads.
+ */
+export function fontCharacters(input) {
+  const buf = Buffer.from(input);
+  let cmap;
+  try {
+    cmap = cmapBytes(buf);
+  } catch {
+    return null;
+  }
+  if (!cmap) return null;
+  const subtables = [];
+  const count = cmap.readUInt16BE(2);
+  for (let n = 0; n < count; n += 1) {
+    const platform = cmap.readUInt16BE(4 + n * 8);
+    const encoding = cmap.readUInt16BE(6 + n * 8);
+    if (platform === 0 || (platform === 3 && (encoding === 1 || encoding === 10))) subtables.push(cmap.subarray(cmap.readUInt32BE(8 + n * 8)));
+  }
+  const glyph = (table, cp) => {
+    const format = table.readUInt16BE(0);
+    if (format === 4) {
+      if (cp > 0xffff) return 0;
+      const segs = table.readUInt16BE(6) / 2;
+      for (let s = 0; s < segs; s += 1) {
+        const end = table.readUInt16BE(14 + s * 2);
+        if (cp > end) continue;
+        const start = table.readUInt16BE(16 + segs * 2 + s * 2);
+        if (cp < start) return 0;
+        const delta = table.readInt16BE(16 + segs * 4 + s * 2);
+        const rangeAt = 16 + segs * 6 + s * 2;
+        const range = table.readUInt16BE(rangeAt);
+        if (range === 0) return (cp + delta) & 0xffff;
+        const id = table.readUInt16BE(rangeAt + range + (cp - start) * 2);
+        return id === 0 ? 0 : (id + delta) & 0xffff;
+      }
+      return 0;
+    }
+    if (format === 6) {
+      const first = table.readUInt16BE(6);
+      const entries = table.readUInt16BE(8);
+      return cp >= first && cp < first + entries ? table.readUInt16BE(10 + (cp - first) * 2) : 0;
+    }
+    if (format === 12) {
+      const groups = table.readUInt32BE(12);
+      for (let g = 0; g < groups; g += 1) {
+        const at = 16 + g * 12;
+        const start = table.readUInt32BE(at);
+        if (cp >= start && cp <= table.readUInt32BE(at + 4)) return table.readUInt32BE(at + 8) + (cp - start);
+      }
+      return 0;
+    }
+    return 0;
+  };
+  return (cp) => subtables.some((table) => glyph(table, cp) !== 0);
+}
+
+/** An answer from another host, asked as a browser asks; throws `{ network }` when it could not be had. */
+async function browserAsk(fetcher, address) {
+  let response;
+  try {
+    response = await fetcher(address, { signal: AbortSignal.timeout(TIMEOUT), headers: { "user-agent": BROWSER_AGENT } });
+  } catch (error) {
+    throw { network: `${address}: ${String(error?.cause?.code ?? error?.name ?? error?.message ?? error)}` };
+  }
+  if (response.status !== 200) throw { network: `${address}: answered ${response.status}` };
+  return response;
+}
+
+/** The `@font-face` rules Google Fonts serves a browser for one css2 address. */
+export const googleFaces = async (address, fetcher = globalThis.fetch) => fontFaces(await (await browserAsk(fetcher, address)).text());
+
+/** A font file's characters by address (or project path, read with `readLocal`), each file read once per `cache`. */
+function loadFont(address, { fetcher, cache, readLocal }) {
+  if (!cache.has(address))
+    cache.set(
+      address,
+      (async () => {
+        const local = !/^https?:/i.test(address);
+        const bytes = local ? (readLocal ? readLocal(address) : null) : Buffer.from(await (await browserAsk(fetcher, address)).arrayBuffer());
+        const has = bytes ? fontCharacters(bytes) : null;
+        if (!has) throw { network: `${address}: not a font file this check reads` };
+        return has;
+      })(),
+    );
+  return cache.get(address);
+}
+
+/**
+ * Which of `chars` a family's faces do not draw: `[{ cp, text, weights }]`, `weights` the weights without it when only some are.
+ * A character is drawn at a weight when a face of that weight covers it in its `unicode-range` and its file maps it, or when a
+ * face of `fallbacks` (a family the look sets after it) does. Throws `{ network }` when a file could not be read.
+ */
+export async function missingCharacters(faces, chars, { fallbacks = [], fetcher = globalThis.fetch, cache = new Map(), readLocal = null } = {}) {
+  const draws = async (list, cp) => {
+    for (const face of list) {
+      if (face.ranges && !face.ranges.some(([from, to]) => cp >= from && cp <= to)) continue;
+      if (face.src.length && (await loadFont(face.src[0], { fetcher, cache, readLocal }))(cp)) return true;
+    }
+    return false;
+  };
+  const upright = faces.filter((one) => one.style === "normal");
+  const weights = [...new Set(upright.map((one) => one.weight))];
+  const missing = [];
+  for (const [cp, text] of chars) {
+    const gaps = [];
+    for (const weight of weights) if (!(await draws(upright.filter((one) => one.weight === weight), cp))) gaps.push(weight);
+    if (gaps.length && !(await draws(fallbacks, cp))) missing.push({ cp, text, weights: gaps.length === weights.length ? [] : gaps });
+  }
+  return missing;
+}
+
+/** The refusal for a font without characters the product shows. */
+export function missingLine(family, missing) {
+  const names = missing.map((one) => `${String.fromCodePoint(one.cp)} (${codeName(one.cp)})${one.weights.length ? ` at weight ${one.weights.join(", ")}` : ""}`);
+  const list = names.length <= 2 ? names.join(" or ") : `${names.slice(0, 8).join(", ")}${names.length > 8 ? ` and ${names.length - 8} more` : ""}`;
+  const inAmounts = missing.every((one) => /\d/.test(one.text));
+  const seen = [...new Set(missing.map((one) => `"${one.text}"`))].slice(0, 3).join(", ");
+  const single = missing.length === 1;
+  return (
+    `${family} has no ${list}, which the product shows${inAmounts ? " in amounts" : ""} (${seen}): ` +
+    `pick a font that has ${single ? "it" : "them"}, or name a fallback the look sets for ${single ? "that sign" : "those characters"} only`
+  );
+}
+
+/** One Google Fonts family checked for the product's characters: `{ lines, missing, network }`. */
+async function checkFontCharacters(font, { chars, fallbacks, fetcher, cache }) {
+  const label = `font ${font.family}${font.weights.length ? ` ${font.weights.join(";")}` : ""}`;
+  try {
+    const faces = await googleFaces(fontAddress(font.family, font.weights), fetcher);
+    const extra = (await Promise.all(fallbacks.map((one) => googleFaces(fontAddress(one.family, one.weights), fetcher)))).flat();
+    const missing = await missingCharacters(faces, chars, { fallbacks: extra, fetcher, cache });
+    if (missing.length) return { lines: [`MISSING  ${label}: ${missingLine(font.family, missing)}`], missing: 1, network: 0 };
+    const helped = fallbacks.length ? ` (with ${fallbacks.map((one) => one.family).join(", ")} for those it has not)` : "";
+    return { lines: [`OK       ${label}  draws all ${chars.size} characters the product shows${helped}`], missing: 0, network: 0 };
+  } catch (error) {
+    if (error?.network) return { lines: [`NETWORK  ${label}: its characters could not be checked (${error.network})`], missing: 0, network: 1 };
+    throw error;
+  }
+}
+
 /**
  * Every asset checked at once: `{ lines, last, code }`, `lines` in the order asked, `last` the verdict line, `code` its exit code.
  * `fetcher` is `fetch` or a stand-in with its signature.
  */
-export async function checkAssets({ fonts = [], icons = [], pictures = [], iconify = [], thiings = [], fetcher = globalThis.fetch }) {
+export async function checkAssets({ fonts = [], fallbacks = [], icons = [], pictures = [], iconify = [], thiings = [], chars = null, fetcher = globalThis.fetch }) {
+  const cache = new Map();
+  /* A font that exists is then read for every character the product shows; a fallback is only checked to exist. */
+  const fontAndCharacters = async (font) => {
+    const found = await checkFont(font, fetcher);
+    if (found.missing || found.network || !chars?.size) return found;
+    const drawn = await checkFontCharacters(font, { chars, fallbacks, fetcher, cache });
+    return { lines: [...found.lines, ...drawn.lines], missing: drawn.missing, network: drawn.network };
+  };
   const results = await Promise.all([
-    ...fonts.map((one) => checkFont(one, fetcher)),
+    ...fonts.map(fontAndCharacters),
+    ...fallbacks.map((one) => checkFont(one, fetcher)),
     ...icons.map((one) => checkPack(one, "icon", fetcher)),
     ...pictures.map((one) => checkPack(one, "picture", fetcher)),
     ...iconify.map((one) => checkIconify(one, fetcher)),
@@ -314,31 +687,52 @@ export async function checkAssets({ fonts = [], icons = [], pictures = [], iconi
   const lines = results.flatMap((one) => one.lines);
   const missing = results.reduce((sum, one) => sum + one.missing, 0);
   const network = results.reduce((sum, one) => sum + one.network, 0);
-  const checked = fonts.length + [...icons, ...pictures, ...iconify].reduce((sum, one) => sum + one.names.length, 0) + thiings.reduce((sum, one) => sum + one.slugs.length, 0);
+  const checked = fonts.length + fallbacks.length + [...icons, ...pictures, ...iconify].reduce((sum, one) => sum + one.names.length, 0) + thiings.reduce((sum, one) => sum + one.slugs.length, 0);
   if (network) return { lines, last: `ASSETS UNCHECKED (${network} item(s) could not be checked over the network${missing ? `; ${missing} missing` : ""})`, code: 2 };
   if (missing) return { lines, last: `ASSETS FAIL (${missing} missing)`, code: 1 };
   return { lines, last: `ASSETS PASS (${checked} checked)`, code: 0 };
 }
 
-/** The command line read: `{ fonts, icons, pictures, iconify, thiings }`, or `{ error }`. */
+/** The addresses the OK lines name, to download them into the project. */
+export const addressesIn = (lines) => [...new Set(lines.flatMap((line) => (/^OK\b/.test(line) ? (line.match(/https?:\/\/[^\s"'`()<>]+/g) ?? []) : [])))];
+
+/** The command line read: `{ fonts, fallbacks, icons, pictures, iconify, thiings, project, canvas, chars }`, or `{ error }`. */
 export function parseArgs(argv) {
   const fonts = [];
+  const fallbacks = [];
   const icons = [];
   const pictures = [];
   const iconify = [];
   const thiings = [];
+  let project = null;
+  let canvas = null;
+  let chars = "";
   for (let at = 0; at < argv.length; at += 1) {
     const flag = argv[at];
     const value = argv[at + 1];
-    if (!["--font", "--icons", "--pictures", "--iconify", "--thiings"].includes(flag)) return { error: `${JSON.stringify(flag)} is not an argument this tool reads` };
+    if (!["--font", "--fallback", "--icons", "--pictures", "--iconify", "--thiings", "--project", "--chars", "--canvas"].includes(flag)) return { error: `${JSON.stringify(flag)} is not an argument this tool reads` };
     if (value === undefined || value.startsWith("--")) return { error: `${flag} needs a value` };
     at += 1;
-    const read = flag === "--font" ? parseFont(value) : flag === "--iconify" ? parseIconify(value) : flag === "--thiings" ? parseThiings(value) : parsePack(value, flag);
+    if (flag === "--project") {
+      project = value;
+      continue;
+    }
+    if (flag === "--canvas") {
+      canvas = value;
+      continue;
+    }
+    if (flag === "--chars") {
+      chars += value;
+      continue;
+    }
+    const read =
+      flag === "--font" || flag === "--fallback" ? parseFont(value) : flag === "--iconify" ? parseIconify(value) : flag === "--thiings" ? parseThiings(value) : parsePack(value, flag);
     if (read.error) return { error: read.error };
-    ({ "--font": fonts, "--icons": icons, "--pictures": pictures, "--iconify": iconify, "--thiings": thiings })[flag].push(read);
+    ({ "--font": fonts, "--fallback": fallbacks, "--icons": icons, "--pictures": pictures, "--iconify": iconify, "--thiings": thiings })[flag].push(read);
   }
   if (fonts.length + icons.length + pictures.length + iconify.length + thiings.length === 0) return { error: "name at least one --font, --icons, --pictures, --iconify or --thiings" };
-  return { fonts, icons, pictures, iconify, thiings };
+  if (fallbacks.length && !fonts.length) return { error: "--fallback names a family a look sets after a --font for the characters that font has not: name the --font too" };
+  return { fonts, fallbacks, icons, pictures, iconify, thiings, project, canvas, chars };
 }
 
 const isMain = (() => {
@@ -354,12 +748,36 @@ if (isMain) {
   if (args.error) {
     console.error(
       `assets-check: ${args.error}. It reads --font "<Google Fonts family>:<weights>", --icons <npm package>@<version>:<name>,<name>, ` +
-        `--pictures <npm package>@<version>:<name>,<name>, --iconify <prefix>:<name>,<name>, --thiings <slug>,<slug>, each as often as needed`,
+        `--pictures <npm package>@<version>:<name>,<name>, --iconify <prefix>:<name>,<name>, --thiings <slug>,<slug>, each as often as needed, ` +
+        `--fallback "<Google Fonts family>:<weights>" for characters a --font has not, --project <root>, --canvas <the exploration's slug> and --chars "<text>"`,
     );
     process.exit(2);
   }
-  const result = await checkAssets(args);
+  /* The characters every font must draw: those the product's captured screens show (with --canvas, those of the exploration's
+     pages only, `explorationCharacters`), and any named with --chars. */
+  const root = path.resolve(args.project ?? process.cwd());
+  const shown = !args.fonts.length ? { chars: new Map(), frames: 0 } : args.canvas ? explorationCharacters({ root, slug: args.canvas }) : productCharacters(root);
+  if (args.fonts.length && args.canvas) console.log(shown.scoped ? `NOTE     the fonts are read for the characters the ${args.canvas} exploration's pages show (${shown.frames} frame(s))` : `NOTE     no frame of the canvas is one of the ${args.canvas} exploration's pages: the fonts are read for every page the product shows`);
+  for (const [cp, text] of charactersOf([args.chars])) if (!shown.chars.has(cp)) shown.chars.set(cp, text);
+  if (args.fonts.length && !shown.frames && !args.chars)
+    console.log(`NOTE     no captured screens in ${root}/design-canvas/shots: the fonts were not read for the characters the product shows (run it from the project, or pass --project <root> or --chars "<text>")`);
+  const result = await checkAssets({ ...args, chars: shown.chars });
   for (const line of result.lines) console.log(line);
+  /* What passed is downloaded into the project now, once, so no build, check or round waits on another host for it later. Each
+     font is also saved into the folder the app serves, the one place an option loads a font from, and each icon file into the
+     icon module an option draws pack icons with. */
+  if (result.code === 0) {
+    const { fontSavedLine, iconAddresses, saveLine, saveLocalFont, savePackIcons } = await import("./explore-assets.mjs");
+    const canvasDir = path.join(root, "design-canvas");
+    const store = existsSync(canvasDir) ? path.join(canvasDir, "rounds", "_outside") : null;
+    const line = await saveLine(addressesIn(result.lines), store ? { root: store } : {});
+    if (line) console.log(line);
+    if (store) {
+      for (const font of [...args.fonts, ...args.fallbacks]) console.log(fontSavedLine(await saveLocalFont({ root, family: font.family, weights: font.weights, store })));
+      const icons = await savePackIcons({ root, canvasDir, addresses: iconAddresses(addressesIn(result.lines)), store });
+      if (icons?.line) console.log(`${icons.line}: an option draws each with <PackIcon src="<its address above>" /> from design-canvas/project/explore/pack-icons`);
+    } else if (args.fonts.length) console.log(`NOTE     no design-canvas folder in ${root}: the fonts were not saved into the app's own folder (run it from the project, or pass --project <root>)`);
+  }
   console.log(result.last);
   process.exit(result.code);
 }

@@ -22,6 +22,9 @@
  *                                (canvas-state-pin.tsx) joins them once a screen declares a state. A plan that writes states.js
  *                                (a plain page, Vue, Svelte, Angular) gets no states.ts beside it. The Next specimen page is never
  *                                overwritten either, except when it is byte for byte a stub an earlier version wrote.
+ *   a missing canvas file        any canvas file a canvas line in an app file imports and that is not there (the exploration slot
+ *                                after a canvas folder was removed), written back when the skill writes it, with the canvas files it
+ *                                imports; one it does not write is named, by app file and line, in the to-do list (`canvas-imports.mjs`).
  *   design-canvas/settings.json  only when there is none: the app's address when the dev script names its port, else the address of
  *                                the app already running when one answers (`runningApp` in running-app.mjs), else one line saying
  *                                what to add, and for a web app a fixed date (`clock`, the install's day at 9:41), so a new canvas
@@ -91,7 +94,7 @@ import {
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { refuseUnsupported } from "./catch-up.mjs";
+import { hookFiles, refuseUnsupported, runnerTarget } from "./catch-up.mjs";
 import { appDir, canvasMode, canvasWideGlobs, excludeCanvas, NO_GIT_YET, optInToSharing, planIgnores, trackedCanvas, trackedLine } from "./ignore-rules.mjs";
 import { overlayProblems } from "../tool/overlay.mjs";
 import { nativeApp, toolCommand } from "../tool/project-root.mjs";
@@ -99,7 +102,23 @@ import { platformOf } from "../tool/stack.mjs";
 import { appNeeds, inertKept, installPlanOf, moveOut, newCanvasSettings, planAppFiles, supportLabel, writeKit, writePlanFiles } from "./in-project.mjs";
 import { cleanOlder, ensureSkillBrowser, ensureSkillDeps, hookCommand, isCanvasHook, LOCAL_MARK, MIN_NODE, nodeIsEnough, OLDER_COPIES, skillBrowserCommand, skillDepsCommand, withPinsGuard, writeLocalLines, writeSeams } from "./seams.mjs";
 
-const SKILL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+/* The copy this install runs from, links resolved: the hooks and the overlay's runner are wired to it, never to another installed copy. */
+const SKILL = (() => {
+  const own = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  try {
+    return realpathSync(own);
+  } catch {
+    return own;
+  }
+})();
+/** A path with its links resolved, or as given when it is gone. */
+const realOr = (at) => {
+  try {
+    return realpathSync(at);
+  } catch {
+    return path.resolve(at);
+  }
+};
 
 function argOf(name) {
   const index = process.argv.indexOf(`--${name}`);
@@ -754,6 +773,24 @@ if (needs.explore) {
 }
 
 /**
+ * Canvas lines in app files that import a canvas file which is not there (a canvas folder removed and installed anew leaves the
+ * exploration slot's import behind, and then every page of the app fails to compile): each file the skill writes is written back,
+ * with the canvas files it imports, and each one it does not write is named in the to-do list (`canvasImportPlan`).
+ */
+const importTodo = [];
+{
+  const { canvasImportPlan, unknownImportLine } = await import("./canvas-imports.mjs");
+  const { restore, unknown } = await canvasImportPlan(target, SKILL, { plan, declarations });
+  for (const file of restore) {
+    const absolute = path.join(target, file.path);
+    mkdirSync(path.dirname(absolute), { recursive: true });
+    writeFileSync(absolute, file.text !== undefined ? file.text : readFileSync(file.from));
+    written.push(`${file.path} (written back: it was missing and ${file.by} imports it)`);
+  }
+  importTodo.push(...unknown.map(unknownImportLine));
+}
+
+/**
  * What is ignored, and what deliberately is not.
  *
  * The comments are working notes plus large annotated PNGs, consumed and then obsolete, and merge conflicts in them help nobody.
@@ -861,10 +898,11 @@ ${missingAttributes.join("\n")}
 /**
  * The canvas's local hooks, and how they stay local.
  *
- * Three entries in `.claude/settings.local.json`, the one settings file Claude Code keeps out of version control, running
+ * Four entries in `.claude/settings.local.json`, the one settings file Claude Code keeps out of version control, running
  * the skill's `tool/hook.mjs` with the project named (`hookCommand` in seams.mjs): PreToolUse for Bash (the early refusals, and the
- * overlay before a git command, which may scan a long push, so it gets a minute) and for Write, Edit and MultiEdit (the
- * early refusals before an edit, ten seconds), and PostToolUse for Bash, Write, Edit, MultiEdit and Read (the overlay and the parity
+ * overlay before a git command, which may scan a long push, so it gets a minute), for Write, Edit and MultiEdit (the
+ * early refusals before an edit, ten seconds) and for Read, Agent and Task (only a part's pending hand-over, ten seconds), and
+ * PostToolUse for Bash, Write, Edit, MultiEdit and Read (the overlay and the parity
  * bases after a git command, the overlay after an edit, a picture opened after a Read, which drain.mjs asks for before a note is
  * marked worked: opened-pictures.mjs). Claude Code keys hooks by event, so one entry cannot serve them all. Entries an
  * older install wrote for other events are taken out. Four things keep the entries local rather than assumed to be:
@@ -896,6 +934,7 @@ const HOOK_ENTRIES = {
   PreToolUse: [
     { matcher: "Bash", hooks: [{ type: "command", command: HOOK_COMMAND, timeout: 60 }] },
     { matcher: "Write|Edit|MultiEdit", hooks: [{ type: "command", command: HOOK_COMMAND, timeout: 10 }] },
+    { matcher: "Read|Agent|Task", hooks: [{ type: "command", command: HOOK_COMMAND, timeout: 10 }] },
   ],
   PostToolUse: [
     { matcher: "Bash|Write|Edit|MultiEdit|Read", hooks: [{ type: "command", command: HOOK_COMMAND, timeout: 60 }] },
@@ -924,7 +963,7 @@ function readJsonObject(file) {
 }
 
 /**
- * The settings file with the canvas's two entries in place and the retired ones out, or `{ why }` when it cannot be written. Every
+ * The settings file with the canvas's entries in place and the retired ones out, or `{ why }` when it cannot be written. Every
  * other key, entry and hook is kept where it was; an entry that also holds somebody else's hook keeps that hook.
  */
 function mergeHooks() {
@@ -984,7 +1023,9 @@ function ignoreLocalSettings() {
 }
 
 {
-  /* The entries, on every install. */
+  /* The entries, on every install. Entries that ran another copy of the skill are rewritten to this one, said in one line. */
+  const ownHook = path.join(SKILL, "tool", "hook.mjs");
+  const elsewhere = hookFiles(target).filter((file) => realOr(path.dirname(path.dirname(file))) !== SKILL);
   let why = null;
   if (isGit && git("ls-files", "--error-unmatch", "--", LOCAL_SETTINGS).status === 0)
     why = `${LOCAL_SETTINGS} is tracked by git, so the hooks cannot be added privately (the entries would be committed): untrack that file and run again`;
@@ -996,6 +1037,7 @@ function ignoreLocalSettings() {
       mkdirSync(path.join(target, ".claude"), { recursive: true });
       writeFileSync(path.join(target, LOCAL_SETTINGS), `${JSON.stringify(merged.settings, null, 2)}\n`, "utf8");
       written.push(`${LOCAL_SETTINGS} (the canvas's hooks)`);
+      if (elsewhere.length > 0) hookLines.push(`Canvas hooks: they ran ${elsewhere[0]}${existsSync(elsewhere[0]) ? ", another copy of the skill" : ", which is gone"}; they now run this copy, ${ownHook}.`);
     } catch (error) {
       why = `${LOCAL_SETTINGS} could not be written (${String(error.message).split("\n")[0]})`;
     }
@@ -1067,9 +1109,17 @@ let overlayFailed = false;
 if (mode.mode !== "none") {
   /* The skill's own overlay: the git hooks and the filter call it by its absolute path on this machine (`install` in overlay.mjs). */
   const OVERLAY = path.join(SKILL, "tool", "overlay.mjs");
+  /* The runner is shared by every worktree of the repository, so another worktree's install from another copy may have written it. */
+  const runnerBefore = runnerTarget(target);
   const run = spawnSync(process.execPath, [OVERLAY, "install"], { cwd: target, encoding: "utf8" });
   if (run.status === 0) {
     overlayLines.push(...run.stdout.split("\n").filter(Boolean));
+    const runnerNow = runnerTarget(target);
+    if (runnerNow && realOr(runnerNow) !== OVERLAY) {
+      overlayLines.push(`Overlay: its runner still calls ${runnerNow}, not this copy's ${OVERLAY}, so git filters canvas lines with another copy. Run this install again.`);
+      process.exitCode = 1;
+    } else if (runnerBefore && realOr(runnerBefore) !== OVERLAY)
+      overlayLines.push(`Overlay: its runner (shared by every worktree of this repository) called ${runnerBefore}${existsSync(runnerBefore) ? ", another copy of the skill" : ", which is gone"}; it now calls this copy, ${OVERLAY}.`);
     /* The retired agent lines were local lines: the overlay forgets them, so no checkout puts them back. */
     for (const file of agentsReleased) spawnSync(process.execPath, [OVERLAY, "release", file, "design-canvas:agents"], { cwd: target, encoding: "utf8" });
     /* The files an older install's lines were taken out of: the overlay's record of them is rewritten, so no checkout puts them back. */
@@ -1116,6 +1166,7 @@ const todo = [
       ]
     : []),
   ...seams.todo,
+  ...importTodo,
   ...noPlace,
   ...planTodo,
   /* The check stops a capture on this, so it is named here, before a round finds it. */

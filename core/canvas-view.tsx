@@ -69,9 +69,9 @@ import {
   useDismissOnOutside,
   useOpenState,
 } from "./canvas-motion";
-import { FrameRequest, HandoffButton, loadMapped, pageHandoff, RequestCard } from "./canvas-handoff";
-import { useAgentRound, useAgentStopped, useAgentWorking, useHeld } from "./agent-status";
-import { onOpenComment } from "./agent-questions";
+import { FrameRequest, HandoffButton, loadMapped, notCarried, pageHandoff, RequestCard } from "./canvas-handoff";
+import { useAgentRound, useAgentStatus, useAgentStopped, useAgentWorking, useHeld } from "./agent-status";
+import { answeredOnPage, onOpenComment } from "./agent-questions";
 import type { CanvasRequest } from "./handoff";
 import { ReviewRow, UndoBar } from "./canvas-review";
 import { type ReviewFrameArgs, type ReviewItem, ReviewMode, reviewModeSwitch } from "./canvas-focus";
@@ -3141,6 +3141,7 @@ export function CanvasView({
         const result = await sendReply(canvas, id, reply);
         if (result.comments) setComments(result.comments);
         if (result.ok && inWalk) keptInWalkNow.current(id);
+        if (result.ok) answeredOnPage(canvas, id);
         return result;
       },
       loadReplies: () => loadReplies(canvas),
@@ -3225,6 +3226,12 @@ export function CanvasView({
   const working = useAgentWorking(round, openPin !== null || commenting || drafting || reviewing);
   const stopped = useAgentStopped(round);
   const handoffShown = prompt.waiting.length > 0 || working || stopped;
+  /*
+   * What the closing step counts, as the Send button does: with an agent to take a send, the records no hand-off carried yet; with
+   * none, everything Copy puts on the clipboard.
+   */
+  const agentNow = useAgentStatus(canvas);
+  const toCarry = agentNow === null || agentNow.working || agentNow.listening ? prompt.waiting.filter(notCarried).length : prompt.waiting.length;
   /**
    * Review mode's closing step offers the top bar's own Send button (`HandoffButton`) in its box. A send that reaches the agent
    * from there, or from the top bar while the step shows, leaves the mode as Close Review does; one that found no agent waiting
@@ -3801,7 +3808,7 @@ export function CanvasView({
         parts={Boolean(declaration.system)}
         done={reviewDone}
         finish={{
-          count: prompt.waiting.length,
+          count: toCarry,
           send: handoffShown ? (
             <HandoffButton
               prompt={prompt}

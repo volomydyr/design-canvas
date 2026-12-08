@@ -333,8 +333,8 @@ test("snap on an iPhone app with its adapter: prepare, then explore-device and c
   const order = result.names.filter((one) => one !== "check-install.mjs");
   assert.deepEqual(order, ["prepare", "explore-device.mjs", "capture-device.mjs", "check-canvas.mjs", "serve.mjs"], result.output);
   assert.deepEqual(argsOf(result, "prepare"), ["ios", path.basename(root), "main"]);
-  assert.deepEqual(argsOf(result, "explore-device.mjs"), ["--canvas", "main"], result.output);
-  assert.deepEqual(argsOf(result, "capture-device.mjs"), ["--canvas", "main", "--all"], "a first capture takes every frame");
+  assert.deepEqual(argsOf(result, "explore-device.mjs"), ["--canvas", "main", "--one-pass"], result.output);
+  assert.deepEqual(argsOf(result, "capture-device.mjs"), ["--canvas", "main", "--all", "--adopt"], "a first capture takes every frame");
   assert.ok(!argsOf(result, "check-canvas.mjs").includes("--live-later"), "Open is proved on the device");
   assert.doesNotMatch(result.output, /building into|next build/, "no production build");
   assert.match(result.output, /the installed app was older than its sources/);

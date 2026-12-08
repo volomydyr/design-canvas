@@ -559,7 +559,7 @@ test("snap on a device retakes only the frames that changed, and nothing when no
   write(changed, "design-canvas/shots/main/manifest.json", JSON.stringify({ shots: [{ screenId: "home", file: "home.webp", w: 402, h: 874 }] }));
   const some = await run(stubbedSkill(iosAdapter({})), "snap.mjs", ["--together", "--canvas", "main"], changed);
   assert.equal(some.status, 0, some.output);
-  assert.deepEqual(argsOf(some, "capture-device.mjs"), ["--canvas", "main", "--only", "orders"], "the frame with no picture yet, and only it");
+  assert.deepEqual(argsOf(some, "capture-device.mjs"), ["--canvas", "main", "--only", "orders", "--adopt"], "the frame with no picture yet, and only it, adopting what the explorer took");
 
   const fresh = twoFrameProject();
   write(fresh, "design-canvas/shots/main/manifest.json", JSON.stringify({ shots: [{ screenId: "home", file: "home.webp", w: 402, h: 874 }, { screenId: "orders", file: "orders.webp", w: 402, h: 874 }] }));

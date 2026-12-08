@@ -10,3 +10,4 @@ node_modules
 
 # Written by Claude Code for mods when this folder is loaded with --plugin-dir
 /tsconfig.json
+.work/

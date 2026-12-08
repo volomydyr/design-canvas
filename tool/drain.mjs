@@ -32,8 +32,12 @@
  *                                                                  # is handed back unwritten: say it briefly, or send it again
  *                                                                  # with --send-long; a local address, a path or a file name
  *                                                                  # is always refused (`boxTextProblems` in questions.mjs)
- *   node <skill>/tool/drain.mjs --canvas trips --ids c33 --ask-file question.txt [--options-file options.txt]
+ *   node <skill>/tool/drain.mjs --canvas trips --ids c33 --ask-file question.txt [--options-file options.txt] \
+ *     --kind waits --blocks "<what its answer changes, one line>"  |  --kind with-result
  *                                                                  # a question in one note's box, before fixing anything,
+ *                                                                  # its kind required: waits holds the round until answered
+ *                                                                  # (ask the same in the chat in the same turn); with-result
+ *                                                                  # goes out with the round's result
  *                                                                  # when the fix would otherwise be a guess: once per Hand Off of a note,
  *                                                                  # on a few notes per Hand Off at most; the reviewer's
  *                                                                  # answer comes back through the waiter
@@ -86,10 +90,11 @@ import { pictureGate, unopenedProblems } from "./opened-pictures.mjs";
 import { loadSettings } from "./project-settings.mjs";
 import { canvasAddress } from "./canvas-address.mjs";
 import { coreFile, projectFrom } from "./project-root.mjs";
-import { readAgent, reportStep } from "./agent-status.mjs";
-import { joinBatch, QUESTION_FLAGS, questionsCommand } from "./drain-questions.mjs";
+import { reportStep } from "./agent-status.mjs";
+import { askedNextLine, joinBatch, kindFields, kindProblem, QUESTION_FLAGS, questionsCommand } from "./drain-questions.mjs";
 import { agentPictureFlags, stageAgentPictures } from "./agent-pictures.mjs";
-import { batchHoldLine, boxTextProblems, currentBatch, LONG_FLAG } from "./questions.mjs";
+import { boxTextProblems, LONG_FLAG, roundHoldLine } from "./questions.mjs";
+import { IN_ROUND, roundBehind } from "./passed-state.mjs";
 
 /* The project this run works on (`--project`, else the git top of the working directory) and its canvas folder. */
 const { root: ROOT, canvasDir: CANVAS_DIR } = projectFrom();
@@ -459,7 +464,7 @@ if (notSent.length > 0 && !early) {
   process.exit(1);
 }
 /* A note whose box holds your unanswered question waits on the reviewer: it alone is left unmarked, and the others named are worked
-   (an open question holds only its own note, questions.mjs). It is worked in a later round, once the answer comes. */
+   (a question that holds nothing more, questions.mjs). It is worked in a later round, once the answer comes. */
 const waitingOnReviewer = wanted.filter((id) => comments.some((one) => one.id === id && asking(one)));
 if (waitingOnReviewer.length > 0 && ask === null) {
   console.error(
@@ -486,7 +491,9 @@ if (ask !== null) {
           ? `${target.id} was asked about once already in this Hand Off: one question per Hand Off of a note; anything more goes to the chat`
           : !ask.trim()
             ? "--ask-file needs the question's words"
-            : null;
+            : kindProblem(argOf("kind") ?? undefined, argOf("blocks") ?? undefined)
+              ? `--ask-file: ${kindProblem(argOf("kind") ?? undefined, argOf("blocks") ?? undefined).replace(/"(waits|with-result|blocks)"/g, (_, word) => (word === "blocks" ? "--blocks" : `--kind ${word}`))}`
+              : null;
   if (why) {
     console.error(why);
     process.exit(1);
@@ -494,7 +501,7 @@ if (ask !== null) {
   const response = await fetch(endpoint, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id: target.id, ask: ask.trim(), ...(options ? { options } : {}), ...stageAgentPictures(CANVAS_DIR, canvas, shown) }),
+    body: JSON.stringify({ id: target.id, ask: ask.trim(), ...kindFields(argOf("kind"), argOf("blocks")), ...(options ? { options } : {}), ...stageAgentPictures(CANVAS_DIR, canvas, shown) }),
   });
   if (!response.ok) {
     console.error(`${target.id}: the route answered ${response.status}${await response.text().then((text) => `: ${text}`, () => "")}`);
@@ -503,17 +510,30 @@ if (ask !== null) {
   /* A question asked alone joins this work's batch, so the canvas counts it and nothing of the batch is marked before its answer. */
   joinBatch(CANVAS_DIR, canvas, [target.id]);
   console.log(
-    `asked in ${target.id}'s box${options ? ` with ${options.length} option(s)` : ""}: the reviewer answers it on the canvas, and the waiter hands you ` +
-      `the note, your question and their answer together. Leave ${target.id} out of --drain until then and work every other note.`,
+    `asked in ${target.id}'s box${options ? ` with ${options.length} option(s)` : ""}: the reviewer answers it on the canvas or in the chat, and the ` +
+      `waiter hands you the note, your question and their answer together. Leave ${target.id} out of --drain until then.`,
   );
+  console.log(askedNextLine([{ id: target.id, kind: argOf("kind") }]));
   process.exit(0);
 }
 
-/* One batch of work and one batch to approve: nothing is marked worked while this work's questions wait (questions.mjs). */
+/* A question that changes the result holds every mark and answer until it is answered (questions.mjs). */
 {
-  const hold = batchHoldLine(currentBatch(CANVAS_DIR, canvas, readAgent(CANVAS_DIR, canvas)?.startedAt ?? null), canvas);
+  const hold = roundHoldLine(CANVAS_DIR, canvas);
   if (hold) {
     console.error(hold);
+    process.exit(1);
+  }
+}
+
+/* Nothing is marked worked while the reviewer's page shows an earlier round than the work: after a round that failed, the
+   pictures on disk are not the page's (passed-state.mjs), so a note marked now would read as done on work the reviewer cannot
+   see. The notes stay sent, and the next round that passes marks them (its own drain runs with --in-round). A snap run under
+   way elsewhere on the project holds nothing back here. */
+if (!has(IN_ROUND)) {
+  const behind = roundBehind(CANVAS_DIR, canvas);
+  if (behind) {
+    console.error(`not marked: ${wanted.join(", ")}. ${behind}`);
     process.exit(1);
   }
 }

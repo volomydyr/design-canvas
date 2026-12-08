@@ -37,6 +37,20 @@ nothing here is edited by hand.
   styles and box, and the pixels inside the part's boxes to the locked picture, so any later change to the part's look
   fails. The part keeps `data-canvas-new="<part>"`: the comparison against the e5c39c8 reference still sets it aside, and
   the lint still holds it to `values.json`.
+- Cover states (`coverStates` in `tool/design-ref/current.mjs`): parts the sample alone never reaches, served to their own
+  states only by routes over the sample (an extended declaration, extra comments, the pictures in `tool/design-ref/cover-sample/`
+  made by `make-cover-sample.py`), each in both themes, and marked `data-canvas-new` by the harness in those states only (`markPart`),
+  so the same elements stay in the reference's whole-picture check everywhere else. `handoff-send` (the Send button and its menu,
+  the menu open on two tabs in both themes, and after a Send and a Copy), `exploration-references` (options as journeys of three frames under a row of
+  reference pictures, and options drawn by option, two frames in a row each with its own two pictures), `open-progress` (the page
+  a frame's Open shows in its new tab, loading and failed) and `note-attachments` (a comment open with pictures attached, saved
+  and being edited). The review-row states (a question waiting, and Approve All with nothing to take) are drawn but not locked.
+  A state may also record `facts`, measured from its drawing, which the design test holds to `FACT_RULES` in compare.mjs whatever
+  the lock says: reference pictures as tall as their frames, at the frames' gap, each name as far above its picture as a caption
+  above its frame, the pictures as far above their frames as the frames above are from the pictures, the option's frames at one
+  gap (in a row drawn by option too, each frame's pictures past the pictures before them), and a Send confirmation at the pressed
+  width with at most `SEND_SLACK` of room after its words.
+  The design test also fails any approved part state that holds none of its part's elements.
 - `values.json`: every value the reference uses, by kind (colors, families, type sizes, weights, line heights, radii,
   spacings, shadows), from its computed styles and its stylesheet. New parts of today's canvas may use only these, and the
   few the reviewer approved by name (`APPROVED_VALUES` in compare.mjs: the Changed Screens orange, the part chips' monospace, the

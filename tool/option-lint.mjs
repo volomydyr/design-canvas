@@ -7,6 +7,11 @@
  *   node <skill>/tool/option-lint.mjs --canvas <slug> --direction <id>   one direction's option files: the same checks, and the
  *                                  comparisons with the other directions on the pages where both have a file; only the lines
  *                                  about this direction are said (a builder's explore-look.mjs runs this)
+ *   node <skill>/tool/option-lint.mjs --canvas <slug> --fast (--file <f> | --direction <id>)   the save check (`saveCheck`): the
+ *                                  option check of one file plus the font lines the look run raises, with no browser, no scan of
+ *                                  the product's words and no comparison between directions, in about a second. The hook runs the
+ *                                  same on every save of an option file; a pass is recorded (`recordSaveProof`), so a look run
+ *                                  does not check an unchanged file again (`directionPrecheck`)
  *
  * An option is a file under design-canvas/project/explore/<slug>/<question>/ that exports `option` (label and note; pros and cons
  * too on a question whose map entry asks for notes) and
@@ -20,13 +25,17 @@
  *     `// design-canvas:bespoke <why>` comment says why that one is one of a kind: a marker excuses one control, the one on its
  *     own line or the next line of code (`excusedUses` in copies-guard.mjs), never the whole file and never a control drawn once
  *     per item of a list;
- *   - whatever bespoke lines it has, a look of its own: a `<style>` or stylesheet link, `StyleSheet.create` or a CSS-in-JS
+ *   - whatever bespoke lines it has, a look of its own: a `<style>` or stylesheet link (in a new look, a link to a plan's font saved
+ *     in the project, `/design-canvas-fonts/<family>/font.css`, excepted: `planFontSheet`, and so is a saved family the option's
+ *     font stack sets after the plan's font for characters that font has not: `fallbackSlugs`; a font from another host is refused,
+ *     since an app's content policy may block it), `StyleSheet.create` or a CSS-in-JS
  *     template, an inline style that positions or paints, a class the product's code never uses (in a product that defines
  *     classes or draws with Tailwind), a picture carried as data, a drawn `<svg>` bigger than an icon, a stylesheet or picture
  *     imported from the exploration folder;
  *   - in any stack, emoji drawn as interface, and an icon or picture drawn in the option itself (fixed SVG path data or polygon
  *     points, a path built in code from fixed points), unless the product's own code already draws the same; no bespoke line
- *     excuses either (`ownDrawingProblems`);
+ *     excuses either (`ownDrawingProblems`). A pack's icons come from the pack's own React package when the project has it, or
+ *     from the skill's icon module (`design-canvas/project/explore/pack-icons.tsx`, `<PackIcon src="<address>" />`);
  *   - on a question whose options are built inside the real screen, anything that draws that screen again;
  *   - a state it renders that the map does not name, or a missing first state. Every state the map names is required only once
  *     the panel is refined to its one option (`options: 1`) or the map asks for all of them (`allStates: true`): a first round is
@@ -40,6 +49,7 @@
  *
  * DELETE WITH: the design-canvas/ folder.
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -47,9 +57,12 @@ import { fileURLToPath } from "node:url";
 
 import { resolveSpecifier, specifierBase } from "./closure.mjs";
 import { bespokeMarks, excusedUses } from "./copies-guard.mjs";
+import { fontSheetFile, fontSheetHrefs, fontSheetOf, fontSlug, PACK_ICONS_FILE, scriptFontStacks, servedFolder } from "./explore-assets.mjs";
 import { loadAdapter, mapFile, mustBeInScreen, optionFiles, optionIdOf, optionRecordOf, readMap, TODAY_OPTION, writeOptionRegistry } from "./explore-map.mjs";
 import { routeTable } from "./explore-pages.mjs";
 import { directionKind } from "./direction-kind.mjs";
+import { readDirections } from "./directions.mjs";
+import { lentControlProblems } from "./explore-brief.mjs";
 import { judgeOptions } from "./visual-world.mjs";
 import { loadTypescript } from "./parity.mjs";
 import { projectFrom } from "./project-root.mjs";
@@ -142,6 +155,20 @@ const PAINTS_OR_PLACES = new Set(
 );
 /** The properties of a style that place or paint, by name (`PAINTS_OR_PLACES`). */
 export const placesOrPaints = (names) => names.filter((name) => PAINTS_OR_PLACES.has(String(name).trim()));
+/**
+ * The one painting style a new look's element may set (explore-brief.mjs `lookFontStyle`): on the element carrying `data-look`,
+ * `fontFamily` read from a variable that the same style sets, so the look's own font draws even where the product chose its font
+ * once on html, body or a wrapper. `props` are the style's `[{ name, value }]`, `value` a string when it is written as one.
+ * Returns the names this line excuses (empty for anything else).
+ */
+export function lookFontLine(props, { look = false } = {}) {
+  if (!look) return [];
+  const set = new Set(props.map((one) => one.name).filter((name) => name.startsWith("--")));
+  return props
+    .filter((one) => (one.name === "fontFamily" || one.name === "font-family") && typeof one.value === "string" && set.has(/^\s*var\(\s*(--[\w-]+)\s*\)\s*$/.exec(one.value)?.[1]))
+    .map((one) => one.name);
+}
+
 /** The property names of a CSS declaration list (`position: fixed; inset: 0`). */
 export const cssPropertyNames = (text) =>
   String(text ?? "")
@@ -166,6 +193,83 @@ export function drawnSvg(attrs = {}, children = []) {
   const fills = /(?:^|\s)(?:w-full|h-full|size-full|w-screen|h-screen|inset-0|absolute|fixed)(?=\s|$)/.test(String(attrs.className ?? attrs.class ?? ""));
   const holds = children.some((tag) => ["text", "foreignObject", "foreignobject", "image"].includes(tag));
   return big || fills || holds;
+}
+
+/* ------------------------------------------------------------------ the one stylesheet a new look may load: its saved font */
+
+/**
+ * The look the plan gives the direction an option file belongs to, when it is a new look: read from directions.json beside the
+ * page folders (`explore/<slug>/<page>/<id>.tsx`). Null for a product look, a file shared by a page's options, or no plan.
+ */
+export function newLookOf(file) {
+  const id = path.basename(file).replace(/\.[^.]+$/, "");
+  try {
+    const parsed = JSON.parse(readFileSync(path.join(path.dirname(path.dirname(file)), "directions.json"), "utf8"));
+    const look = (Array.isArray(parsed) ? parsed : parsed?.directions ?? []).find((one) => one?.id === id)?.look;
+    return look?.case === "new look" && typeof look.font === "string" ? look : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a stylesheet address loads one of a new look's own fonts from the project: a font stylesheet the skill saved into the
+ * folder the app serves (`/design-canvas-fonts/<family>/font.css`, explore-assets.mjs `saveLocalFont`) for a family the plan's font
+ * names, as a whole name or under a group it names ("Noto Sans families" takes noto-sans-jp). A font from another host is never
+ * one: an app whose content policy allows fonts and styles only from itself would draw the page in a system font.
+ */
+export function planFontSheet(href, look) {
+  if (!look || typeof look.font !== "string") return false;
+  const sheet = fontSheetOf(href);
+  if (!sheet) return false;
+  const named = `-${fontSlug(look.font)}-`;
+  const groups = [...look.font.toLowerCase().matchAll(/([a-z0-9][a-z0-9 ]*?) families\b/g)].map((hit) => fontSlug(hit[1]));
+  return named.includes(`-${sheet.slug}-`) || groups.some((group) => group && sheet.slug.startsWith(`${group}-`));
+}
+
+/** The command that saves a plan's font into the project, as a refusal names it. */
+const SAVE_FONT = `node ${path.join(path.dirname(fileURLToPath(import.meta.url)), "assets-check.mjs")} --font "<Family>:<the plan's weights>"`;
+
+/**
+ * The saved families an option's own font stacks set after one of the plan's fonts (`["noto-sans-georgian"]`, as folder names):
+ * a fallback the look sets for the characters the plan's font has not, which the look check asks for by name.
+ */
+export function fallbackSlugs(text, look) {
+  if (!look || typeof look.font !== "string") return [];
+  const named = `-${fontSlug(look.font)}-`;
+  const out = new Set();
+  for (const stack of scriptFontStacks([text])) {
+    const first = stack.findIndex((family) => named.includes(`-${fontSlug(family)}-`));
+    if (first === -1) continue;
+    for (const family of stack.slice(first + 1)) if (fontSlug(family)) out.add(fontSlug(family));
+  }
+  return [...out];
+}
+
+/**
+ * Why a new look's stylesheet link is refused, or null when it loads one of the plan's fonts saved in the project at the address
+ * the app serves it from, or a saved family its font stack sets after the plan's font (`fallbacks`, from `fallbackSlugs`).
+ */
+export function fontLinkProblem(href, look, root, { fallbacks = [] } = {}) {
+  const { dir, base } = servedFolder(root);
+  const form = `<link rel="stylesheet" href="${base}/design-canvas-fonts/<family>/font.css">`;
+  if (/^(?:https?:)?\/\//i.test(String(href ?? "").trim())) {
+    let host = String(href);
+    try {
+      host = new URL(href, "https://x").hostname;
+    } catch {
+      /* Shown as written. */
+    }
+    return `a font loaded from another host (${host}): an app whose content policy allows fonts and styles only from itself draws it in a system font, so a new look loads its font from the project: ${form} for each family the plan's font names (${look.font}), saved there by ${SAVE_FONT} run in the project`;
+  }
+  if (!planFontSheet(href, look) && !fallbacks.includes(fontSheetOf(href)?.slug))
+    return `a stylesheet link that is not the plan's font: a new look loads only its font (${look.font}), with one ${form} per family it names, and the fallbacks its font stack sets after that font for characters it has not, saved in the project by ${SAVE_FONT}; every other style comes from the CSS variables the product reads, set on the option's outermost element`;
+  const sheet = fontSheetOf(href);
+  const file = fontSheetFile(root, href);
+  const where = path.relative(root, path.join(dir, "design-canvas-fonts", sheet.slug)).split(path.sep).join("/");
+  if (sheet.base !== base) return `the font sheet ${href} is not where the app serves it: link ${base}/design-canvas-fonts/${sheet.slug}/font.css`;
+  if (!existsSync(file)) return `the font sheet ${href} is not in the project yet (${where}/ is empty): run ${SAVE_FONT} in the project for that family, which saves it there`;
+  return null;
 }
 
 /* ------------------------------------------------------------------ emoji and drawings of the option's own */
@@ -361,6 +465,9 @@ export function importProblem(spec, file, resolved, root, typeOnly, { inProject 
     const bare = spec.split("?")[0];
     const named = path.resolve(path.dirname(file), bare);
     const target = resolved ?? (spec.includes("?") ? resolveSpecifier(bare, file, root) : null) ?? (ownLook(bare) && spec.startsWith(".") && existsSync(named) ? named : null);
+    /* The skill writes its icon module on the first look run or asset check; before that, the refusal says how to write it now. */
+    if (!target && path.relative(root, named).split(path.sep).join("/").replace(/\.tsx$/, "") === `design-canvas/project/explore/${PACK_ICONS_FILE.replace(/\.tsx$/, "")}`)
+      return `imports "${spec}", the skill's icon module, which is not written yet: run node ${path.join(path.dirname(fileURLToPath(import.meta.url)), "explore-assets.mjs")} --canvas <slug> in the project once, which writes it`;
     if (!target) return `imports "${spec}", which does not resolve to a file, so the build would break`;
     const at = path.relative(root, target).split(path.sep).join("/");
     if (at.startsWith("../") || path.isAbsolute(at)) return `imports "${spec}", a file outside the project, so the build would break`;
@@ -404,6 +511,9 @@ export function lintOption({ ts, root, file, text, question, words, shared = fal
     const at = node ? source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 : 1;
     problems.push(`${where}:${at}: ${line}`);
   };
+  /* A direction of a new look loads its plan's fonts with stylesheet links to their saved copies (`planFontSheet`); nothing else of its own. */
+  const newLook = shared ? null : newLookOf(file);
+  const fallbacks = newLook ? fallbackSlugs(text, newLook) : [];
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   /* Emoji as interface, and icons or pictures drawn in the option itself. */
   problems.push(...ownDrawingProblems({ root, file, text }));
@@ -437,6 +547,13 @@ export function lintOption({ ts, root, file, text, question, words, shared = fal
     ts.forEachChild(node, visitDefs);
   };
   visitDefs(source);
+  /* The constants of this file whose value is written out (`const LOOK = { ... }`), by name: a style may be named by one. */
+  const constants = new Map();
+  const visitConstants = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) constants.set(node.name.text, node.initializer);
+    ts.forEachChild(node, visitConstants);
+  };
+  visitConstants(source);
 
   const attrValue = (attr) => {
     const init = attr.initializer;
@@ -500,8 +617,12 @@ export function lintOption({ ts, root, file, text, question, words, shared = fal
         const drawn = handDrawnControl(tag, attrs);
         if (RAW_TAGS.has(tag)) raws.push({ node, tag, line: lineOf(node), many: inList(node) });
         else if (drawn) raws.push({ node, tag, drawn, line: lineOf(node), many: inList(node) });
-        if (tag === "style" || (tag === "link" && /stylesheet/i.test(String(attrs.rel ?? ""))))
-          say(node, `a <${tag}> element of its own: an option draws with the product's own styles, so it brings none: ${OWN}`);
+        if (tag === "style" || (tag === "link" && /stylesheet/i.test(String(attrs.rel ?? "")))) {
+          if (tag === "link" && newLook) {
+            const why = fontLinkProblem(attrs.href, newLook, root, { fallbacks });
+            if (why) say(node, why);
+          } else say(node, `a <${tag}> element of its own: an option draws with the product's own styles, so it brings none: ${OWN}`);
+        }
         if (tag === "svg") {
           const inner = [];
           const collect = (one) => {
@@ -518,15 +639,34 @@ export function lintOption({ ts, root, file, text, question, words, shared = fal
       /* Inline styles that place a layer or paint it. */
       if (inits.style) {
         const expression = ts.isJsxExpression(inits.style) ? inits.style.expression : inits.style;
-        const names = [];
+        const props = [];
+        const seen = new Set();
         const read = (one) => {
-          if (!one) return;
-          if (ts.isObjectLiteralExpression(one)) for (const prop of one.properties) if (prop.name) names.push(prop.name.getText(source).replace(/^["']|["']$/g, ""));
+          if (!one || seen.has(one)) return;
+          seen.add(one);
+          /* A style written with a type on it (`{ ... } as CSSProperties`) is the same object. */
+          if (ts.isAsExpression(one) || ts.isParenthesizedExpression(one) || ts.isTypeAssertionExpression?.(one) || ts.isSatisfiesExpression?.(one)) return read(one.expression);
+          /* A style named by a constant of this file (`style={LOOK}`) is read where the constant is written. */
+          if (ts.isIdentifier(one)) return read(constants.get(one.text));
+          if (ts.isObjectLiteralExpression(one))
+            for (const prop of one.properties) {
+              if (ts.isSpreadAssignment(prop)) read(prop.expression);
+              else if (prop.name) {
+                const init = ts.isPropertyAssignment(prop) ? prop.initializer : null;
+                const value = init && (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) ? init.text : null;
+                props.push({ name: prop.name.getText(source).replace(/^["']|["']$/g, ""), value });
+              }
+            }
           if (ts.isArrayLiteralExpression(one)) one.elements.forEach(read);
         };
         read(expression);
-        if (expression && (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression))) names.push(...cssPropertyNames(expression.text));
-        const painted = placesOrPaints(names);
+        if (expression && (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)))
+          for (const part of String(expression.text).split(";")) {
+            const at = part.indexOf(":");
+            if (at > 0) props.push({ name: part.slice(0, at).trim(), value: part.slice(at + 1).trim() });
+          }
+        const excused = new Set(lookFontLine(props, { look: Object.hasOwn(attrs, "data-look") }));
+        const painted = [...new Set(placesOrPaints(props.map((one) => one.name).filter((name) => !name.startsWith("--") && !excused.has(name))))];
         if (painted.length > 0) say(node, `a style that positions or paints (${painted.join(", ")}): colors and placement come from the product's own parts and classes: ${OWN}`);
       }
       /* Classes the product does not have. */
@@ -828,6 +968,8 @@ export function lintCanvas({ root, canvasDir, slug, map, adapter, direction = nu
     for (const file of files) runs.push({ question, file, mine: !direction || optionIdOf(file, option) === direction, result: checker.check({ file, text: readFileSync(file, "utf8"), question, inScreen }) });
   }
   const rel = (file) => path.relative(root, file).split(path.sep).join("/");
+  let lent = null;
+  const lentDirections = () => (lent ??= readDirections(canvasDir, slug).directions ?? []);
   const finish = (results) => {
     const problems = [];
     const options = [];
@@ -839,6 +981,12 @@ export function lintCanvas({ root, canvasDir, slug, map, adapter, direction = nu
         const one = { question: run.question.id, file: run.file, id: optionIdOf(run.file, option), ...result };
         all.push(one);
         if (run.mine) options.push(one);
+        /* A starter passes every check of a save by design: the round and the direction's check refuse one nobody designed. */
+        if (run.mine && isStarter({ root, canvasDir, slug, file: run.file }))
+          problems.push(`${rel(run.file)} is still the starter the go wrote: design ${run.question.surface ?? run.question.id} inside it`);
+        /* A control a reference lends is drawn by the option that cites it. */
+        const planned = run.mine ? lentDirections().find((each) => each?.id === one.id) : null;
+        if (planned) problems.push(...lentControlProblems({ direction: planned, page: run.question.id, text: readFileSync(run.file, "utf8"), file: rel(run.file) }));
       }
     });
     if (options.length === 0)
@@ -905,6 +1053,211 @@ export function questionOfFile(canvasDir, file, option = TODAY_OPTION) {
   return { slug: parts[0], question: parts[1], shared: parts[2] === sharedFileOf(option) };
 }
 
+/* ------------------------------------------------------------------ the check a builder's save runs, in about a second */
+
+export { explorationCharacters, pageShape } from "./assets-check.mjs";
+
+/** The slug of the exploration an option file belongs to, from its path (design-canvas/project/explore/<slug>/...), or null. */
+export const slugOfFile = (file) => /[\\/]design-canvas[\\/]project[\\/]explore[\\/]([^\\/]+)[\\/]/.exec(String(file ?? ""))?.[1] ?? null;
+
+/**
+ * The characters a font of an exploration must draw (`explorationCharacters`), or with no slug every character the product's
+ * screens show (`productCharacters` in assets-check.mjs); read once per project and exploration in a process.
+ */
+const shownByRoot = new Map();
+export async function shownCharacters(root, { slug = null } = {}) {
+  const key = `${root}\n${slug ?? ""}`;
+  if (!shownByRoot.has(key)) {
+    const { explorationCharacters, productCharacters } = await import("./assets-check.mjs");
+    shownByRoot.set(key, slug ? explorationCharacters({ root, slug }).chars : productCharacters(root).chars);
+  }
+  return shownByRoot.get(key);
+}
+
+/** The faces of the font sheets one text links from the project, their files resolved beside each sheet. */
+function savedFaces(root, text, fontFaces) {
+  return fontSheetHrefs([text])
+    .map((href) => fontSheetFile(root, href))
+    .filter((file) => file && existsSync(file))
+    .flatMap((file) =>
+      fontFaces(readFileSync(file, "utf8")).map((face) => ({ ...face, src: face.src.map((src) => (/^https?:/i.test(src) ? src : path.resolve(path.dirname(file), src))) })),
+    );
+}
+
+/**
+ * The fonts one option's text loads from the project that do not draw a character the product's screens show, where its font
+ * stack sets no loaded family after them that does: one line each, worded as the look run words them (`glyphLines` in
+ * explore-assets.mjs reads the same over a direction's files on disk). Only files in the project are read, so it needs no network;
+ * a font file that cannot be read leaves that font unchecked, never failed. `chars` is `shownCharacters(root)`.
+ */
+export async function textGlyphLines({ root, text, chars }) {
+  if (!chars?.size) return [];
+  const { fontFaces, missingCharacters, missingLine } = await import("./assets-check.mjs");
+  const faces = savedFaces(root, text, fontFaces);
+  const of = (name) => faces.filter((face) => face.family.toLowerCase() === name);
+  const stacks = [];
+  for (const stack of scriptFontStacks([text])) if (of(stack[0]).length && !stacks.some((one) => one.join(",") === stack.join(","))) stacks.push(stack);
+  for (const name of new Set(faces.map((face) => face.family.toLowerCase()))) if (!stacks.some((stack) => stack.includes(name))) stacks.push([name]);
+  const fetcher = async () => {
+    throw { network: "a font from another host is not read at save" };
+  };
+  const cache = new Map();
+  const lines = new Map();
+  for (const stack of stacks) {
+    const first = stack[0];
+    if (lines.has(first)) continue;
+    try {
+      const missing = await missingCharacters(of(first), chars, { fallbacks: stack.slice(1).flatMap(of), fetcher, cache, readLocal: (file) => readFileSync(file) });
+      if (missing.length) lines.set(first, missingLine(of(first)[0]?.family ?? first, missing));
+    } catch (error) {
+      if (!error?.network) throw error;
+    }
+  }
+  return [...lines.values()];
+}
+
+/**
+ * The save check: the option check (`lintOption`) and the font lines the look run raises (`textGlyphLines`), on the text a save
+ * leaves, with no browser and no scan of the product's words. The hook runs it on every Write or Edit of an option file, so a
+ * mechanical fault is said where it is written. Returns `lintOption`'s result with the font lines among its problems.
+ */
+export async function saveCheck({ ts, root, file, text, question, shared = false, inScreen = false, rawControls = null }) {
+  const lint = lintOption({ ts, root, file, text, question, words: "", shared, inScreen, rawControls });
+  /* A font file that cannot be read leaves the font lines to the look run; the option check's lines are always said. */
+  const glyphs = shared ? [] : await shownCharacters(root, { slug: slugOfFile(file) }).then((chars) => textGlyphLines({ root, text, chars })).catch(() => []);
+  return { ...lint, problems: [...lint.problems, ...glyphs.map((line) => `${rel(root, file)}: font: ${line}`)] };
+}
+
+/* ------------------------------------------------------------------ what a save proved, and the starter files the go wrote */
+
+const sha = (text) => createHash("sha256").update(String(text)).digest("hex");
+/** A file's path as its record names it: relative to the project, links resolved on both sides (a file not written yet by its folder). */
+function recordName(root, file) {
+  const real = (one) => {
+    try {
+      return realpathSync(one);
+    } catch {
+      try {
+        return path.join(realpathSync(path.dirname(one)), path.basename(one));
+      } catch {
+        return path.resolve(one);
+      }
+    }
+  };
+  return rel(real(root), real(file));
+}
+/** What the save check of an option file proved, by its path in the project: `{ <file>: { hash, key, at } }`. */
+export const savedProofFile = (canvasDir, slug) => path.join(canvasDir, "rounds", slug, "saved-checks.json");
+/** The starter files the go wrote, by path in the project, with the hash of the text written: `{ <file>: <hash> }`. */
+export const startersFile = (canvasDir, slug) => path.join(canvasDir, "rounds", slug, "starters.json");
+
+const readRecord = (file) => {
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+const writeRecord = (file, record) => {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
+};
+
+/**
+ * Everything the save check of one option file read besides its text: the question's states, the plan's look, the characters the
+ * product shows and each font sheet the text links (with its time). A proof holds only while all of these are as they were.
+ */
+export function proofKey({ root, text, question, look = null, chars = new Map() }) {
+  const sheets = fontSheetHrefs([text]).map((href) => {
+    const file = fontSheetFile(root, href);
+    let at = 0;
+    try {
+      at = statSync(file).mtimeMs;
+    } catch {
+      /* A sheet that is missing reads as its own time. */
+    }
+    return `${href}@${at}`;
+  });
+  return sha(JSON.stringify([(question?.states ?? []).map((one) => one?.id), question?.options ?? null, question?.allStates ?? null, look, [...chars.keys()].sort((a, b) => a - b), sheets]));
+}
+
+/** Records that the save check passed on this text of an option file. */
+export async function recordSaveProof({ root, canvasDir, slug, file, text, question }) {
+  const key = proofKey({ root, text, question, look: newLookOf(file), chars: await shownCharacters(root, { slug: slugOfFile(file) }) });
+  const record = readRecord(savedProofFile(canvasDir, slug));
+  record[recordName(root, file)] = { hash: sha(text), key, at: new Date().toISOString() };
+  writeRecord(savedProofFile(canvasDir, slug), record);
+}
+
+/** Whether the save check already passed on an option file exactly as it is on disk now, with every input it read unchanged. */
+export async function provenAtSave({ root, canvasDir, slug, file, question }) {
+  const proof = readRecord(savedProofFile(canvasDir, slug))[recordName(root, file)];
+  if (!proof) return false;
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return false;
+  }
+  return proof.hash === sha(text) && proof.key === proofKey({ root, text, question, look: newLookOf(file), chars: await shownCharacters(root, { slug: slugOfFile(file) }) });
+}
+
+/** Records the starter files the go wrote (`[{ file, text }]`), so a look run can tell a page nobody has designed yet. */
+export function recordStarters({ root, canvasDir, slug, files }) {
+  const record = readRecord(startersFile(canvasDir, slug));
+  for (const one of files) record[recordName(root, one.file)] = sha(one.text);
+  writeRecord(startersFile(canvasDir, slug), record);
+}
+
+/** Whether an option file still holds exactly the starter the go wrote. */
+export function isStarter({ root, canvasDir, slug, file }) {
+  const hash = readRecord(startersFile(canvasDir, slug))[recordName(root, file)];
+  if (!hash) return false;
+  try {
+    return sha(readFileSync(file, "utf8")) === hash;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The fast check of one direction a look run makes before anything is built or photographed: `{ lines, checked, proven, total }`,
+ * `lines` each a line to fix, the counts its option files: checked now, proved at save, and in all.
+ * A page still holding its starter is one; an option file the save check did not prove as it is now is checked again here (the
+ * save check, no browser), and its problems are the others. A file proved at save is not read again.
+ */
+export async function directionPrecheck({ root, canvasDir, slug, id, map, adapter = null }) {
+  const option = optionRecordOf(adapter);
+  if ((option.ext ?? ".tsx") !== ".tsx") return { lines: [], checked: 0, proven: 0, total: 0 };
+  const lines = [];
+  let checked = 0;
+  let proven = 0;
+  let total = 0;
+  let ts = null;
+  for (const question of map?.questions ?? []) {
+    const file = optionFiles(canvasDir, slug, question.id, option).find((one) => optionIdOf(one, option) === id);
+    if (!file) continue;
+    total += 1;
+    if (isStarter({ root, canvasDir, slug, file })) {
+      lines.push(`${rel(root, file)} is still the starter the go wrote: design ${question.surface ?? question.id} inside it, then run this again`);
+      continue;
+    }
+    if (await provenAtSave({ root, canvasDir, slug, file, question })) {
+      proven += 1;
+      continue;
+    }
+    ts ??= projectTypescript(root);
+    if (!ts) return { lines, checked, proven, total };
+    checked += 1;
+    const text = readFileSync(file, "utf8");
+    const result = await saveCheck({ ts, root, file, text, question, inScreen: mustBeInScreen(question), rawControls: adapter?.rawControls ?? null });
+    lines.push(...result.problems);
+    if (!result.problems.length) await recordSaveProof({ root, canvasDir, slug, file, text, question });
+  }
+  return { lines, checked, proven, total };
+}
+
 const isMain = (() => {
   try {
     return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
@@ -924,7 +1277,8 @@ async function main() {
   };
   const slug = argOf("canvas");
   const { root, canvasDir } = projectFrom();
-  await (await import("../scripts/catch-up.mjs")).startOfRun({ who: "option-lint", root });
+  const fast = argv.includes("--fast");
+  if (!fast) await (await import("../scripts/catch-up.mjs")).startOfRun({ who: "option-lint", root });
   if (!slug) {
     console.error("option-lint: --canvas <slug> names the canvas whose options are checked");
     process.exit(2);
@@ -936,6 +1290,42 @@ async function main() {
   }
   /* What the project's platform writes options as, and checks them with (tool/platforms/index.mjs); today's for a Next app. */
   const adapter = await loadAdapter(root);
+  /* The save check alone (`saveCheck`): one file, or each option file of one direction not proved at save. No browser. */
+  if (fast) {
+    const option = optionRecordOf(adapter);
+    const lines = [];
+    let what;
+    if (argOf("file")) {
+      const full = path.resolve(argOf("file"));
+      const owner = questionOfFile(canvasDir, full, option);
+      const question = owner && read.map.questions.find((each) => each.id === owner.question);
+      const ts = projectTypescript(root);
+      if (!question || (option.ext ?? ".tsx") !== ".tsx" || !ts) {
+        console.error(`option-lint: --fast reads one .tsx option file of a question in ${path.relative(root, mapFile(canvasDir, slug))}${ts ? "" : ` (${NO_TYPESCRIPT})`}`);
+        process.exit(1);
+      }
+      const text = readFileSync(full, "utf8");
+      const result = await saveCheck({ ts, root, file: full, text, question, shared: owner.shared, inScreen: mustBeInScreen(question), rawControls: adapter?.rawControls ?? null });
+      lines.push(...result.problems);
+      if (!lines.length && !owner.shared) await recordSaveProof({ root, canvasDir, slug, file: full, text, question });
+      what = path.relative(root, full);
+    } else {
+      const direction = argOf("direction");
+      if (!/^\d+-[a-z0-9-]+$/.test(String(direction ?? ""))) {
+        console.error("option-lint: --fast takes --file <option file> or --direction <id>");
+        process.exit(2);
+      }
+      const checked = await directionPrecheck({ root, canvasDir, slug, id: direction, map: read.map, adapter });
+      lines.push(...checked.lines);
+      what = `${direction} (${checked.proven} proved at save, ${checked.checked} checked now)`;
+    }
+    if (lines.length) {
+      console.error(`option-lint: ${lines.length} problem(s):\n${lines.map((line) => `  - ${line}`).join("\n")}`);
+      process.exit(1);
+    }
+    console.log(`option-lint: ${what} passes the save check`);
+    process.exit(0);
+  }
   let result;
   const one = argOf("file");
   if (one) {

@@ -325,13 +325,21 @@ test("the layout: the veil over the live canvas, the card left and the canvas's 
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("[data-canvas-review-card]")).borderTopLeftRadius), "0px", "the picture is square: no corner crops the design");
     assert.ok(shown.cardShadow && shown.cardShadow !== "none", `the card is lifted by a shadow (${shown.cardShadow})`);
     assert.equal(shown.box.w, 468, "the box is the canvas box's own width");
-    /* The box's column scrolls, and a scroller cuts what is painted past its edge: its room on every side covers the shadow's
-       reach (18px down and a 44px blur), and the box itself keeps its place beside the card. */
+    /* The box's column scrolls, and a scroller cuts what is painted past its edge: its room covers the shadow's reach (18px
+       down and a 44px blur), and the box itself keeps its place beside the card. */
     const room = await page.evaluate(() => {
-      const side = getComputedStyle(document.querySelector("[data-canvas-review-side]"));
-      return [side.paddingTop, side.paddingRight, side.paddingBottom, side.paddingLeft].map((one) => parseFloat(one));
+      const el = document.querySelector("[data-canvas-review-side]");
+      const side = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return { sides: [side.paddingRight, side.paddingLeft].map((one) => parseFloat(one)), top: r.top, bottom: r.bottom };
     });
-    assert.ok(room.every((one) => one >= 62), `the column's room covers the box's shadow on every side (${room})`);
+    assert.ok(room.sides.every((one) => one >= 62), `the column's room covers the box's shadow on the sides (${room.sides})`);
+    /* Above the box at rest, the room covers how far the shadow reaches up: its 44px blur less its 18px drop. */
+    const over = shown.box.y - room.top;
+    assert.ok(over >= 26, `the column's upper edge sits at least 26px above the box at rest, the shadow whole (${over})`);
+    /* Below the box, the strip and the column's smaller room under it carry the shadow's reach together. */
+    const under = room.bottom - (shown.box.y + shown.box.h);
+    assert.ok(under >= 62, `the column's lower edge sits at least 62px below the box (${under})`);
     assert.ok(shown.look.shadow, "the box draws its shadow");
     assert.deepEqual(shown.look, { radius: "18px", fill: "rgb(12, 16, 16)", width: 468, shadow: true }, "with the canvas box's own look");
     assert.equal(await panel(page).getByRole("button", { name: "Close" }).count(), 1, "and its X");
@@ -1626,6 +1634,43 @@ const rowBar = (page) =>
   });
 /** The parts of the bar that must hold still, to the tenth of a pixel. */
 const still = (one) => ({ left: one.left, width: one.width, prev: one.prev, next: one.next, mass: [one.mass.x, one.mass.width] });
+test("a mixed queue: a comment whose options wait has no mass action, the next item has one; the left edge and the arrows hold still, and a second press on Next never lands on Mark All Seen", { skip: browserSkip, timeout: 600_000 }, async () => {
+  await withLab(
+    async ({ browser, base }) => {
+      const { context, page, errors } = await openCanvas(browser, base);
+      const first = await rowBar(page);
+      assert.deepEqual([first.kind, first.counter, first.mass.words, first.mass.width], ["comments", "1 of 3", null, 0], "the comment waits on a choice: no mass action");
+      const next = page.locator("[data-canvas-review-row] button[aria-label='Next']");
+      const box = await next.boundingBox();
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await page.mouse.click(point.x, point.y);
+      await rest(page);
+      const second = await rowBar(page);
+      assert.deepEqual([second.kind, second.counter, second.mass.words], ["changed", "2 of 3", "Mark All Seen"], "the changed screen: Mark All Seen");
+      assert.deepEqual([second.left, second.prev, second.next], [first.left, first.prev, first.next], "the left edge and the arrows held still");
+      assert.ok(second.width > first.width + 60, `only the right end grew (${first.width} to ${second.width})`);
+      /* What sits under the pointer now is still Next. */
+      const under = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label") ?? null, point);
+      assert.equal(under, "Next", "Next is still under the pointer");
+      await page.mouse.click(point.x, point.y);
+      await rest(page);
+      const third = await rowBar(page);
+      assert.deepEqual([third.kind, third.counter, third.counts.changed, third.counts.new], ["new", "3 of 3", 1, 1], "the second press stepped on; nothing was marked seen");
+      assert.equal(await page.locator("[data-canvas-undo]").count(), 0, "no Mark All Seen undo bar");
+      assert.deepEqual(errors, []);
+      await context.close();
+    },
+    async ({ paths, readCommentFile, writeCommentFile, ids }) => {
+      const file = await readCommentFile(paths);
+      /* One comment, its options waiting, then a changed screen and a new one. */
+      const comments = file.comments
+        .filter((one) => one.id === ids.worked)
+        .map((one) => ({ ...one, answer: { ...one.answer, text: "Which wording?", options: ["One", "Two"], reply: undefined } }));
+      await writeCommentFile(paths, { ...file, comments, waiting: { "item-list-empty": "changed", welcome: "new" } }, "the lab's comments", { removes: { reviewer: true } });
+    },
+  );
+});
+
 const kindButton = (page, kind) => page.locator(`[data-canvas-review-row] [data-canvas-review-kind="${kind}"]`).first();
 /** Hovers a control of the row and reads the canvas's hint that opens for it, or null when none does. */
 const hintOn = async (page, locator) => {
@@ -1645,7 +1690,7 @@ const hintOn = async (page, locator) => {
   return said;
 };
 
-test("the bar holds still: the arrows at one x across the kinds, in and out of the mode and on the closing step; one counter over the review", { skip: browserSkip, timeout: 600_000 }, async () => {
+test("the bar holds still: the arrows at one x across the kinds and in and out of the mode, shorter on the closing step; one counter over the review", { skip: browserSkip, timeout: 600_000 }, async () => {
   await withLab(async ({ browser, base, ids }) => {
     const { context, page, errors } = await openCanvas(browser, base);
     const start = await rowBar(page);
@@ -1698,7 +1743,10 @@ test("the bar holds still: the arrows at one x across the kinds, in and out of t
       { done: true, kind: "comments", color: "rgb(43, 117, 85)", counter: "Done", counts: { comments: 0, changed: 0, new: 0 }, marked: [], mass: null },
       "the closing step: Done between the arrows, every kind at 0, nothing marked, no mass action, the comments' color",
     );
-    assert.deepEqual(still(now), still(start), "the closing step moved nothing in the bar, the mass action's place kept");
+    /* With nothing for the mass action to do, its place and the divider before it are absent: the bar is shorter, never blank. */
+    assert.equal(now.mass.width, 0, "the closing step: no mass action's place");
+    assert.ok(now.width < start.width - 60, `the closing step: the bar is shorter (${now.width} against ${start.width})`);
+    assert.deepEqual([now.left, now.prev, now.next], [start.left, start.prev, start.next], "the closing step: only the right end moved");
     await arrow(page, "Next").click();
     await rest(page);
     assert.equal((await rowBar(page)).counter, "Done", "Next does nothing on the closing step");

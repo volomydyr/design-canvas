@@ -20,7 +20,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TOOL = path.join(HERE, "..");
 const questions = await import(pathToFileURL(path.join(TOOL, "questions.mjs")).href);
 const agent = await import(pathToFileURL(path.join(TOOL, "agent-status.mjs")).href);
-const { batchHoldLine, batchPromptLines, batchState, closeBatch, currentBatch, readBatch, waitingLine, writeBatch } = questions;
+const { roundHoldLine, batchPromptLines, batchState, closeBatch, currentBatch, readBatch, waitingLine, writeBatch } = questions;
 
 const made = [];
 const scratch = () => {
@@ -89,8 +89,9 @@ test("the batch's state: awaiting, then asked once more, then closed with the op
   const now = currentBatch(canvasDir, "main", startedAt);
   assert.equal(now.awaiting, true);
   assert.deepEqual(now.open, ["c1", "c2"]);
-  /* An open question holds only its own note: nothing holds a round or a drain, and one line names the notes still waiting. */
-  assert.equal(batchHoldLine(now, "main"), null);
+  /* A question with no kind (recorded before kinds) holds only its own note: nothing holds a round or a drain, and one line names
+     the notes still waiting. */
+  assert.equal(roundHoldLine(canvasDir, "main"), null);
   assert.equal(waitingLine(now), "still waiting for the reviewer's answer: c1 and c2, left unmarked and worked in a later round once the answer comes");
   /* Another work's batch never counts. */
   assert.equal(currentBatch(canvasDir, "main", "2026-11-21T00:00:00.000Z").current, false);
@@ -98,7 +99,7 @@ test("the batch's state: awaiting, then asked once more, then closed with the op
   writeBatch(canvasDir, "main", { ...readBatch(canvasDir, "main"), remindedAt: "2026-11-20T10:30:00.000Z", reminded: ["c1", "c2"] });
   const reminded = currentBatch(canvasDir, "main", startedAt);
   assert.equal(reminded.awaiting, false);
-  assert.equal(batchHoldLine(reminded, "main"), null);
+  assert.equal(roundHoldLine(canvasDir, "main"), null);
   assert.match(batchPromptLines({ canvas: "main", send: false, state: reminded }), /^Still open after asking once more: c1 and c2\. Finish every other comment and end the round/);
   /* The round ends: the batch closes, both left for later. */
   assert.equal(closeBatch(canvasDir, "main", startedAt), true);
@@ -113,7 +114,9 @@ test("the waiter's lines: the rule after a Send, where the batch stands after an
   assert.equal(rule, questionsFirstLines("main"), "one source for the waiter and for Copy");
   assert.match(rule, /^Questions first: read every comment above before you change anything\./);
   assert.match(rule, /--ask-batch <file>/);
-  assert.match(rule, /An open question holds only its own comment: run the round for the others; the one whose box still asks is left unmarked/);
+  assert.match(rule, /"waits" when the answer changes this round's result, with "blocks"/);
+  assert.match(rule, /AskUserQuestion in the same turn/);
+  assert.match(rule, /"with-result" when it does not: it goes out with the round's result/);
   assert.equal(batchPromptLines({ canvas: "main", send: false, state: null }), null);
   const partial = batchState({
     batch: { startedAt: "s", ids: ["c1", "c2"], remindedAt: null, reminded: [], closedAt: null, left: [] },
@@ -132,10 +135,10 @@ test("--ask-batch asks every question in one call, or none when any of them is w
   try {
     const bad = path.join(root, "bad.json");
     writeFileSync(bad, JSON.stringify([
-      { id: "c1", question: "Which one?" },
-      { id: "c4", question: "Again?" },
-      { id: "c5", question: "Yours?" },
-      { id: "c2", question: "Pick", options: ["The left one", "The one in settings.tsx"] },
+      { id: "c1", question: "Which one?", kind: "with-result" },
+      { id: "c4", question: "Again?", kind: "with-result" },
+      { id: "c5", question: "Yours?", kind: "with-result" },
+      { id: "c2", question: "Pick", options: ["The left one", "The one in settings.tsx"], kind: "with-result" },
     ]));
     const refused = await drain(root, server.url, ["--ask-batch", bad]);
     assert.equal(refused.code, 1, refused.stdout);
@@ -143,17 +146,17 @@ test("--ask-batch asks every question in one call, or none when any of them is w
     assert.equal(server.sent.length, 0);
     const good = path.join(root, "good.json");
     writeFileSync(good, JSON.stringify([
-      { id: "c1", question: "Which one?" },
-      { id: "c2", question: "Bigger or smaller?", options: ["Bigger", "Smaller"] },
-      { id: "c3", question: "Keep the icon?" },
+      { id: "c1", question: "Which one?", kind: "waits", blocks: "Which card the header shows" },
+      { id: "c2", question: "Bigger or smaller?", options: ["Bigger", "Smaller"], kind: "with-result" },
+      { id: "c3", question: "Keep the icon?", kind: "with-result" },
     ]));
     const ok = await drain(root, server.url, ["--ask-batch", good]);
     assert.equal(ok.code, 0, ok.stderr);
     assert.match(ok.stdout, /^asked 3 questions in one batch \(c1, c2, c3\)/);
     assert.deepEqual(server.sent, [
-      { id: "c1", ask: "Which one?" },
-      { id: "c2", ask: "Bigger or smaller?", options: ["Bigger", "Smaller"] },
-      { id: "c3", ask: "Keep the icon?" },
+      { id: "c1", ask: "Which one?", kind: "waits", blocks: "Which card the header shows" },
+      { id: "c2", ask: "Bigger or smaller?", kind: "with-result", options: ["Bigger", "Smaller"] },
+      { id: "c3", ask: "Keep the icon?", kind: "with-result" },
     ]);
     const batch = readBatch(canvasDir, "main");
     assert.deepEqual(batch.ids, ["c1", "c2", "c3"]);

@@ -241,7 +241,7 @@ test("--assets-brief prints the research prompt: the product, the reference prod
   assert.match(text, /found: the page where you found it, a real URL you opened/);
   assert.match(text, /Answer with one compact table/);
   assert.doesNotMatch(text, /distinctive|r\/web_design|a spare/);
-  assert.match(text, /node .*assets-check\.mjs --font "<Google Fonts family>:<weights, e\.g\. 400;600>" --icons <package>@<exact version>:<icon>,<icon>/);
+  assert.match(text, /node .*assets-check\.mjs (--project \S+ )?--font "<Google Fonts family>:<weights, e\.g\. 400;600>" --icons <package>@<exact version>:<icon>,<icon>/);
   assert.match(text, /Write nothing into the project/);
   assert.equal(run(root, "--assets-brief").status, 2);
   assert.match(assetsBriefText({ product: "x", device: "a phone, 402 by 874" }), /No reference products are kept yet/);

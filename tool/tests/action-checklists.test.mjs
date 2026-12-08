@@ -212,7 +212,7 @@ function plainProject() {
 test("a round's first run goes through with its checklist as context, beside the context the hook gives; the same command again carries none", () => {
   const { dir, des, hookFile } = behindProject();
   const file = transcript(dir, [loadOf(path.join(dir, "skill")), said("u1"), ...toolTurn("t1")]);
-  const command = "node design-canvas/round.mjs --canvas one --only a";
+  const command = "node design-canvas/round.mjs --canvas one --only a > /dev/null 2>&1 &";
   const first = answer(hookFile, des, bashEvent(command, file));
   assert.equal(first.hookEventName, "PreToolUse");
   assert.equal(first.permissionDecision, undefined, "never a refusal");
@@ -244,7 +244,7 @@ test("a new message from the person shows no kind again; another session is show
 test("each kind of action is shown once on its own; a command of several shows each not yet shown, once", () => {
   const root = plainProject();
   const file = transcript(root, [LOADED, said("u1")]);
-  const round = "node design-canvas/round.mjs --canvas tasks --only a";
+  const round = "node design-canvas/round.mjs --canvas tasks --only a > /dev/null 2>&1 &";
   const drain = "node design-canvas/drain.mjs --canvas tasks --ids c1 --shown-on c1:a";
   const snap = "node design-canvas/snap.mjs --routes /tasks";
   assert.match(answer(HOOK, root, bashEvent(round, file)).additionalContext, header("round.md"));
@@ -259,7 +259,7 @@ test("each kind of action is shown once on its own; a command of several shows e
   assert.deepEqual(answer(HOOK, root, bashEvent(`${drain} && ${snap} && ${round}`, file)), {}, "all shown: it goes through");
 
   const fresh = plainProject();
-  const many = answer(HOOK, fresh, bashEvent(`${drain} && ${round} && node design-canvas/capture.mjs --canvas tasks`, transcript(fresh, [LOADED, said("u1")])));
+  const many = answer(HOOK, fresh, bashEvent(`${drain} && node design-canvas/capture.mjs --canvas tasks && ${round}`, transcript(fresh, [LOADED, said("u1")])));
   assert.equal(many.additionalContext.match(HEADER).length, 2, "drain and round, each once");
 });
 
@@ -286,19 +286,19 @@ test("the first edit of a canvas file goes through with the declaration checklis
 test("a refusal that exists already wins over the checklist", () => {
   const root = plainProject();
   const file = transcript(root, [said("u1", "recapture the canvas"), ...toolTurn("t1")]);
-  const refused = answer(HOOK, root, bashEvent("node design-canvas/round.mjs --canvas tasks --only a", file));
+  const refused = answer(HOOK, root, bashEvent("node design-canvas/round.mjs --canvas tasks --only a > /dev/null 2>&1 &", file));
   assert.equal(refused.permissionDecision, "deny");
   assert.match(refused.permissionDecisionReason, /The design-canvas skill has not been loaded/);
   assert.doesNotMatch(refused.permissionDecisionReason, HEADER);
   /* That attempt showed no checklist, so the first one after the skill is loaded still gets it. */
   append(file, [LOADED]);
-  assert.match(answer(HOOK, root, bashEvent("node design-canvas/round.mjs --canvas tasks --only a", file)).additionalContext, header("round.md"));
+  assert.match(answer(HOOK, root, bashEvent("node design-canvas/round.mjs --canvas tasks --only a > /dev/null 2>&1 &", file)).additionalContext, header("round.md"));
 });
 
 test("it fails open: a broken hook file, a record it cannot keep, or no transcript never stops the action", () => {
   const { dir, des, tools, hookFile } = behindProject();
   const file = transcript(dir, [loadOf(path.dirname(tools)), said("u1")]);
-  const command = "node design-canvas/round.mjs --canvas one --only a";
+  const command = "node design-canvas/round.mjs --canvas one --only a > /dev/null 2>&1 &";
   /* A record that cannot be written: the checklist goes along as context. */
   mkdirSync(path.join(des, "design-canvas/rounds/checklists-shown.json"), { recursive: true });
   const unkept = answer(hookFile, des, bashEvent(command, file));

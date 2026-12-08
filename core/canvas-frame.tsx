@@ -8,7 +8,7 @@
  * agent gets the screenshot with that outline burned in.
  */
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 /* Relative imports only, nothing from the host project, so a frame's chrome looks the same in every repo. */
@@ -48,22 +48,10 @@ import type {
   CanvasScreen,
   CanvasShot,
 } from "./types";
-import { DEVICE_NAME, openHint, openHref } from "./types";
+import { DEVICE_NAME, markOpenPress, openHint, openHref } from "./types";
 import { shotFailed } from "./frame-status";
 
 export type { FramePin, NewRegionComment } from "./canvas-comments";
-
-/**
- * A phone or a tablet frame's Open: the page in a window of that device's screen size (`size`, the frame's viewport), as the
- * device shows it, instead of a desktop tab. A click with a modifier key (a new tab, a new window, a download), a click another
- * handler took, and every desktop frame keep what the link does by itself.
- */
-function openAtDeviceSize(event: ReactMouseEvent<HTMLAnchorElement>, device: CanvasDevice, size?: { w: number; h: number }) {
-  if (device === "desktop" || !size?.w || !size?.h) return;
-  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  window.open(event.currentTarget.href, "_blank", `popup,noopener,noreferrer,width=${Math.round(size.w)},height=${Math.round(size.h)}`);
-}
 
 /** How long a frame takes to fade in when the canvas first shows it (its entrance, after its own delay). */
 const ENTRANCE_MS = 260;
@@ -864,7 +852,9 @@ export function CanvasFrame({
             href={flipped ? openHref(flipped.screen, flipped.shot?.url) : openHref(screen, shot?.url)}
             target="_blank"
             rel="noreferrer"
-            onClick={(event) => openAtDeviceSize(event, (flipped ? flipped.screen : screen).device ?? "desktop", viewport)}
+            /* A plain new tab on every device; the press is marked so the canvas server answers it with the progress page. */
+            onClick={(event) => markOpenPress(event.currentTarget.href)}
+            onAuxClick={(event) => markOpenPress(event.currentTarget.href)}
             /* Solid white: the way from a picture back to the running page, the first thing to find under a frame. */
             className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-white font-medium text-[hsl(180_15%_5.5%)] transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[rgb(223_224_225)] [.canvas-explore_&]:hover:bg-[rgb(221_222_222)]", FOCUS_RING)}
             style={{
@@ -895,7 +885,8 @@ export function CanvasFrame({
                 href={flipped ? openHref(flipped.screen, flipped.shot?.url) : openHref(screen, shot?.url)}
                 target="_blank"
                 rel="noreferrer"
-                onClick={(event) => openAtDeviceSize(event, (flipped ? flipped.screen : screen).device ?? "desktop", viewport)}
+                onClick={(event) => markOpenPress(event.currentTarget.href)}
+                onAuxClick={(event) => markOpenPress(event.currentTarget.href)}
                 className={cn(ROUND, "bg-white text-[hsl(180_15%_5.5%)] hover:bg-[rgb(223_224_225)] [.canvas-explore_&]:hover:bg-[rgb(221_222_222)]")}
                 style={ROUND_SIZE}
                 aria-label={openName}

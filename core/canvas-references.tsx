@@ -1,13 +1,14 @@
 "use client";
 
 /**
- * design-canvas core: the reference pictures above an exploration option, each under the product and screen it shows.
+ * design-canvas core: the reference pictures above an exploration option, each under the name of the screen it shows.
  *
  * Placed by the layout (`referenceBlock` in graph-layout.ts), relative to the frame's top-left corner. Pictures only: no
- * comments, no Open, no verdicts, square corners, at their true size, never tinted by the theme.
+ * comments, no Open, no verdicts, square corners, at the frames' scale and never scaled up, never tinted by the theme.
  */
 import type { PlacedReference } from "./graph-layout";
-import { REFERENCE_LABEL, REFERENCE_NAME_LINE, REFERENCE_NAME_SIZE } from "./graph-layout";
+import { cn } from "./cn";
+import { REFERENCE_NAME_GAP, referenceLabel, referenceNameLine, referenceNameLines } from "./graph-layout";
 import { Findable } from "./canvas-search";
 
 /** Where a reference picture is served: the shots route, which only serves paths a declaration names. */
@@ -32,14 +33,24 @@ export function ReferencePictures({
         <div
           key={`${tile.reference.file}-${index}`}
           className="absolute"
-          style={{ left: tile.x, top: tile.y - REFERENCE_LABEL, width: tile.w }}
+          style={{ left: tile.x, top: tile.y - referenceLabel(tile.nameSize), width: tile.w }}
         >
+          {/* The name in the frame titles' type, sitting on its picture as a frame title sits on its frame. */}
           <div
-            className="line-clamp-2 break-words font-semibold text-white"
-            style={{ fontSize: REFERENCE_NAME_SIZE, lineHeight: `${REFERENCE_NAME_LINE}px`, maxHeight: REFERENCE_NAME_LINE * 2 }}
-            title={tile.reference.of}
+            className="flex items-end"
+            style={{ height: referenceLabel(tile.nameSize) - REFERENCE_NAME_GAP, marginBottom: REFERENCE_NAME_GAP }}
           >
-            <Findable id={`reference:${groupId}/${frameId}/${index}`} text={tile.reference.of} />
+            <div
+              /* As the frame titles beside it: cut on one line at the desktop size, up to two lines at the phone size. */
+              className={cn(
+                referenceNameLines(tile.nameSize) > 1 ? "line-clamp-2 break-words" : "truncate",
+                "min-w-0 font-semibold tracking-[-0.015em] text-white",
+              )}
+              style={{ fontSize: tile.nameSize, lineHeight: `${referenceNameLine(tile.nameSize)}px` }}
+              title={tile.reference.of}
+            >
+              <Findable id={`reference:${groupId}/${frameId}/${index}`} text={tile.reference.of} />
+            </div>
           </div>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img

@@ -56,7 +56,8 @@
  *     "devices": { "phone": { "touch": true } }        phone and tablet frames taken as by touch; "phone": { "only": true } for an
  *                                                      app made for phones only, which the web explorer takes no desktop frames of
  *     "backendSafe": true                              the app talks to a test or local backend, so a phone explorer may press Save
- *     "simulator": { "driver", "app", "devices", ... } the iOS Simulator (below)
+ *     "simulator": { "driver", "app", "devices", ... } the iOS Simulator (below); "own": true gives the project a simulator
+ *                                                      of its own, made on the next device run (device/own-simulator.mjs)
  *     "emulator": { "driver", "device", "app", "linkBase", "settle", "devices" }   the Android emulator ("serial" and "avd"
  *                                                      are read as "device", "appId" as "app")
  *     "xcode": { "project" | "workspace", "scheme", "appFolder"?, "urlScheme"? }    how an iPhone app is built
@@ -410,6 +411,8 @@ function readSimulator(sim, fail, label = "simulator") {
     if (sim[key] !== undefined && (typeof sim[key] !== "string" || !/^[\w.-]+$/.test(sim[key]))) return fail(`design-canvas/settings.json: ${label} "${key}" is an app id like "host.exp.Exponent"`);
   if (sim.app !== undefined && sim.bundleId !== undefined && sim.app !== sim.bundleId)
     return fail(`design-canvas/settings.json: ${label} "app" and "bundleId" are one value under two names: keep one`);
+  if (sim.own !== undefined && typeof sim.own !== "boolean")
+    return fail(`design-canvas/settings.json: ${label} "own" is true or false: true gives the project a simulator of its own (device/own-simulator.mjs)`);
   if (sim.metroPort !== undefined && !(Number.isInteger(sim.metroPort) && sim.metroPort > 0 && sim.metroPort < 65536))
     return fail(`design-canvas/settings.json: ${label} "metroPort" is a port number, the one Metro serves the app's bundle on`);
   const devices = sim.devices === undefined ? null : phoneDevices(sim.devices, /^[\w-]+$/);
@@ -423,6 +426,7 @@ function readSimulator(sim, fail, label = "simulator") {
     ...(sim.driver !== undefined ? { driver: sim.driver } : {}),
     ...(sim.metroPort !== undefined ? { metroPort: sim.metroPort } : {}),
     ...(devices ? { devices } : {}),
+    ...(sim.own !== undefined ? { own: sim.own } : {}),
   };
 }
 
@@ -597,12 +601,14 @@ function readPlatformKeys(raw, root, fail) {
           storage[area][name] = value;
           continue;
         }
-        if (!isPlainObject(value) || Object.keys(value).join() !== "file" || typeof value.file !== "string" || value.file.trim() === "")
-          return say(`storage.${area} "${name}" is a string, or { "file": "<path inside the project>" } holding the value`);
+        const fileKeys = Object.keys(isPlainObject(value) ? value : {}).sort().join();
+        if (!isPlainObject(value) || !["file", "file,theirs"].includes(fileKeys) || typeof value.file !== "string" || value.file.trim() === "")
+          return say(`storage.${area} "${name}" is a string, or { "file": "<path inside the project>" } holding the value (with "theirs": true for data the reviewer gave)`);
+        if (value.theirs !== undefined && value.theirs !== true) return say(`storage.${area} "${name}" "theirs" is true, for data the reviewer gave, or left out`);
         const file = value.file.trim();
         if (!insideProject(root, file))
           return say(`storage.${area} "${name}" names ${file}, which is not inside the project: keep the value inside it, for example design-canvas/seeds/${name}.json`);
-        storage[area][name] = { file: path.resolve(root, file) };
+        storage[area][name] = { file: path.resolve(root, file), ...(value.theirs ? { theirs: true } : {}) };
       }
     }
     out.storage = storage;

@@ -24,8 +24,15 @@
  * (the screens its navigators declare, `[{ route, name, params }]`) are kept in design-canvas/generated/rn-routes.json, which the
  * React Native adapter reads as the app's routes. `device` is the simulator the app runs on, when the app can tell (the launch
  * argument `-designCanvasDevice <id>` this driver starts a built app with on the iOS Simulator, else the simulator's folder in a
- * path the app knows). Every running copy of the app connects to the one canvas server and the latest hello takes the line, so
- * with the app open on two simulators the driver refuses, in one line, an app that runs on another phone than the device layer's.
+ * path the app knows). Every running copy of the app connects to the one canvas server, which keeps one line per device; the
+ * driver names the device layer's phone on every command and wait, so a copy on another simulator is ignored. A canvas server
+ * that predates the per-device line hands over whichever copy said hello last, and the driver refuses, in one line, one that
+ * runs on another phone than the device layer's.
+ *
+ * A bundler that does not watch files (Metro started with CI set) serves the code it read when it started. Before the first open,
+ * the driver compares that start with the canvas files the app imports (`staleImportsWhy`): one written after it means the app
+ * runs old code, so every open refuses at once with the restart in one line, instead of photographing old code or waiting out a
+ * start that never connects. The skill never starts the bundler, so it never restarts one either.
  *
  * React Native's red error screen (LogBox's Render Error, Uncaught Error or Syntax Error) is read from the tree: a tree that shows
  * it carries `appError`, one line naming the error's first line, and the device steps and the capture fail on it.
@@ -46,10 +53,12 @@
  * DELETE WITH: the design-canvas/ folder.
  */
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { filesReachedFrom } from "../closure.mjs";
+import { runCommand } from "../device/index.mjs";
 import { runtimeOf, ROUTES_RECORD } from "../platforms/react-native.mjs";
 import { canvasServerUrl, channelClient } from "../server/app-channel.mjs";
 import { launchInputs, openRules, parseCanvasAddress } from "./contract.mjs";
@@ -124,6 +133,92 @@ export async function staleBundleWhy({ root, metro = null, fetch: fetching = glo
   return `the canvas server runs on port ${port} (design-canvas/generated/canvas-server.ts, written ${when}); an app whose bundle is older still dials the port and token it had: ${fix}; or ${CONNECT_FIX}`;
 }
 
+/** The in-app part's own files: every canvas file the app imports is reached from them (`canvasImports`). */
+const IN_APP_ENTRIES = ["design-canvas/project/canvas-native.tsx", "design-canvas/project/canvas-slot.tsx", "design-canvas/project/states.ts"];
+
+/** The canvas files the app's bundle holds: the files under design-canvas/ reached from the in-app part, repo-relative. */
+export function canvasImports(root) {
+  if (!root) return [];
+  return filesReachedFrom(IN_APP_ENTRIES, root).filter((rel) => rel.startsWith("design-canvas/") && !rel.includes("node_modules/"));
+}
+
+/** `ps`'s elapsed time (`[[dd-]hh:]mm:ss`) in seconds, or null. */
+export function elapsedSeconds(text) {
+  const found = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(String(text ?? ""));
+  if (!found) return null;
+  const [, days = 0, hours = 0, minutes, seconds] = found;
+  return ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds);
+}
+
+/**
+ * The bundler listening on `port` on this Mac: `{ pid, cwd, startedAt, watches, expo }`, `startedAt` in ms, `watches` false when it was
+ * started with CI set (Metro then reads the files once and never sees a change), null when its environment cannot be read. Null
+ * when nothing listens there or `ps` cannot say. `run` is the device layer's `runCommand` (no shell).
+ */
+export async function bundlerProcess(port, { run = runCommand, now = Date.now() } = {}) {
+  if (!Number.isInteger(port) || port <= 0) return null;
+  const listening = await run("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"], { timeout: 5000 });
+  const pid = Number(String(listening.stdout ?? "").trim().split(/\s+/)[0]);
+  if (!listening.ok || !Number.isInteger(pid) || pid <= 0) return null;
+  const elapsed = elapsedSeconds((await run("ps", ["-o", "etime=", "-p", String(pid)], { timeout: 5000 })).stdout);
+  if (elapsed === null) return null;
+  /* `ps -E` adds the environment after the command line, for a process of the same user. */
+  const described = await run("ps", ["-E", "-ww", "-o", "command=", "-p", String(pid)], { timeout: 5000 });
+  const cwd = /^n(.+)$/m.exec(String((await run("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { timeout: 5000 })).stdout ?? ""))?.[1] ?? null;
+  const words = described.ok ? String(described.stdout ?? "").split(/\s+/) : [];
+  const ci = words.find((word) => /^CI=/.test(word));
+  const readable = words.some((word) => /^[A-Z_][A-Z0-9_]*=/.test(word));
+  return {
+    pid,
+    cwd,
+    startedAt: now - elapsed * 1000,
+    watches: ci ? /^CI=(?:0|false|)$/i.test(ci) : readable ? true : null,
+    expo: words.some((word) => /(?:^|\/)expo$|expo\/bin|@expo\/cli/.test(word)),
+  };
+}
+
+/** Whether a bundler started in folder `cwd` serves the project at `root`: the same folder, one inside it, or one around it. */
+export function servesProject(cwd, root) {
+  if (!cwd || !root) return false;
+  const real = (one) => {
+    try {
+      return realpathSync(one);
+    } catch {
+      return path.resolve(one);
+    }
+  };
+  const [at, project] = [real(cwd), real(root)];
+  return at === project || at.startsWith(project + path.sep) || project.startsWith(at + path.sep);
+}
+
+/**
+ * Why the app's bundle is older than a canvas file it imports, in one line with the restart, or null: the bundler on this Mac
+ * does not watch files (started with CI set) and a file the app imports changed after it started, so the app runs the code from
+ * before (a new import is missing, the port and token are old). `files` and `bundler` replace what is read, for tests.
+ */
+export async function staleImportsWhy({ root, metro = null, run = runCommand, now = Date.now(), files = null, bundler = undefined } = {}) {
+  if (!root || !metro?.port || metro.local === false) return null;
+  const metroNow = bundler === undefined ? await bundlerProcess(metro.port, { run, now }) : bundler;
+  if (!metroNow || metroNow.watches !== false || !servesProject(metroNow.cwd, root)) return null;
+  let newest = null;
+  for (const rel of files ?? canvasImports(root)) {
+    let written;
+    try {
+      written = statSync(path.join(root, rel)).mtimeMs;
+    } catch {
+      continue;
+    }
+    if (written > metroNow.startedAt && (!newest || written > newest.written)) newest = { rel, written };
+  }
+  if (!newest) return null;
+  const at = (ms) => new Date(ms).toTimeString().slice(0, 5);
+  const start = `${metroNow.expo ? "npx expo start" : "npx react-native start"}${metro.port === 8081 ? "" : ` --port ${metro.port}`}`;
+  return (
+    `the app's bundle is older than ${newest.rel} (written ${at(newest.written)}): the bundler on port ${metro.port} started at ${at(metroNow.startedAt)} with CI set, ` +
+    `so it does not watch files and still serves the code from before. Restart it: stop it and start it again in the app's folder (${start}; without CI set it picks up later changes itself), then run this again`
+  );
+}
+
 /** The titles React Native's error screen (LogBox's inspector) gives a crash, and the words only that screen shows beside them. */
 const RED_TITLES = ["Render Error", "Uncaught Error", "Syntax Error", "Failed to compile"];
 const RED_MARKS = ["Dismiss", "Minimize", "Reload", "Call Stack", "Component Stack", "This error cannot be dismissed."];
@@ -181,9 +276,10 @@ export const createDriver = (ctx) => createProbeDriver(ctx);
 /**
  * `ctx`: `device` (the device layer, to start the app), `settings`, `root` (the project), `channel` (the app channel itself, from
  * code inside the canvas server: `{ send, waitForHello }` as createAppChannel answers them), and, to override what is found,
- * `serverUrl` (the canvas server's address; else its record or the port file), `fetch`, `coldMs`, `reloadMs` and `startServer`.
+ * `serverUrl` (the canvas server's address; else its record or the port file), `fetch`, `coldMs`, `reloadMs`, `startServer` and
+ * `staleCheck` (`staleImportsWhy` by default: `() => line | null`).
  */
-export function createProbeDriver({ device = null, settings = {}, root = null, channel = null, serverUrl = null, fetch = undefined, coldMs = COLD_MS, reloadMs = RELOAD_MS, startServer = startCanvasServer } = {}) {
+export function createProbeDriver({ device = null, settings = {}, root = null, channel = null, serverUrl = null, fetch = undefined, coldMs = COLD_MS, reloadMs = RELOAD_MS, startServer = startCanvasServer, staleCheck = null } = {}) {
   const platform = device?.platform === "android" ? "android" : "ios";
   const runtime = root ? runtimeOf({ root, settings, platform }) : null;
   const phone = device?.label ?? (platform === "android" ? "the emulator" : "the simulator");
@@ -193,18 +289,40 @@ export function createProbeDriver({ device = null, settings = {}, root = null, c
   let drivenByTools = false;
   /* The last hello the driver acted on: a new one gets the overlays quieted and its routes recorded. */
   let greeted = 0;
+  /* Whether the app's bundle is older than a canvas file it imports, asked once per driver: a run that would only photograph old
+     code, or wait out a start that never connects, stops at once with the restart in one line. */
+  let staleAsked = null;
+  const staleNow = () => (staleAsked ??= Promise.resolve()
+    .then(() => (staleCheck ? staleCheck() : staleImportsWhy({ root, metro: runtime?.metro })))
+    .catch(() => null));
 
   const urlNow = () => serverUrl ?? (root ? canvasServerUrl(root) : null);
+  /* The phone this run drives, named on every command and wait: the canvas server keeps one line per device, so the app on
+     another phone (another session's simulator running the same app) never answers them nor takes their line. */
+  let here;
+  const onPhone = (raw) =>
+    here
+      ? {
+          url: raw.url,
+          device: here,
+          send: (command, params, options = {}) => raw.send(command, params, { ...options, device: here }),
+          waitForHello: (options = {}) => raw.waitForHello({ ...options, device: here }),
+        }
+      : raw;
   const clientAt = (url) => {
     const base = String(url).replace(/\/+$/, "");
-    if (!client || client.url !== base) client = channelClient({ url: base, ...(fetch ? { fetch } : {}) });
+    if (!client || client === channel || client.url !== base) client = onPhone(channelClient({ url: base, ...(fetch ? { fetch } : {}) }));
     return client;
   };
   const answers = async (url) => (await clientAt(url).waitForHello({ timeoutMs: 0 })).ok !== false;
 
   /** The canvas server answering, started once when none does and the driver may start it. Throws the reason otherwise. */
   async function ensureServer() {
-    if (channel) return channel;
+    if (here === undefined) here = (await photographedId().catch(() => null)) ?? null;
+    if (channel) {
+      if (client === channel) client = onPhone(channel);
+      return client;
+    }
     if (serverChecked && client) return client;
     let url = urlNow();
     if (!url || !(await answers(url))) {
@@ -258,7 +376,10 @@ export function createProbeDriver({ device = null, settings = {}, root = null, c
     if (!sent?.ok) return { ok: false, why: `${phone} did not start the app: ${sent?.why ?? "no answer"}` };
     const status = await helloAfter(after, coldMs);
     if (!(status.hello && status.generation > after))
-      return { ok: false, why: `the app did not connect to the canvas server within ${Math.round(coldMs / 1000)} s of its start: ${(await staleBundleWhy({ root, metro: runtime.metro, fetch })) ?? CONNECT_FIX}` };
+      return {
+        ok: false,
+        why: `the app did not connect to the canvas server within ${Math.round(coldMs / 1000)} s of its start: ${(await staleNow()) ?? (await staleBundleWhy({ root, metro: runtime.metro, fetch })) ?? CONNECT_FIX}`,
+      };
     await greet(status);
     return { ok: true };
   }
@@ -363,6 +484,8 @@ export function createProbeDriver({ device = null, settings = {}, root = null, c
       } catch (error) {
         return { ok: false, why: String(error?.message ?? error) };
       }
+      const stale = await staleNow();
+      if (stale) return { ok: false, why: stale };
       const ready = await ensureApp({ fresh });
       if (!ready.ok) return ready;
       /* The app on another phone is never driven: its screen is not the one photographed. */

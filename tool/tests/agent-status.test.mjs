@@ -33,6 +33,13 @@ const SKILL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "
 const agent = await import(pathToFileURL(path.join(SKILL, "tool", "agent-status.mjs")).href);
 const { commentPaths, readCommentFile, writeCommentFile } = await import(pathToFileURL(path.join(SKILL, "core", "comment-file.mjs")).href);
 const { passRound } = await import(pathToFileURL(path.join(SKILL, "tool", "passed-state.mjs")).href);
+
+/** The lab's open notes, as never sent: Send carries them (one a hand-off already carried is the agent's, and Send says Sent). */
+async function neverSent(labOut) {
+  const paths = commentPaths(path.join(labOut, "design-canvas"), "sample");
+  const file = await readCommentFile(paths);
+  await writeCommentFile(paths, { ...file, comments: file.comments.map((one) => (one.consumedAt ? one : { ...one, handedOffAt: null })) }, "the lab's comments", { removes: { reviewer: true } });
+}
 const PROOF = process.env.AGENT_STATUS_PROOF ? path.resolve(process.env.AGENT_STATUS_PROOF) : null;
 const SLUG = "sample";
 const VIEW = { width: 1440, height: 900 };
@@ -199,6 +206,7 @@ const watchErrors = (page) => {
 test("send, work, a comment meanwhile, the end, the countdown and the refresh", { skip: browserSkip, timeout: 400_000 }, async () => {
   await withNavLab(async ({ browser, fresh }) => {
     await fresh(async ({ base, labOut }) => {
+      await neverSent(labOut);
       const scripted = scriptedAgent(labOut);
       const stopListening = scripted.listen();
       const ctx = await context(browser, "flow");
@@ -217,12 +225,12 @@ test("send, work, a comment meanwhile, the end, the countdown and the refresh", 
         await page.locator("[data-canvas-handoff-send]").click();
         await until("the send is picked up", async () => (await button(page)).state === "sent");
         scripted.take();
-        /* After Sent's moment the pressed button comes back, with the ring while the agent works on what it was sent. */
-        const working = await until("the pressed button again, with the ring", async () => {
+        /* After Sent's moment the button says Working, with the ring: everything waiting is with the agent, so nothing is offered again. */
+        const working = await until("Working, with the ring", async () => {
           const now = await button(page);
-          return now.state === "working-send" && now.busy ? now : { ok: false, ...now };
+          return now.state === "working" && now.busy ? now : { ok: false, ...now };
         });
-        assert.match(working.words, /^Send to Claude\d+$/);
+        assert.match(working.words, /^Working/);
         await page.locator("[data-canvas-handoff-send]").hover();
         const sinceLine = await until("the hover line", async () => (await page.locator("[data-canvas-cut-hint]").textContent().catch(() => ""))?.replace(/\u00a0/g, " ") || false);
         assert.match(sinceLine, /^Working since \d{1,2}:\d{2}( ?[AP]M)?$/);
@@ -273,10 +281,10 @@ test("send, work, a comment meanwhile, the end, the countdown and the refresh", 
         await picture(page, "3-button-send-while-working-hover", ["[data-canvas-handoff]", "[data-canvas-cut-hint]"]);
         stopListening();
         await page.locator("[data-canvas-handoff-send]").click();
-        await until("Sent", async () => (await button(page)).words === "Sent");
+        await until("Sent", async () => /^Sent to Claude\d+$/.test((await button(page)).words));
         await picture(page, "4-button-sent-while-working", ["[data-canvas-handoff]"]);
         assert.equal(await page.locator('[aria-label="More send options"][aria-expanded="true"]').count(), 0, "the menu did not open by itself");
-        await until("back to the pressed button", async () => /^Send to Claude\d+$/.test((await button(page)).words), { timeout: 6000 });
+        await until("Working again, the new note with the agent", async () => (await button(page)).state === "working", { timeout: 6000 });
         await page.mouse.move(700, 450);
         await page.locator("[data-canvas-handoff-send]").hover();
         const line = await until("the line with the step", async () => {
@@ -353,6 +361,7 @@ test("send, work, a comment meanwhile, the end, the countdown and the refresh", 
 test("opened while the agent works; the round ends; Not Now leaves nothing, and a reload shows the work", { skip: browserSkip, timeout: 300_000 }, async () => {
   await withNavLab(async ({ browser, fresh }) => {
     await fresh(async ({ base, labOut }) => {
+      await neverSent(labOut);
       const scripted = scriptedAgent(labOut);
       agent.startWork(scripted.canvasDir, SLUG, { fresh: true });
       scripted.step("Exploring the app");
@@ -410,6 +419,7 @@ test("the line: one message at a time, never a stack", { skip: browserSkip, time
   for (const viewport of [VIEW, { width: 700, height: 800 }]) {
     await withNavLab(async ({ browser, fresh }) => {
       await fresh(async ({ base, labOut }) => {
+        await neverSent(labOut);
         const scripted = scriptedAgent(labOut);
         const ctx = await browser.newContext({ viewport, deviceScaleFactor: PROOF ? 2 : 1 });
         const page = await ctx.newPage();
@@ -484,6 +494,7 @@ const hintText = async (page) => {
 test("the agent's session ends mid-work: Working goes, Agent Stopped comes and stays across a reload, its line says why and when, nothing refreshes", { skip: browserSkip || process.platform === "win32", timeout: 300_000 }, async () => {
   await withNavLab(async ({ browser, fresh }) => {
     await fresh(async ({ base, labOut }) => {
+      await neverSent(labOut);
       const scripted = scriptedAgent(labOut);
       const ctx = await context(browser, "session-ends");
       const page = await ctx.newPage();
@@ -555,6 +566,7 @@ test("the agent's session ends mid-work: Working goes, Agent Stopped comes and s
 test("silence: once the last report is over two minutes old the line says when it came, and nothing else changes", { skip: browserSkip, timeout: 200_000 }, async () => {
   await withNavLab(async ({ browser, fresh }) => {
     await fresh(async ({ base, labOut }) => {
+      await neverSent(labOut);
       const scripted = scriptedAgent(labOut);
       const ctx = await context(browser, null);
       const page = await ctx.newPage();
@@ -582,6 +594,7 @@ test("silence: once the last report is over two minutes old the line says when i
 test("no agent listening from the start: Copy Prompt; once an agent listens, Send to Agent", { skip: browserSkip, timeout: 200_000 }, async () => {
   await withNavLab(async ({ browser, fresh }) => {
     await fresh(async ({ base, labOut }) => {
+      await neverSent(labOut);
       const scripted = scriptedAgent(labOut);
       const ctx = await context(browser, null);
       const page = await ctx.newPage();

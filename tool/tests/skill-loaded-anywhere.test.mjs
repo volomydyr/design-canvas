@@ -86,7 +86,7 @@ function transcript(dir, ...lines) {
 }
 
 /** The hook of the skill at `skill`, as the installer's entry runs it, on a snap command of that skill. */
-function hookOf(skill, root, file, { command = `node ${path.join(skill, "tool", "snap.mjs")}` } = {}) {
+function hookOf(skill, root, file, { command = `node ${path.join(skill, "tool", "snap.mjs")} > /dev/null 2>&1 &` } = {}) {
   const input = { hook_event_name: "PreToolUse", tool_name: "Bash", transcript_path: file, tool_input: { command } };
   const run = spawnSync(process.execPath, [path.join(skill, "tool", "hook.mjs"), "--project", root], { input: JSON.stringify(input), encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
@@ -166,7 +166,7 @@ test("two installed copies: only a load of the copy whose hook runs counts, and 
   assert.match(refused.reason, /^design-canvas: refused\. This session loaded the design-canvas skill from another folder/);
   assert.ok(refused.reason.includes(other) && refused.reason.includes(path.join(mine, "SKILL.md")), refused.reason);
   /* The other copy's own hook lets the same session through. */
-  assert.equal(hookOf(other, root, loadedOther, { command: `node ${path.join(other, "tool", "snap.mjs")}` }).denied, false);
+  assert.equal(hookOf(other, root, loadedOther, { command: `node ${path.join(other, "tool", "snap.mjs")} > /dev/null 2>&1 &` }).denied, false);
   /* Reading this copy's SKILL.md in full, as the refusal says, is a load of this copy. */
   const thenRead = transcript(dir, skillCall(other, "design-canvas"), wholeRead(path.join(mine, "SKILL.md")));
   assert.equal(hookOf(mine, root, thenRead).denied, false);
@@ -179,7 +179,7 @@ test("two installed copies: only a load of the copy whose hook runs counts, and 
   /* Both loaded: each hook finds its own. */
   const both = transcript(dir, skillCall(mine), skillCall(other, "design-canvas"));
   assert.equal(hookOf(mine, root, both).denied, false);
-  assert.equal(hookOf(other, root, both, { command: `node ${path.join(other, "tool", "snap.mjs")}` }).denied, false);
+  assert.equal(hookOf(other, root, both, { command: `node ${path.join(other, "tool", "snap.mjs")} > /dev/null 2>&1 &` }).denied, false);
 });
 
 test("a session that really did not load the skill is refused with the same line, whatever the folder is named", () => {

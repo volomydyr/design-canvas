@@ -1,12 +1,13 @@
 /**
  * Each direction follows its own product's structure: enough reference screens per page, of the same kind as the page, a
- * pattern per page taken from them, and no two directions with the same structure. Also the --start card's scope rule.
+ * pattern per page taken from them, and no two directions with the same structure. Also the --start card's scope rule. Built in
+ * parts, these checks hold the main page before the first go and each later page when --next-pages adds it.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { directionPatternProblems, REFERENCE_FLOOR } from "../explore-map.mjs";
-import { DIRECTIONS, MAP, project, run } from "./directions-fixture.mjs";
+import { DIRECTIONS, MAP, project, run, write } from "./directions-fixture.mjs";
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const problemsOf = (change = () => {}) => {
@@ -28,7 +29,7 @@ test("fewer than three reference screens for a page is refused, naming the direc
     first.pages.start.pattern.from = ["listly-inbox.png"];
   });
   assert.equal(said.length, 1, said.join("\n"));
-  assert.match(said[0], /^direction 1-header-sheet, page start: 2 reference screen\(s\) of a home or a list \(listly-inbox\.png, listly-project\.png\); keep at least 3 of Listly's, 1 more, in references\/start\/ with "page": "start" and "kind": "list"/);
+  assert.match(said[0], /^direction 1-header-sheet, page start: 2 reference screen\(s\) of a home or a list that do its job \(listly-inbox\.png, listly-project\.png\); keep at least 3 of Listly's, 1 more, in references\/start\/ with "page": "start", "kind": "list" and "job"\. Open each candidate picture before keeping it; find more of Listly's with a Mobbin search by the job \("Listly the open list of tasks, where a new task is started"\), or, when it has fewer, say so in "fewer"/);
   /* The command refuses it too, and writes nothing. */
   const directions = clone(DIRECTIONS);
   directions.directions[0].references = directions.directions[0].references.filter((ref) => ref.ref !== "listly-today.png");
@@ -91,4 +92,52 @@ test("--plan shows the direction's pattern on that page, and the --start card sa
   assert.match(card.stdout, /is never asked again: plan from it/);
   assert.match(card.stdout, /Keep at least 3\n  of that app's screens per page, of the same kind as the page/);
   assert.match(card.stdout, /Build the structure first, then the look; the beside pictures are compared screen by screen/);
+});
+
+test("the main page is designed after the reference app's home: another of its lists is refused, unless the library holds no home", () => {
+  /* Another list of the app kept for the main page, as an accounts list kept for a home. */
+  const said = problemsOf(({ first }) => {
+    const ref = first.references.find((one) => one.ref === "listly-today.png");
+    ref.of = "Listly, the accounts list";
+    ref.job = "the open list of tasks, read and added to";
+  });
+  assert.equal(said.length, 2, said.join("\n"));
+  assert.match(
+    said[0],
+    /^direction 1-header-sheet, page start: reference "listly-today\.png" is not Listly's home \("the open list of tasks, read and added to"\), and start is the product's main page: it is designed after Listly's home, its first screen after sign-in, with its job line naming it \("Listly's home: \.\.\."\)\. Keep its home screens instead, or, when the library holds no home of Listly, say so on this page in "noHome"/,
+  );
+  assert.match(said[1], /page start: 2 reference screen\(s\) of a home or a list that do its job/, "and it does not count toward the floor");
+  /* A page that is not the main page takes its own role: its lists are not held to the home. */
+  assert.doesNotMatch(problemsOf(({ first }) => (first.references.find((one) => one.ref === "listly-done.png").job = "the list of finished tasks, read back")).join("\n"), /is not Listly's home/);
+  /* The library holds no home of the app: said on the page, the other screens count. */
+  const noHome = problemsOf(({ first }) => {
+    for (const one of first.references.filter((ref) => ref.page === "start")) one.job = "the open list of tasks, read and added to";
+    first.pages.start.noHome = "searched Mobbin for Listly's home and first screen after sign-in, found only its other lists";
+  });
+  assert.deepEqual(noHome, []);
+  assert.match(problemsOf(({ first }) => (first.pages.start.noHome = "none")).join("\n"), /"noHome" says what was searched for Listly's home and what was found instead, in at least 8 words/);
+});
+
+test("built in parts, a later page's references are checked when --next-pages adds it, not before the first go", () => {
+  const map = clone(MAP);
+  map.rounds = "parts";
+  const directions = clone(DIRECTIONS);
+  /* The finish page keeps two screens of Listly's so far: the first part does not wait for its third. */
+  const dropped = directions.directions[0].references.find((ref) => ref.page === "finish" && !directions.directions[0].pages.finish.pattern.from.includes(ref.ref));
+  assert.ok(dropped, "the fixture keeps a finish reference no pattern names");
+  directions.directions[0].references = directions.directions[0].references.filter((ref) => ref !== dropped && ref.ref !== dropped.ref);
+  const root = project({ map, directions });
+  const from = run(root, "--from-directions");
+  assert.equal(from.status, 0, from.stderr);
+  write(root, "design-canvas/evidence/tasks/base.md", "Each direction owns src/looks/<name>.tsx and src/looks/<name>.css.\n");
+  assert.equal(run(root, "--print").status, 0);
+  assert.equal(run(root, "--go").status, 0);
+  const next = run(root, "--next-pages");
+  assert.equal(next.status, 1);
+  assert.match(next.stderr, /finish cannot be added yet, nothing was changed/);
+  assert.match(next.stderr, /direction 1-header-sheet, page finish: 2 reference screen\(s\)/);
+  /* The third screen kept: the part goes on. */
+  write(root, "design-canvas/project/explore/tasks/directions.json", JSON.stringify(DIRECTIONS, null, 2));
+  const added = run(root, "--next-pages");
+  assert.equal(added.status, 0, added.stderr);
 });

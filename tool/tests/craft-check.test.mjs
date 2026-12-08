@@ -28,16 +28,22 @@
  *   - Which rules are notes (RULES.noteRules): contrast, small type, body size, edges, spacing, radii, Impeccable and the control
  *     size are notes, the largest groups said first; refused are only cut words, the screen's edge, emoji, empty pictures and a
  *     direction that did not apply. The measures above are each read as refusals to test them alone.
+ *   - On a page that marks the option's part (`data-explore-state`), only the elements inside it are measured one by one (contrast,
+ *     controls under 44 px, small type, cut text, spacing, radii, pixel reads); the app's own parts around it never are. Words in
+ *     lab() or oklch() are read like rgb(); a color that cannot be read is not judged.
  *   - Every threshold comes from RULES.
  */
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
-import { blocksOf, contrastOf, contrastRatio, craftProblems, dominantColors, fixColor, groundOf, impeccableOf, isControl, nearDuplicates, nearRuns, optionCovers, pixelSuspects, resultLines, RULES, sameAsToday, todayCacheDir, todayKey, todayRouteOf, touchFrame } from "../craft-check.mjs";
+import { blocksOf, contrastOf, craftLinesOf, contrastRatio, craftProblems, dominantColors, fixColor, groundOf, impeccableOf, judgedOf, isControl, nearDuplicates, nearRuns, optionCovers, pixelSuspects, resultLines, RULES, sameAsToday, todayCacheDir, todayKey, todayRouteOf, touchFrame } from "../craft-check.mjs";
 import { sameness } from "../sameness.mjs";
 
 /** A page of a phone's width: the html and body, then the elements given, each `[tag, parent, props]`. */
-function page(elements, { w = 402, scrollWidth = w } = {}) {
+function page(elements, { w = 402, scrollWidth = w, marked } = {}) {
   const els = [
     { i: 0, p: -1, tag: "html", sel: "html", text: "", rect: [0, 0, w, 900], client: [0, 0, w, 900], s: { bg: "rgba(0, 0, 0, 0)", op: 1, ox: "visible", oy: "visible" }, a: {} },
     { i: 1, p: 0, tag: "body", sel: "body", text: "", rect: [0, 0, w, 900], client: [0, 0, w, 900], s: { bg: "rgb(255, 255, 255)", op: 1, ox: "visible", oy: "visible" }, a: {} },
@@ -47,7 +53,7 @@ function page(elements, { w = 402, scrollWidth = w } = {}) {
     const rect = props.rect ?? [16, 40 * i, 200, 20];
     els.push({ i, p, tag, sel: props.sel ?? tag, text: props.text ?? "", label: props.label ?? "", rect, client: props.client ?? rect, textRect: props.textRect ?? (props.text ? rect : null), s: { fs: 16, fw: 400, ff: "Inter", color: "rgb(20, 20, 20)", bg: "rgba(0, 0, 0, 0)", op: 1, ox: "visible", oy: "visible", to: "clip", lc: "none", rad: 0, bw: 0, pad: [0, 0, 0, 0], mar: [0, 0, 0, 0], gap: 0, ...props.s }, a: props.a ?? {}, clickable: props.clickable, scrollX: props.scrollX, img: props.img, canvas: props.canvas, svg: props.svg, pixelGround: props.pixelGround, inSvg: props.inSvg, inOption: props.inOption });
   }
-  return { viewport: { w, h: 900 }, scrollWidth, els };
+  return { viewport: { w, h: 900 }, scrollWidth, els, ...(marked === undefined ? {} : { marked }) };
 }
 /* The measures themselves, every rule judged as a refusal so each can be read alone; which are notes is tested on its own. */
 const MEASURED = { ...RULES, noteRules: [] };
@@ -415,4 +421,67 @@ test("today's screen is kept per finished base, by everything that changes what 
   assert.notEqual(todayKey("http://localhost:8780", { ...frame, steps: [] }, "/", { clock: "2026-11-13T18:40:00" }), key);
   assert.notEqual(todayKey("http://localhost:8780", { ...frame, viewport: { w: 390, h: 844 } }, "/", { clock: "2026-11-13T18:40:00" }), key);
   assert.notEqual(todayKey("http://localhost:8780", frame, "/", { clock: "2026-11-14T09:00:00" }), key);
+});
+
+test("the round's craft lines never block it: what is left is listed per option, and a direction whose look check passed on its files now is not handed back", () => {
+  const [mk, rm, touch, write, p] = [mkdirSync, rmSync, utimesSync, writeFileSync, path];
+  const dir = mkdtempSync(path.join(tmpdir(), "craft-lines-"));
+  try {
+    const explore = p.join(dir, "project", "explore", "home");
+    mk(p.join(explore, "budget"), { recursive: true });
+    mk(p.join(dir, "rounds", "home"), { recursive: true });
+    write(p.join(explore, "directions.json"), JSON.stringify({ directions: [{ id: "1-ring" }, { id: "2-plain" }] }));
+    for (const id of ["1-ring", "2-plain"]) write(p.join(explore, "budget", `${id}.js`), "");
+    const past = new Date(Date.now() - 60_000);
+    for (const id of ["1-ring", "2-plain"]) touch(p.join(explore, "budget", `${id}.js`), past, past);
+    write(p.join(dir, "rounds", "home", "look-1-ring.json"), "{}");
+    const frames = [{ id: "budget-1-ring", label: "Ring" }, { id: "budget-2-plain", label: "Plain" }];
+    const results = { "budget-1-ring": { refusals: [{ line: "a gradient" }], notes: [] }, "budget-2-plain": { refusals: [{ line: "low contrast" }], notes: ["type sizes"] } };
+    const out = craftLinesOf(frames, results, { canvasDir: dir, slug: "home" });
+    assert.deepEqual(out.refused, [], "nothing keeps the round off the canvas");
+    assert.deepEqual(out.left, { Plain: ["low contrast"] });
+    assert.ok(out.notes.includes("left to fix in Plain: low contrast") && out.notes.includes("Plain: type sizes"));
+    /* Without the project, every line is left to fix, still blocking nothing. */
+    assert.deepEqual(craftLinesOf(frames, results).left, { Ring: ["a gradient"], Plain: ["low contrast"] });
+  } finally {
+    rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("on a page that marks the option's part, only what is inside it is measured; the app's own header around it never is", () => {
+  /* The app's header: a small pale link, 11 px words and spacing a pixel apart, all outside the option's part. */
+  const header = [
+    ["header", 1, { sel: "header.app", rect: [0, 0, 402, 60], s: { pad: [12, 16, 12, 16] } }],
+    ["a", 2, { sel: "a.home", text: "Home", rect: [16, 20, 40, 20], a: { href: "/" }, s: { fs: 11, color: "rgb(200, 200, 200)", pad: [13, 0, 13, 0] } }],
+  ];
+  const slot = ["main", 1, { sel: "main.slot", rect: [0, 80, 402, 700], inOption: true }];
+  const good = ["p", 4, { sel: "p.body", text: "Visitors this week", rect: [16, 100, 300, 24], inOption: true }];
+  const outsideOnly = craftProblems(page([...header, slot, good], { marked: true }), { touch: true, rules: MEASURED });
+  assert.deepEqual(outsideOnly.refusals.map((one) => one.line), [], "nothing outside the part is measured");
+  /* The same faults inside the part are measured. */
+  const inside = ["a", 4, { sel: "a.inside", text: "More", rect: [16, 140, 40, 20], inOption: true, a: { href: "/more" }, s: { fs: 11, color: "rgb(200, 200, 200)" } }];
+  const found = craftProblems(page([...header, slot, good, inside], { marked: true }), { touch: true, rules: MEASURED }).refusals;
+  assert.deepEqual([...new Set(found.map((one) => one.rule))].sort(), ["contrast", "small", "target"]);
+  assert.ok(found.every((one) => one.line.includes("More") || one.line.includes("a.inside")), found.map((one) => one.line).join("\n"));
+  /* With no mark, the whole page is measured, the header included. */
+  const plain = (one) => [one[0], one[1], { ...one[2], inOption: undefined }];
+  const whole = rulesOf(page([...header, slot, good].map(plain), { marked: false }));
+  for (const rule of ["contrast", "small", "target", "spacing"]) assert.ok(whole.includes(rule), `${rule} in ${whole.join(", ")}`);
+  /* A page read before the mark was recorded counts as marked when any element is inside it; pixel reads go only inside. */
+  const legacy = page([...header, slot, good, inside]);
+  assert.equal(judgedOf(legacy)(legacy.els[3]), false);
+  assert.equal(judgedOf(legacy)(legacy.els[6]), true);
+  assert.deepEqual(pixelSuspects(page([...header, slot, good, inside], { marked: true })), [6]);
+});
+
+test("words in lab() or oklch() are measured like rgb(); words in a color that cannot be read are not judged", () => {
+  const dark = page([["p", 1, { sel: "p.lab", text: "Total visitors", s: { color: "lab(7.78201 -0.0000149012 0)" } }]]);
+  assert.deepEqual(rulesOf(dark), []);
+  assert.ok(contrastOf(dark.els[2], { ancestors: function* () {}, rules: RULES }).ratio > 15);
+  const pale = page([["p", 1, { sel: "p.oklch", text: "Total visitors", s: { color: "oklch(0.9 0 0)" } }]]);
+  assert.deepEqual(rulesOf(pale), ["contrast"]);
+  const unknown = page([["p", 1, { sel: "p.var", text: "Total visitors", s: { color: "var(--ink)" } }]]);
+  assert.deepEqual(rulesOf(unknown), []);
+  const onUnknown = page([["div", 1, { sel: "div.box", rect: [0, 0, 402, 200], s: { bg: "var(--surface)" } }], ["p", 2, { sel: "p.on", text: "Total", s: { color: "rgb(200, 200, 200)" } }]]);
+  assert.deepEqual(rulesOf(onUnknown), [], "words on a fill that cannot be read are not judged");
 });

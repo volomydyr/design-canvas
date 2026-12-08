@@ -17,7 +17,7 @@
  * - A node is showing when its box has a size and it sits on the open surface. A node under an open surface is hidden "under
  *   another surface", as words behind a dialog are on the web. A node the driver marks `covered` (a window of the app under a
  *   higher opaque window, such as the canvas's own window over the app) is drawn where nobody can see it, and never shows.
- * - A target is an exact accessible name (the node's label) or `tag=<id>`, the platform's test id; a control with neither is
+ * - A target is an exact accessible name (the node's label, or that name with emoji or symbols around it) or `tag=<id>`, the platform's test id; a control with neither is
  *   named by where it sits, `after=<name>` or `before=<name>` (`isNearTarget`). Several matches without
  *   `nth` is an error, in the web's words; `within` names what holds the control (a node by name or `tag=`, or an open surface
  *   by its title).
@@ -25,7 +25,7 @@
  *
  * DELETE WITH: the design-canvas/ folder.
  */
-import { CLICK_ROLES as CONTROL_ROLES, FIELD_ROLES, TAG, isTagTarget } from "../steps.mjs";
+import { CLICK_ROLES as CONTROL_ROLES, FIELD_ROLES, TAG, decoratedName, isTagTarget, shownName } from "../steps.mjs";
 import { markOfSelector } from "./contract.mjs";
 
 /** The target prefix for a test id on a device, and the test for it (steps.mjs owns both, for `parseSteps`). */
@@ -211,9 +211,15 @@ function lookupsFor(name, kind, roles) {
       (node) => node.label === name && Array.isArray(node.actions) && node.actions.includes("setText"),
       (node) => roles.includes(node.role) && node.hint === name,
     ];
-  /* The exact name first; then the name as one line, since a label the app wraps reaches the tree with its line breaks. */
+  /* The exact name first; then the name as one line, since a label the app wraps reaches the tree with its line breaks; then the
+     name with emoji or symbols around it ("🛒 Groceries and household"), as on the web (steps.mjs `decoratedName`). */
   const line = oneLine(name);
-  return [(node) => roles.includes(node.role) && node.label === name, (node) => roles.includes(node.role) && typeof node.label === "string" && oneLine(node.label) === line];
+  const decorated = decoratedName(line);
+  return [
+    (node) => roles.includes(node.role) && node.label === name,
+    (node) => roles.includes(node.role) && typeof node.label === "string" && oneLine(node.label) === line,
+    (node) => roles.includes(node.role) && typeof node.label === "string" && decorated.test(oneLine(node.label)),
+  ];
 }
 
 /**
@@ -238,8 +244,8 @@ export function namesShowing(tree, roles) {
   for (const role of roles)
     for (const node of tree?.nodes ?? []) {
       if (node.role !== role || !isShowing(tree, node)) continue;
-      const name = String(node.label ?? "").trim().replace(/\s+/g, " ");
-      if (name && name.length < 50) names.add(name);
+      const name = shownName(node.label);
+      if (name) names.add(name);
     }
   return [...names].slice(0, 8);
 }

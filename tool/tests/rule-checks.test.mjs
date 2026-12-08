@@ -1,10 +1,9 @@
 /**
  * Tests for two declaration rules held by the tools rather than by memory:
- *   - An exploration of a page that already has a canvas joins that canvas. A question map whose canvas would be new while
- *     today's page of one of its questions is declared on another canvas of the project is refused by `explore-map.mjs --check`
- *     and by `snap.mjs --explore` before it writes anything, naming that canvas and how to join it (`joinProblems`). Options
- *     photographed on another project's canvas (`verdictsFrom`), today's page on another app (`today.app`), a new screen
- *     (`today: null`), a canvas that already exists and a page shown only as another exploration's before are not refused.
+ *   - A new exploration keeps its own canvas. When today's surface of a question (page, query, steps and state) is a screen of
+ *     another canvas, one note names that canvas and says it is joined only on the reviewer's yes (`joinNotes`). A map whose
+ *     slug is a canvas that exists, or that names another project's canvas in `verdictsFrom`, is refused by `explore-map.mjs
+ *     --check` and `snap.mjs --explore` until that yes is recorded (`joinProblems`).
  *   - An empty state proves itself with `expectMissing`. The preflight refuses a frame whose own network rule answers with an
  *     empty list (`[]`, or an object whose lists are empty and that holds nothing else but counts) and that declares no
  *     `expectMissing`, naming the field to add (`emptyAnswerProblems`, through `lintAll`). A frame that declares it, a record
@@ -21,7 +20,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { joinProblems } from "../explore-map.mjs";
+import { joinNotes, joinProblems } from "../explore-map.mjs";
 import { emptyAnswerProblems, lintAll } from "../preflight-rules.mjs";
 
 const TOOL = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -79,57 +78,58 @@ const question = (id, today) => ({
 });
 const mapOf = (slug, questions, extra = {}) => ({ canvas: slug, title: "Tasks list", note: "n", questions, ...extra });
 
-test("a map whose canvas would be new is refused when today's page of a question is on another canvas, naming that canvas and how to join it", async () => {
+test("a map whose today's surface is on another canvas keeps its own canvas, with one note naming that canvas and the reviewer's yes", async () => {
   const root = project();
   const canvasDir = path.join(root, "design-canvas");
-  const map = mapOf("tasks-list-calm", [question("list", { route: "/tasks?tab=done" })]);
-  const problems = await joinProblems({ canvasDir, slug: "tasks-list-calm", map });
-  assert.equal(problems.length, 1);
-  assert.match(problems[0], /^question list: today's page \/tasks is already on the tasks canvas/);
-  assert.match(problems[0], /move this map to design-canvas\/project\/explore\/tasks\/map\.json with "canvas": "tasks"/);
-  assert.match(problems[0], /snap\.mjs --explore tasks/);
-  assert.match(problems[0], /adds the exploration to design-canvas\/project\/canvases\/tasks\.ts, beside its own screens/);
+  const map = mapOf("tasks-list-calm", [question("list", { route: "/tasks?tab=open" })]);
+  assert.deepEqual(await joinProblems({ canvasDir, slug: "tasks-list-calm", map }), [], "its own canvas is never refused");
+  const notes = await joinNotes({ canvasDir, slug: "tasks-list-calm", map });
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /^question list: today's surface is also a screen of the tasks canvas\. This exploration stays on its own canvas "tasks-list-calm"/);
+  assert.match(notes[0], /--ask-join tasks/);
+  assert.match(notes[0], /only after their yes/);
+  assert.doesNotMatch(notes[0], /move this map|snap\.mjs --explore tasks/, "never tells the agent to move the work");
   /* An address that ends in data is the same page whatever the record: another task is still the task page. */
   const detail = mapOf("task-calm", [question("detail", { route: "/tasks/0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b" })]);
-  assert.match((await joinProblems({ canvasDir, slug: "task-calm", map: detail })).join("\n"), /today's page \/tasks\/0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b is already on the tasks canvas/);
-  /* That canvas already has a map: the question is added to it. */
-  write(root, "design-canvas/project/explore/tasks/map.json", JSON.stringify(mapOf("tasks", [question("filters", { route: "/tasks" })])));
-  assert.match((await joinProblems({ canvasDir, slug: "tasks-list-calm", map })).join("\n"), /add this question to design-canvas\/project\/explore\/tasks\/map\.json, the map of that canvas/);
+  assert.match((await joinNotes({ canvasDir, slug: "task-calm", map: detail })).join("\n"), /the tasks canvas/);
+  /* The same page with another query, or reached by presses, is another surface. */
+  assert.deepEqual(await joinNotes({ canvasDir, slug: "tasks-calm", map: mapOf("tasks-calm", [question("list", { route: "/tasks?tab=done" })]) }), []);
+  assert.deepEqual(await joinNotes({ canvasDir, slug: "tasks-calm", map: mapOf("tasks-calm", [question("list", { route: "/tasks?tab=open", steps: [{ click: "Filters" }] })]) }), []);
 });
 
-test("joining is not asked of a map on that canvas, of options photographed elsewhere, of today on another app, or of a page no canvas declares", async () => {
+test("no note for a map on that canvas, today on another app, a new screen, a page no canvas declares or a before; a canvas that exists is refused until the reviewer's yes", async () => {
   const root = project();
   const canvasDir = path.join(root, "design-canvas");
-  const today = { route: "/tasks" };
-  /* The map is on the canvas that has the page: it joins it. */
-  assert.deepEqual(await joinProblems({ canvasDir, slug: "tasks", map: mapOf("tasks", [question("list", today)]) }), []);
-  /* Options built here and judged on another project's canvas (SKILL.md, "Options built in another app"). */
+  const today = { route: "/tasks?tab=open" };
+  /* The map is on the canvas that has the page: no note, and joining it is refused without the reviewer's yes. */
+  assert.deepEqual(await joinNotes({ canvasDir, slug: "tasks", map: mapOf("tasks", [question("list", today)]) }), []);
+  assert.match((await joinProblems({ canvasDir, slug: "tasks", map: mapOf("tasks", [question("list", today)]) })).join("\n"), /the canvas "tasks" already exists with screens of its own/);
+  /* Options judged on another project's canvas (`verdictsFrom`) are refused too until the reviewer's yes. */
   const host = mkdtempSync(path.join(tmpdir(), "rule-checks-host-"));
   made.push(host);
   mkdirSync(path.join(host, "design-canvas"), { recursive: true });
-  assert.deepEqual(await joinProblems({ canvasDir, slug: "tasks-calm", map: mapOf("tasks-calm", [question("list", today)], { verdictsFrom: { project: host, canvas: "planner" } }) }), []);
+  assert.match((await joinProblems({ canvasDir, slug: "tasks-calm", map: mapOf("tasks-calm", [question("list", today)], { verdictsFrom: { project: host, canvas: "planner" } }) })).join("\n"), /"verdictsFrom" puts these options on the planner canvas/);
   /* Today's page is on another app: its address is that app's, not this project's. */
-  assert.deepEqual(await joinProblems({ canvasDir, slug: "tasks-calm", map: mapOf("tasks-calm", [question("list", { route: "/tasks", app: "legacy" })]) }), []);
+  assert.deepEqual(await joinNotes({ canvasDir, slug: "tasks-calm", map: mapOf("tasks-calm", [question("list", { route: "/tasks", app: "legacy" })]) }), []);
   /* A new screen, and a page no canvas declares. */
-  assert.deepEqual(await joinProblems({ canvasDir, slug: "tasks-calm", map: mapOf("tasks-calm", [question("list", null), question("returns", { route: "/returns" })]) }), []);
+  assert.deepEqual(await joinNotes({ canvasDir, slug: "tasks-calm", map: mapOf("tasks-calm", [question("list", null), question("returns", { route: "/returns" })]) }), []);
   /* A page shown on another canvas only as an exploration's before (a reference flow) is not that canvas's screen. */
-  assert.deepEqual(await joinProblems({ canvasDir, slug: "plans-calm", map: mapOf("plans-calm", [question("plans", { route: "/plans" })]) }), []);
+  assert.deepEqual(await joinNotes({ canvasDir, slug: "plans-calm", map: mapOf("plans-calm", [question("plans", { route: "/plans" })]) }), []);
   /* A declaration that cannot be read decides nothing here: the round says what is wrong with it. */
   write(root, "design-canvas/project/flows.ts", "export const CANVASES = {\n");
-  assert.deepEqual(await joinProblems({ canvasDir, slug: "tasks-calm", map: mapOf("tasks-calm", [question("list", today)]) }), []);
+  assert.deepEqual(await joinNotes({ canvasDir, slug: "tasks-calm", map: mapOf("tasks-calm", [question("list", today)]) }), []);
 });
 
-test("explore-map --check and snap --explore refuse the new canvas before anything is written", () => {
+test("explore-map --check and snap --explore refuse an existing canvas without the reviewer's yes, before anything is written", () => {
   const root = project();
-  write(root, "design-canvas/project/explore/tasks-calm/map.json", JSON.stringify(mapOf("tasks-calm", [question("list", { route: "/tasks" })])));
-  const check = spawnSync(process.execPath, [path.join(TOOL, "explore-map.mjs"), "--canvas", "tasks-calm", "--check", "--project", root], { encoding: "utf8" });
+  write(root, "design-canvas/project/explore/tasks/map.json", JSON.stringify(mapOf("tasks", [question("list", { route: "/tasks" })])));
+  const check = spawnSync(process.execPath, [path.join(TOOL, "explore-map.mjs"), "--canvas", "tasks", "--check", "--project", root], { encoding: "utf8" });
   assert.equal(check.status, 1);
-  assert.match(check.stderr, /question list: today's page \/tasks is already on the tasks canvas/);
-  const snap = spawnSync(process.execPath, [path.join(TOOL, "snap.mjs"), "--explore", "tasks-calm", "--project", root], { encoding: "utf8" });
+  assert.match(check.stderr, /the canvas "tasks" already exists with screens of its own/);
+  const snap = spawnSync(process.execPath, [path.join(TOOL, "snap.mjs"), "--explore", "tasks", "--project", root], { encoding: "utf8" });
   assert.equal(snap.status, 1);
-  assert.match(snap.stderr, /question list: today's page \/tasks is already on the tasks canvas/);
+  assert.match(snap.stderr, /the canvas "tasks" already exists with screens of its own/);
   assert.ok(!existsSync(path.join(root, "design-canvas", "generated")), "nothing generated");
-  assert.ok(!existsSync(path.join(root, "design-canvas", "project", "canvases", "tasks-calm.ts")), "no canvas file written");
 });
 
 /* ------------------------------------------------------------------ an empty state proves itself */

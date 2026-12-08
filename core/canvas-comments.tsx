@@ -9,7 +9,7 @@
 import { createContext, type CSSProperties, Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { COPIED_MS, copyText, NO_AGENT_WAITING } from "./canvas-handoff";
+import { COPIED_MS, copyText, NO_AGENT_WAITING, SENT_MS } from "./canvas-handoff";
 import { CanvasTooltip } from "./canvas-tooltip";
 import { DANGER, FOCUS_RING, FOCUS_RING_ON_PART, MOTION_STYLE, PANEL_MOTION, useOpenState } from "./canvas-motion";
 import { REVIEW_GREEN } from "./canvas-review";
@@ -22,7 +22,7 @@ import { asking } from "./note-state.mjs";
 import { placeBox } from "./picture-size";
 import { BOX_GAP, dropPct as boxDropPct, LANDING_MARGIN, NOTE_BOX_W, opensAbove, placeBeside, placeOpenBox } from "./note-landing";
 import { EASE, MOTION_MS } from "./canvas-motion";
-import { type CarriedPictures, OptionPictures, PictureRow, roundPictures, SavedPictures, SURFACE_TAKING, usePictureDraft } from "./note-attachments";
+import { type CarriedPictures, FieldPictures, OptionPictures, type PictureDraft, PictureWords, roundPictures, SavedPictures, SURFACE_TAKING, usePictureDraft } from "./note-attachments";
 import { type DraftRecord, type KeptDraft, PICTURES_NOT_KEPT } from "./draft-keep";
 import type { AgentPictures, CanvasComment, CanvasRegion, CanvasReply } from "./types";
 
@@ -132,6 +132,34 @@ export const NOTE_CLOSE = `absolute right-3 top-3 grid h-7 w-7 place-items-cente
    (`canvas-surface.tsx`) and Safari, unlike Chrome, inherits that into form fields. */
 export const NOTE_FIELD =
   "w-full cursor-text select-text resize-none rounded-xl bg-[rgb(27_31_31)] px-4 py-3.5 text-[0.875rem] font-medium leading-relaxed text-white outline-none placeholder:text-[rgb(118_121_121)] focus-visible:ring-1 focus-visible:ring-[rgb(71_75_75)]";
+/**
+ * A field with pictures: its surface (`NOTE_FIELD_SHELL`) holds them at its top and the words under them (`NOTE_FIELD_WITH`,
+ * clear, on that surface), so a picture is part of the field it was pasted into. Without pictures the field is the plain
+ * `NOTE_FIELD` and the shell adds nothing. Only classes change between the two, so the text field keeps its focus and caret.
+ */
+const NOTE_FIELD_SHELL =
+  "w-full cursor-text rounded-xl bg-[rgb(27_31_31)] has-[textarea:focus-visible]:ring-1 has-[textarea:focus-visible]:ring-[rgb(71_75_75)]";
+const NOTE_FIELD_WITH =
+  "block w-full cursor-text select-text resize-none rounded-xl bg-transparent px-4 py-3.5 text-[0.875rem] font-medium leading-relaxed text-white outline-none placeholder:text-[rgb(118_121_121)]";
+/** The text field's classes, with the space above the field (`gap`), which sits on the shell once pictures are in it. */
+const fieldClass = (pictures: PictureDraft, gap: string) => (pictures.items.length > 0 ? NOTE_FIELD_WITH : cn(NOTE_FIELD, gap));
+
+/**
+ * The field and its pictures (`FieldPictures`, inside it at its top), then the line that refuses a picture, under it. A section
+ * rather than a div, so the box's own blocks keep their places among its divs.
+ */
+function PictureField({ pictures, gap, children }: { pictures: PictureDraft; gap: string; children: React.ReactNode }) {
+  const filled = pictures.items.length > 0;
+  return (
+    <>
+      <section className={filled ? cn(NOTE_FIELD_SHELL, gap) : undefined} data-canvas-field="" data-canvas-new="note-attachments">
+        <FieldPictures draft={pictures} />
+        {children}
+      </section>
+      <PictureWords draft={pictures} />
+    </>
+  );
+}
 /** The button that hides and shows the open note's highlight: the close button's quiet round look, at the row's height. */
 const NOTE_EYE = `grid h-9 w-9 place-items-center rounded-full text-[rgb(121_124_124)] transition-colors duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-[rgb(31_35_35)] hover:text-white ${FOCUS_RING}`;
 /** The small label over each piece of a round, naming who speaks in it; tight to its words. */
@@ -1451,12 +1479,13 @@ export function CommentLayer({
                */}
               {pinDraft?.id === comment.id ? (
                 <>
+                  <PictureField pictures={pinPictures} gap={PIECE_GAP}>
                   <textarea
                     autoFocus
                     rows={3}
                     value={pinDraft.note}
                     placeholder={pinDraft.mode === "feedback" ? "What is still wrong?" : undefined}
-                    className={cn(NOTE_FIELD, PIECE_GAP)}
+                    className={fieldClass(pinPictures, PIECE_GAP)}
                     style={{ minHeight: 112 }}
                     ref={pinPictures.fieldRef}
                     onPaste={pinPictures.onPaste}
@@ -1465,7 +1494,7 @@ export function CommentLayer({
                       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void sendPinDraft();
                     }}
                   />
-                  <PictureRow draft={pinPictures} />
+                  </PictureField>
                   {lostLine("pin", comment.id)}
                   <div className={cn(PIECE_GAP, "flex justify-end gap-1.5", PINNED_ROW)} data-canvas-pinned-row="">
                     {eye(comment.id)}
@@ -1610,12 +1639,13 @@ export function CommentLayer({
           >
           <div {...surface(draftOpen && Boolean(draft))} style={{ ...surface(false).style, ...draftDrag.style }} data-canvas-note-surface="">
             {draft ? draftDrag.strip : null}
+            <PictureField pictures={newPictures} gap="">
             <textarea
               autoFocus
               value={note}
               rows={3}
               placeholder="What should change?"
-              className={NOTE_FIELD}
+              className={fieldClass(newPictures, "")}
               style={{ minHeight: 132 }}
               ref={newPictures.fieldRef}
               onPaste={newPictures.onPaste}
@@ -1625,7 +1655,7 @@ export function CommentLayer({
                   void save();
               }}
             />
-            <PictureRow draft={newPictures} />
+            </PictureField>
             {lostLine("new")}
             <div className="mt-2.5 flex items-center justify-end">
               {eye("draft")}
@@ -2092,6 +2122,8 @@ export function NoteChoices({
   const [why, setWhy] = useState("");
   const [polled, setPolled] = useState<"taken" | "sent" | "kept" | null>(null);
   const [copied, setCopied] = useState<"copied" | "blocked" | null>(null);
+  /** A send that just went through: Sent, with its check, in Send's place for a moment, as Copy says Copied. */
+  const [justSent, setJustSent] = useState(false);
   const scroller = useRef<HTMLDivElement | null>(null);
   const answering = mode === "form" || (mode === "sent" && changing);
   const shownPick = answering ? picked : (box.reply?.option ?? null);
@@ -2142,6 +2174,11 @@ export function NoteChoices({
     const timer = window.setTimeout(() => setCopied(null), COPIED_MS);
     return () => window.clearTimeout(timer);
   }, [copied]);
+  useEffect(() => {
+    if (!justSent) return;
+    const timer = window.setTimeout(() => setJustSent(false), SENT_MS);
+    return () => window.clearTimeout(timer);
+  }, [justSent]);
 
   const send = async () => {
     if (picked === null && !words.trim()) {
@@ -2163,15 +2200,22 @@ export function NoteChoices({
       setOutcome(result.listening ? "sent" : "kept");
       setPolled(null);
       setChanging(false);
+      setJustSent(true);
     } finally {
       setSending(false);
     }
   };
 
   const state = polled === "taken" ? "taken" : outcome === "failed" ? "failed" : (polled ?? outcome);
-  /* Changeable until a wait has taken it. */
-  const changeable = state !== "taken" && state !== "failed";
-  const statusLine = mode !== "sent" || answering ? (outcome === "failed" ? why : null) : state === "kept" ? NO_AGENT_WAITING : state === "failed" ? why : ANSWER_SENT;
+  /*
+   * A note the agent already worked shows what was answered (`static`); an answer sent from this box just now still says where it
+   * went, as one on a note not yet worked does.
+   */
+  const toldHere = mode === "static" && (outcome === "sent" || outcome === "kept");
+  /* Changeable until a wait has taken it, and only while the note waits for the agent. */
+  const changeable = mode === "sent" && state !== "taken" && state !== "failed";
+  const statusLine =
+    (mode !== "sent" && !toldHere) || answering ? (outcome === "failed" ? why : null) : state === "kept" ? NO_AGENT_WAITING : state === "failed" ? why : ANSWER_SENT;
   const copy = async () =>
     setCopied((await copyText(replyPrompt({ canvas: api?.canvas ?? "", comment, mapped: api?.mapped ?? false }))) ? "copied" : "blocked");
 
@@ -2242,11 +2286,12 @@ export function NoteChoices({
 
       {answering ? (
         <>
+          <PictureField pictures={pictures} gap="mt-2.5">
           <textarea
             rows={2}
             value={words}
             placeholder="Add a note, or write your own answer"
-            className={cn(NOTE_FIELD, "mt-2.5")}
+            className={fieldClass(pictures, "mt-2.5")}
             style={{ minHeight: 76 }}
             data-canvas-reply-field={comment.id}
             ref={pictures.fieldRef}
@@ -2259,7 +2304,7 @@ export function NoteChoices({
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void send();
             }}
           />
-          <PictureRow draft={pictures} />
+          </PictureField>
           {missing ? (
             <p role="alert" className="mt-2 text-[0.75rem] font-medium leading-snug text-[hsl(0_84.2%_60.2%)]" data-canvas-reply-missing="">
               {PICK_OR_WRITE}
@@ -2280,7 +2325,7 @@ export function NoteChoices({
         </p>
       ) : null}
 
-      {mode === "static" || (!lead && !answering && !changeable) ? null : (
+      {(mode === "static" && !toldHere) || (!lead && !answering && !changeable && !justSent && state !== "kept") ? null : (
         <div className={cn(PIECE_GAP, "flex items-center gap-1.5", PINNED_ROW)} data-canvas-pinned-row="">
           {lead}
           {/* The eye alone on the left; the actions on the right, Edit quiet beside Send, as Dismiss sits beside Approve. */}
@@ -2320,6 +2365,12 @@ export function NoteChoices({
               {copied === "copied" ? <IconCheck size={16} /> : <IconCopy size={16} />}
               {copied === "copied" ? "Copied" : "Copy"}
             </button>
+          ) : null}
+          {!answering && justSent ? (
+            <span role="status" className={cn(NOTE_PRIMARY, "inline-flex cursor-default items-center gap-1.5")} data-canvas-reply-sent="">
+              <IconCheck size={16} />
+              Sent
+            </span>
           ) : null}
           {answering ? (
             <button type="button" className={cn(NOTE_PRIMARY, "gap-1.5")} data-canvas-reply-send="" onClick={() => void send()}>

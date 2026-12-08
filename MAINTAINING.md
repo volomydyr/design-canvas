@@ -13,7 +13,7 @@ this machine.
 | `core/` | The canvas page's source (React, Tailwind). It is built into `tool/app/dist/`, which is committed |
 | `stubs/` | Code the installer adds to a user's app so it can be captured: `stubs/ios/DesignCanvas.swift`, `stubs/rn/`, the web runtime |
 | `scripts/` | The installer (`install-canvas.mjs`) and its checks |
-| `hooks/` | The mod: the row above the prompt and Hand Off starting Claude |
+| `hooks/` | The mod: Hand Off starting Claude, and a notification when a round is ready (it draws no row above the prompt) |
 | `tool/tests/` | Every test: unit, browser (`DESIGN_REF_PORT`), device and end to end |
 | `tool/tests/design-reference/` | The locked look of the canvas: approved pictures and style values |
 

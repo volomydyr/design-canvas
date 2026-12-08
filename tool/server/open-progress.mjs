@@ -48,9 +48,34 @@ export const WORDS = Object.freeze({
 });
 
 /**
- * Whether a request is a person's press on a frame's Open from the canvas's own page: a page load in a tab, started by a press
- * (`Sec-Fetch-User`), from the canvas's own address or its door's (same origin, or same site for a door on another port). A
- * tool's visit, a typed or pasted address and a page's own reload carry no press from the canvas, and go to the app as before.
+ * The cookie the canvas's Open button leaves on a press (`markOpenPress` in core/types.ts): the frame it opens, for a few seconds.
+ * It stands in for `Sec-Fetch-User`, which Safari never sends, so a press there is told apart from a typed address and a reload.
+ */
+export const PRESS_COOKIE = "design-canvas-press";
+/** What the progress page's answer sets to take the mark back: one press, one progress page. */
+const PRESS_CLEARED = `${PRESS_COOKIE}=; Path=/; Max-Age=0; SameSite=Strict`;
+/** The frame an Open address names (`design-canvas-open`). */
+const OPEN_PARAM = "design-canvas-open";
+
+const cookiesOf = (request) => (request.headers.get("cookie") ?? "").split(/;\s*/).filter(Boolean);
+
+/** Whether the request carries the Open button's mark for the very frame its address opens. */
+function pressMarked(request) {
+  const frame = new URL(request.url).searchParams.get(OPEN_PARAM);
+  const mark = cookiesOf(request).find((one) => one.startsWith(`${PRESS_COOKIE}=`));
+  if (!frame || !mark) return false;
+  try {
+    return decodeURIComponent(mark.slice(PRESS_COOKIE.length + 1)) === frame;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a request is a person's press on a frame's Open from the canvas's own page: a page load in a tab, from the canvas's own
+ * address or its door's (same origin, or same site for a door on another port), started by a press (`Sec-Fetch-User`, or the
+ * Open button's own mark where the browser sends no such header). A tool's visit, a typed or pasted address and a page's own
+ * reload carry no press from the canvas, and go to the app as before.
  */
 export function progressAsked(request) {
   const header = (name) => request.headers.get(name) ?? "";
@@ -58,9 +83,20 @@ export function progressAsked(request) {
     request.method === "GET" &&
     header("sec-fetch-mode") === "navigate" &&
     header("sec-fetch-dest") === "document" &&
-    header("sec-fetch-user") === "?1" &&
+    (header("sec-fetch-user") === "?1" || pressMarked(request)) &&
     ["same-origin", "same-site"].includes(header("sec-fetch-site"))
   );
+}
+
+/** The request without the Open button's mark: it is the canvas's own, and never goes on to the app. */
+export function withoutPressMark(request) {
+  const cookies = cookiesOf(request);
+  const kept = cookies.filter((one) => !one.startsWith(`${PRESS_COOKIE}=`));
+  if (kept.length === cookies.length) return request;
+  const headers = new Headers(request.headers);
+  if (kept.length > 0) headers.set("cookie", kept.join("; "));
+  else headers.delete("cookie");
+  return new Request(request, { headers, ...(["GET", "HEAD"].includes(request.method) ? {} : { duplex: "half" }) });
 }
 
 const escape = (text) => String(text).replace(/[&<>"']/g, (one) => `&#${one.charCodeAt(0)};`);
@@ -256,6 +292,7 @@ export function createOpenProgress() {
         "cache-control": "no-store",
         "content-security-policy": "frame-ancestors 'none'",
         "x-frame-options": "DENY",
+        "set-cookie": PRESS_CLEARED,
       },
     });
   }

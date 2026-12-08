@@ -12,11 +12,20 @@
  *   - The last line is ASSETS PASS (exit 0) or ASSETS FAIL (n missing) (exit 1); the arguments are read as the card writes them.
  *   - --iconify checks each icon in the set's own list (a missing one with the nearest names a search finds); --thiings checks
  *     each picture's page; a set Iconify lacks is missing, and a network failure is said as one.
+ *   - A font file's characters are read from its cmap (TrueType and WOFF2 fixtures, with and without the hryvnia sign); a font
+ *     that exists but does not draw a character the product shows is ASSETS FAIL with the line that names the character, the
+ *     text it was seen in and the way out; a --fallback family that draws it passes; a font file that could not be read is
+ *     unchecked. The characters come from the captured frames of the product's own screens, never option frames, and leave
+ *     out emoji, spaces and joiners.
  */
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
-import { checkAssets, fontAddress, glyphClasses, nearest, parseArgs, parseFont, parsePack } from "../assets-check.mjs";
+import { charactersOf, checkAssets, fontAddress, fontCharacters, glyphClasses, nearest, parseArgs, parseFont, parsePack, productCharacters, unicodeRanges } from "../assets-check.mjs";
+import { fixtureFont } from "./fixture-font.mjs";
 
 const FAMILIES = { Figtree: [400, 500, 700], Lobster: [400] };
 const PACKAGES = {
@@ -159,4 +168,78 @@ test("--iconify checks each icon in the set's own list and --thiings each pictur
   assert.equal(down.code, 2);
   assert.match(down.last, /^ASSETS UNCHECKED \(2 item\(s\)/);
   assert.match(parseArgs(["--iconify", "uix"]).error, /write <prefix>:<name>,<name>/);
+});
+
+/* ------------------------------------------------------------------ the characters the product shows */
+
+test("a font file's characters are read from its cmap, as TrueType and as WOFF2", () => {
+  for (const woff2 of [false, true]) {
+    const has = fontCharacters(fixtureFont("$0123456789.,₴", { woff2 }));
+    assert.equal(has(0x20b4), true, `₴ in ${woff2 ? "WOFF2" : "TrueType"}`);
+    assert.equal(has("5".codePointAt(0)), true);
+    assert.equal(has("Є".codePointAt(0)), false);
+    assert.equal(fontCharacters(fixtureFont("$0123456789.,", { woff2 }))(0x20b4), false, `no ₴ in ${woff2 ? "WOFF2" : "TrueType"}`);
+  }
+  assert.equal(fontCharacters(Buffer.from("not a font")), null);
+});
+
+test("the characters asked of a font leave out emoji, spaces and joiners, and keep signs, digits and letters", () => {
+  const chars = charactersOf(["🛒 Groceries", "☕", "🎟️", "41.45 ₴", "ЄСВ"]);
+  assert.deepEqual([...chars.keys()].map((cp) => String.fromCodePoint(cp)).join(""), "Groceis41.5₴ЄСВ");
+  assert.equal(chars.get(0x20b4), "41.45 ₴");
+  assert.deepEqual(unicodeRanges("U+0460-052F, U+20B4, U+4??"), [[0x460, 0x52f], [0x20b4, 0x20b4], [0x400, 0x4ff]]);
+});
+
+/** Google Fonts as a browser sees it: Lobster ships the hryvnia sign in a split file, Figtree has no file for it. */
+function glyphNetwork() {
+  const files = { "lobster-latin.woff2": fixtureFont("$0123456789.,", { woff2: true }), "lobster-ext.woff2": fixtureFont("₴Є", { woff2: true }), "figtree.woff2": fixtureFont("$0123456789.,", { woff2: true }) };
+  const face = (family, weight, file, range) =>
+    `@font-face { font-family: '${family}'; font-style: normal; font-weight: ${weight}; src: url(https://fonts.gstatic.com/${file}) format('woff2'); unicode-range: ${range}; }`;
+  const base = network();
+  return async (address, init) => {
+    const url = new URL(address);
+    if (url.host === "fonts.gstatic.com") return { status: 200, arrayBuffer: async () => files[url.pathname.slice(1)] };
+    if (url.host === "fonts.googleapis.com" && init?.headers?.["user-agent"]) {
+      const family = url.searchParams.get("family").split(":")[0];
+      const css =
+        family === "Lobster"
+          ? face("Lobster", 400, "lobster-latin.woff2", "U+0000-00FF") + face("Lobster", 400, "lobster-ext.woff2", "U+0400-045F, U+20B4")
+          : face("Figtree", 400, "figtree.woff2", "U+0000-00FF, U+20AC") + face("Figtree", 700, "figtree.woff2", "U+0000-00FF, U+20AC");
+      return { status: 200, text: async () => css };
+    }
+    return base.fetcher(address, init);
+  };
+}
+
+test("a font without a character the product shows fails the assets check; a fallback that has it passes", async () => {
+  const chars = charactersOf(["41.45 ₴"]);
+  const fails = await checkAssets({ ...parseArgs(["--font", "Figtree:400;700"]), chars, fetcher: glyphNetwork() });
+  assert.equal(fails.code, 1);
+  assert.match(fails.last, /^ASSETS FAIL \(1 missing\)/);
+  assert.ok(
+    fails.lines.includes(
+      'MISSING  font Figtree 400;700: Figtree has no ₴ (U+20B4), which the product shows in amounts ("41.45 ₴"): pick a font that has it, or name a fallback the look sets for that sign only',
+    ),
+    fails.lines.join("\n"),
+  );
+  const passes = await checkAssets({ ...parseArgs(["--font", "Lobster:400"]), chars, fetcher: glyphNetwork() });
+  assert.equal(passes.code, 0, passes.lines.join("\n"));
+  assert.ok(passes.lines.some((line) => /^OK +font Lobster 400 +draws all 5 characters/.test(line)));
+  const fallback = await checkAssets({ ...parseArgs(["--font", "Figtree:400;700", "--fallback", "Lobster:400"]), chars, fetcher: glyphNetwork() });
+  assert.equal(fallback.code, 0, fallback.lines.join("\n"));
+  const unread = await checkAssets({ ...parseArgs(["--font", "Figtree:400"]), chars, fetcher: async (address, init) => (new URL(address).host === "fonts.gstatic.com" ? { status: 503 } : glyphNetwork()(address, init)) });
+  assert.equal(unread.code, 2, "a font file that could not be read is unchecked, never missing");
+  assert.match(parseArgs(["--fallback", "Lobster:400", "--icons", "a@1:b"]).error, /name the --font too/);
+});
+
+test("the product's characters come from the captured frames of its own screens, never a direction's option frames", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "glyphs-"));
+  mkdirSync(path.join(root, "design-canvas", "shots", "home"), { recursive: true });
+  writeFileSync(
+    path.join(root, "design-canvas", "shots", "home", "manifest.json"),
+    JSON.stringify({ shots: [{ url: "/", words: ["₴ 12"], controls: ["Save"] }, { url: "/?explore=home/a/1-x", option: "a", words: ["→ Ω"] }] }),
+  );
+  const { chars, frames } = productCharacters(root);
+  assert.equal(frames, 1);
+  assert.equal([...chars.keys()].map((cp) => String.fromCodePoint(cp)).join(""), "₴12Save");
 });

@@ -239,19 +239,19 @@ test("--ask-file asks in one note's box with its options, once per Hand Off of a
     const root = project();
     writeFileSync(path.join(root, "ask.txt"), "Should the badge move with the title, or stay in the corner?");
     writeFileSync(path.join(root, "options.txt"), "Move with the title\n\nStay in the corner\n");
-    const asked = await drain(root, ["--ids", "c8", "--ask-file", "ask.txt", "--options-file", "options.txt", "--canvas-url", server.url]);
+    const asked = await drain(root, ["--ids", "c8", "--ask-file", "ask.txt", "--kind", "with-result", "--options-file", "options.txt", "--canvas-url", server.url]);
     assert.equal(asked.code, 0, asked.stderr);
-    assert.deepEqual(server.sent, [{ id: "c8", ask: "Should the badge move with the title, or stay in the corner?", options: ["Move with the title", "Stay in the corner"] }]);
+    assert.deepEqual(server.sent, [{ id: "c8", ask: "Should the badge move with the title, or stay in the corner?", kind: "with-result", options: ["Move with the title", "Stay in the corner"] }]);
     assert.match(asked.stdout, /Leave c8 out of --drain/);
 
-    const unsent = await drain(root, ["--ids", "c9", "--ask-file", "ask.txt", "--canvas-url", server.url]);
+    const unsent = await drain(root, ["--ids", "c9", "--ask-file", "ask.txt", "--kind", "with-result", "--canvas-url", server.url]);
     assert.equal(unsent.code, 1);
-    const twice = await drain(root, ["--ids", "c10", "--ask-file", "ask.txt", "--canvas-url", server.url]);
+    const twice = await drain(root, ["--ids", "c10", "--ask-file", "ask.txt", "--kind", "with-result", "--canvas-url", server.url]);
     assert.equal(twice.code, 1);
     assert.match(twice.stderr, /one question per Hand Off of a note/);
     /* Any number of options is written; an empty list is no list. */
     writeFileSync(path.join(root, "none.txt"), "\n");
-    const none = await drain(root, ["--ids", "c8", "--ask-file", "ask.txt", "--options-file", "none.txt", "--canvas-url", server.url]);
+    const none = await drain(root, ["--ids", "c8", "--ask-file", "ask.txt", "--kind", "with-result", "--options-file", "none.txt", "--canvas-url", server.url]);
     assert.equal(none.code, 1);
     assert.match(none.stderr, /one option per line, one or more of them/);
     assert.equal(server.sent.length, 1, "nothing else was sent");
@@ -273,11 +273,11 @@ test("a note reopened and handed off again can be asked about once more; within 
   try {
     const root = project();
     writeFileSync(path.join(root, "ask.txt"), "Left or right?");
-    const again = await drain(root, ["--ids", "c15", "--ask-file", "ask.txt", "--canvas-url", server.url]);
+    const again = await drain(root, ["--ids", "c15", "--ask-file", "ask.txt", "--kind", "with-result", "--canvas-url", server.url]);
     assert.equal(again.code, 0, again.stderr);
-    assert.deepEqual(server.sent, [{ id: "c15", ask: "Left or right?" }]);
+    assert.deepEqual(server.sent, [{ id: "c15", ask: "Left or right?", kind: "with-result" }]);
     for (const id of ["c16", "c17"]) {
-      const twice = await drain(root, ["--ids", id, "--ask-file", "ask.txt", "--canvas-url", server.url]);
+      const twice = await drain(root, ["--ids", id, "--ask-file", "ask.txt", "--kind", "with-result", "--canvas-url", server.url]);
       assert.equal(twice.code, 1, id);
       assert.match(twice.stderr, /once already in this Hand Off: one question per Hand Off of a note/);
     }

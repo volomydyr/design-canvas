@@ -1,7 +1,8 @@
 /**
  * The explorer on a real page (`explore.mjs`), for what it must never get wrong about the pages it is given:
  *   - the overlays declared in design-canvas/dismiss.json (a first-visit welcome seeded away, a promotion clicked away) are never
- *     explored as the page's states, and the run says what it clicked;
+ *     explored as the page's states, and the run says what it clicked; without the file, the explorer finds them on every page
+ *     itself, dismisses them and records them there;
  *   - every address named in `--routes` is explored, two records of one page template included; the one-per-template rule is for
  *     the links it finds itself;
  *   - the tablet and the phone: with `--tablet` or `--phone`, or a canvas that declares `devices.tablet` or `devices.phone`, each
@@ -18,6 +19,8 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
+
+import { chromium } from "playwright";
 
 import { project } from "../dump-screens.mjs";
 import { cachedJobs, deviceFlag, devicePlan, devicePlans, DEVICE_VIEWPORTS, twinsOf } from "../explore-pages.mjs";
@@ -357,11 +360,24 @@ test("declared overlays are dismissed, never explored as states, and every named
   assert.equal(out.devices, undefined);
   assert.match(run.output, /dismissed from design-canvas\/dismiss\.json: "No Thanks" x\d+/);
 
-  /* The same app without the dismissals: the overlays are what the old explorer recorded. */
+  /* The same app without the dismissals: a plain load shows the overlays, and the explorer finds them on every page it looks at,
+     presses them closed itself and writes them to dismiss.json, so no state holds them (dismiss-notices.mjs). */
+  const browser = await chromium.launch();
+  try {
+    const shown = await browser.newPage();
+    await shown.goto(`${base}/tasks/7`);
+    await shown.getByText("Holiday offer", { exact: true }).waitFor({ timeout: 5000 });
+    assert.ok(await shown.getByText("Welcome aboard", { exact: true }).isVisible(), "the fixture's overlays do show without dismiss.json");
+  } finally {
+    await browser.close();
+  }
   const bare = workspace({ dismiss: false });
   const plain = await explore(bare, ["--routes", "/tasks/7", "--no-phone"]);
   assert.equal(plain.status, 0, plain.output);
-  assert.match(textOf(screensOf(generated(bare))), /Welcome aboard|Holiday offer/, "the fixture's overlays do show without dismiss.json");
+  assert.match(plain.output, /^notice: "Holiday offer.*pressed its "No Thanks" on every load/m, plain.output);
+  const clicks = JSON.parse(readFileSync(path.join(bare, "design-canvas", "dismiss.json"), "utf8"))["*"].filter((one) => one.click).map((one) => one.click);
+  assert.ok(clicks.includes("No Thanks"), `the explorer recorded the promotion's close: ${clicks.join(", ")}`);
+  assert.doesNotMatch(textOf(screensOf(generated(bare))), /Welcome aboard|Holiday offer/, "an overlay the explorer found itself became a state");
 });
 
 test("with --phone every page is explored at the phone's size too: phone screens, the phone-only menu, twins and the size", { skip: NO_SKILL_DEPS, timeout: 240_000 }, async () => {

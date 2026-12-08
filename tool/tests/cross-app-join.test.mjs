@@ -1,22 +1,21 @@
 /**
- * Tests for an exploration whose originals come from another app (`today.app`) joining that app's canvas of the page.
+ * Tests for an exploration whose originals come from another app (`today.app`) and that app's canvas of the same surface.
  *
  * The options are built here (a prototype); today's page is photographed on another app named in settings `apps`. When a project
- * on this machine serves that app (its settings `appUrl` is the address `apps` names) and one of its canvases declares today's page
- * as its own screen, the exploration goes on that canvas (SKILL.md, "Options built in another app"): its option frames are
- * declared there and this map names it in `verdictsFrom`. A map that would start a canvas here instead is refused by
- * `explore-map.mjs --check` and `snap.mjs --explore` before anything is written, naming that canvas, as an exploration of a page
- * of this project that has a canvas is (`joinProblems`, rule-checks.test.mjs). Projects are found through the machine's canvas
- * list (`canvas-ports.json`, CANVAS_PORTS_FILE here).
+ * on this machine serves that app (its settings `appUrl` is the address `apps` names) and one of its canvases declares today's
+ * surface as its own screen, the exploration still keeps its own canvas: one note names that canvas and says it is joined only
+ * on the reviewer's yes (`joinNotes`). Naming it in `verdictsFrom` without that yes is refused by `explore-map.mjs --check` and
+ * `snap.mjs --explore` (`joinProblems`). Projects are found through the machine's canvas list (`canvas-ports.json`,
+ * CANVAS_PORTS_FILE here).
  *
  *   node --test tool/tests/cross-app-join.test.mjs
  *
  * What these tests prove:
- *   - A `today.app` question whose page is a screen of a canvas of the project serving that app is refused, naming that canvas,
- *     its project and the `verdictsFrom` line, both by the function and by the two commands, with nothing written.
- *   - The same map passes once it names that canvas in `verdictsFrom`, or when its own canvas already exists here.
+ *   - A `today.app` question whose surface is a screen of a canvas of the project serving that app gets one note naming that
+ *     canvas and its project, and is never refused its own canvas.
+ *   - `verdictsFrom` naming that canvas is refused until the reviewer's yes is recorded, then passes.
  *   - A page that app's canvases do not declare as a screen of their own (another page, a before of an exploration, a frame of
- *     a third app), an app no listed project serves and an empty canvas list leave the map to make its own canvas.
+ *     a third app), an app no listed project serves and an empty canvas list get no note.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -26,7 +25,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { joinProblems } from "../explore-map.mjs";
+import { joinNotes, joinProblems, recordJoinApproved, recordJoinAsked } from "../explore-map.mjs";
 
 const TOOL = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const made = [];
@@ -90,35 +89,40 @@ const question = (id, today) => ({
   cases: [],
 });
 const mapOf = (slug, questions, extra = {}) => ({ canvas: slug, title: "Studio window", note: "n", questions, ...extra });
-const studio = { route: "/photo-studio", app: "original", expect: ["Tasks"] };
+const studio = { route: "/photo-studio?tab=models", app: "original", expect: ["Tasks"] };
 
-test("a question whose original is on a page another app's canvas shows is refused a canvas of its own, naming that canvas and verdictsFrom", async () => {
+test("a question whose original is a surface another app's canvas shows keeps its own canvas, with one note naming that canvas", async () => {
   const { host, canvasDir } = machine();
-  const problems = await joinProblems({ canvasDir, slug: "studio-window", map: mapOf("studio-window", [question("opening", studio)]) });
-  assert.equal(problems.length, 1, problems.join("\n"));
-  assert.match(problems[0], /^question opening: today's page \/photo-studio on the app "original" is already on the studio-workspace canvas of /);
-  assert.ok(problems[0].includes(host), "names the project that holds the canvas");
-  assert.match(problems[0], /declare the options on that canvas \(SKILL\.md, "Options built in another app"\)/);
-  assert.ok(problems[0].includes(`"verdictsFrom": { "project": "${host}", "canvas": "studio-workspace" }`), problems[0]);
+  const map = mapOf("studio-window", [question("opening", studio)]);
+  assert.deepEqual(await joinProblems({ canvasDir, slug: "studio-window", map }), []);
+  const notes = await joinNotes({ canvasDir, slug: "studio-window", map });
+  assert.equal(notes.length, 1, notes.join("\n"));
+  assert.match(notes[0], /^question opening: today's surface is also a screen of the studio-workspace canvas of /);
+  assert.ok(notes[0].includes(host), "names the project that holds the canvas");
+  assert.match(notes[0], /stays on its own canvas "studio-window"/);
+  assert.ok(notes[0].includes(`--ask-join studio-workspace --join-project ${host}`), notes[0]);
   /* An address that ends in data is the same page whatever the record. */
   const record = mapOf("studio-window", [question("record", { route: "/photo-studio/7a1c2d3e-4b5f-4a6b-8c7d-9e0f1a2b3c4d", app: "original" })]);
-  assert.deepEqual(await joinProblems({ canvasDir, slug: "studio-window", map: record }), [], "a page of its own (/photo-studio/<id>) is another page");
+  assert.deepEqual(await joinNotes({ canvasDir, slug: "studio-window", map: record }), [], "a page of its own (/photo-studio/<id>) is another page");
   /* The loopback address written another way is the same app. */
   const other = machine({ hostUrl: "http://127.0.0.1:3101/" });
-  assert.equal((await joinProblems({ canvasDir: other.canvasDir, slug: "studio-window", map: mapOf("studio-window", [question("opening", studio)]) })).length, 1);
+  assert.equal((await joinNotes({ canvasDir: other.canvasDir, slug: "studio-window", map })).length, 1);
 });
 
-test("the map passes once it names that canvas, or when its canvas here already exists", async () => {
+test("verdictsFrom naming that canvas is refused until the reviewer's yes, then passes", async () => {
   const { host, canvasDir } = machine();
   const joined = mapOf("studio-window", [question("opening", studio)], { verdictsFrom: { project: host, canvas: "studio-workspace" } });
+  assert.match((await joinProblems({ canvasDir, slug: "studio-window", map: joined })).join("\n"), /"verdictsFrom" puts these options on the studio-workspace canvas/);
+  assert.ok(recordJoinApproved({ canvasDir, canvas: "studio-workspace", from: "studio-window", project: host }).problem, "no yes before the question");
+  recordJoinAsked({ canvasDir, canvas: "studio-workspace", from: "studio-window", project: host, now: new Date(Date.now() - 1000) });
+  assert.ok(recordJoinApproved({ canvasDir, canvas: "studio-workspace", from: "studio-window", project: host }).ok);
   assert.deepEqual(await joinProblems({ canvasDir, slug: "studio-window", map: joined }), []);
-  /* A canvas of that name here already: not a new canvas, as for a page of this project. */
-  assert.deepEqual(await joinProblems({ canvasDir, slug: "home", map: mapOf("home", [question("opening", studio)]) }), []);
+  assert.deepEqual(await joinNotes({ canvasDir, slug: "studio-window", map: joined }), [], "no note once it is on that canvas");
 });
 
-test("a page the app's canvases do not show as their own, an app no listed project serves, and no canvas list make a canvas of their own", async () => {
+test("a page the app's canvases do not show as their own, an app no listed project serves, and no canvas list get no note", async () => {
   const { canvasDir, ports } = machine();
-  const own = (today) => joinProblems({ canvasDir, slug: "studio-window", map: mapOf("studio-window", [question("q", today)]) });
+  const own = (today) => joinNotes({ canvasDir, slug: "studio-window", map: mapOf("studio-window", [question("q", today)]) });
   assert.deepEqual(await own({ route: "/returns", app: "original" }), [], "a page no canvas there declares");
   assert.deepEqual(await own({ route: "/plans", app: "original" }), [], "a page shown there only as an exploration's before");
   assert.deepEqual(await own({ route: "/billing", app: "original" }), [], "a page shown there only as a frame of a third app");
@@ -129,19 +133,19 @@ test("a page the app's canvases do not show as their own, an app no listed proje
   rmSync(ports);
   assert.deepEqual(await own(studio), []);
   const empty = machine({ listed: false });
-  assert.deepEqual(await joinProblems({ canvasDir: empty.canvasDir, slug: "studio-window", map: mapOf("studio-window", [question("q", studio)]) }), []);
+  assert.deepEqual(await joinNotes({ canvasDir: empty.canvasDir, slug: "studio-window", map: mapOf("studio-window", [question("q", studio)]) }), []);
 });
 
-test("explore-map --check and snap --explore refuse the canvas of its own before anything is written", () => {
-  const { proto, ports } = machine();
-  write(proto, "design-canvas/project/explore/studio-window/map.json", JSON.stringify(mapOf("studio-window", [question("opening", studio)])));
+test("explore-map --check and snap --explore refuse verdictsFrom without the reviewer's yes, before anything is written", () => {
+  const { proto, host, ports } = machine();
+  write(proto, "design-canvas/project/explore/studio-window/map.json", JSON.stringify(mapOf("studio-window", [question("opening", studio)], { verdictsFrom: { project: host, canvas: "studio-workspace" } })));
   const env = { ...process.env, CANVAS_PORTS_FILE: ports };
   const check = spawnSync(process.execPath, [path.join(TOOL, "explore-map.mjs"), "--canvas", "studio-window", "--check", "--project", proto], { encoding: "utf8", env });
   assert.equal(check.status, 1);
-  assert.match(check.stderr, /question opening: today's page \/photo-studio on the app "original" is already on the studio-workspace canvas/);
+  assert.match(check.stderr, /"verdictsFrom" puts these options on the studio-workspace canvas/);
   const snap = spawnSync(process.execPath, [path.join(TOOL, "snap.mjs"), "--explore", "studio-window", "--project", proto], { encoding: "utf8", env });
   assert.equal(snap.status, 1);
-  assert.match(snap.stderr, /question opening: today's page \/photo-studio on the app "original" is already on the studio-workspace canvas/);
+  assert.match(snap.stderr, /"verdictsFrom" puts these options on the studio-workspace canvas/);
   assert.ok(!existsSync(path.join(proto, "design-canvas", "generated")), "nothing generated");
   assert.ok(!existsSync(path.join(proto, "design-canvas", "project", "canvases", "studio-window.ts")), "no canvas file written");
 });

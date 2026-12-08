@@ -42,7 +42,7 @@ const GIVEN = ["--start", START, "--ready", "css=.shutter", "--skip", "Delete,Si
 test("snap takes the explorer's narrowing flags through, each with its value, and nothing else", () => {
   assert.deepEqual(
     EXPLORER_FLAGS.map((one) => one.name),
-    ["start", "ready", "skip", "anchor", "depth", "presses", "per-page", "load-seconds"],
+    ["start", "ready", "skip", "press", "anchor", "depth", "presses", "per-page", "load-seconds"],
   );
   const argv = ["--canvas", "camera-workflows", "--routes", "/camera", "--no-tablet", "--no-phone", "--reuse", "--port", "3100", ...GIVEN];
   assert.deepEqual(explorerFlags(argv), { flags: GIVEN });
@@ -57,7 +57,7 @@ test("one list: every flag snap passes is one the explorer reads, and the device
   const browser = read("explore.mjs");
   const device = read("explore-device.mjs");
   for (const one of EXPLORER_FLAGS) {
-    assert.ok(parsed(browser, one.name), `explore.mjs reads --${one.name}`);
+    if (one.browser !== false) assert.ok(parsed(browser, one.name), `explore.mjs reads --${one.name}`);
     assert.equal(parsed(device, one.name), one.device, `explore-device.mjs ${one.device ? "reads" : "does not read"} --${one.name}`);
   }
 });

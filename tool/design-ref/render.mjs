@@ -217,7 +217,8 @@ export async function settle(page) {
  */
 export async function readStyles(page, client, options = {}) {
   const elements = await page.evaluate(({ known, marks }) => {
-    const root = document.querySelector("#root > div");
+    /* The canvas's root; a page of the canvas server without one (the Open progress page) is read from its body. */
+    const root = document.querySelector("#root > div") ?? document.body;
     /* The tooltips and a picture opened large are drawn on the body, outside the canvas's root, and are read with it. */
     const roots = [root, ...document.querySelectorAll("body > [role='tooltip'], body > [data-canvas-evidence-large]")].filter(Boolean);
     const own = (el) =>
@@ -381,14 +382,19 @@ export async function render({ port, out, name = "e5c39c8", only, start, styles,
         colorScheme: "light",
         reducedMotion: "no-preference",
       });
-      const page = await context.newPage();
+      let page = await context.newPage();
       const errors = [];
       page.on("pageerror", (error) => errors.push(String(error)));
       await server.reset(page);
       await page.goto(server.url);
       await page.waitForSelector("[data-canvas-toolbar]");
       await settle(page);
-      await state.act(page, () => settle(page));
+      /* A state may end on another tab of the same browser (Open's new tab): its act returns that page, which is the one drawn. */
+      const opened = await state.act(page, () => settle(page));
+      if (opened?.view) {
+        page = opened.view;
+        page.on("pageerror", (error) => errors.push(String(error)));
+      }
       /* Parked at the window's edge, unless the state is about where the pointer rests (`pointer: "kept"`: a hover). */
       if (state.pointer !== "kept") await page.mouse.move(viewport.w - 4, Math.round(viewport.h / 2));
       await settle(page);
@@ -425,7 +431,9 @@ export async function render({ port, out, name = "e5c39c8", only, start, styles,
         if (Object.values(elements).every((one) => !one.text || one.drawnIn)) break;
         await settle(page);
       }
-      result.states[state.name] = { label: state.label, viewport, elements };
+      /* What a state measures of its own drawing, for the design test's rules on it (`FACT_RULES` in compare.mjs). */
+      const facts = state.facts ? await state.facts(page) : undefined;
+      result.states[state.name] = { label: state.label, viewport, elements, ...(facts ? { facts } : {}) };
       await context.close();
       console.log(`${state.name}: ${Object.keys(result.states[state.name].elements).length} elements`);
     }

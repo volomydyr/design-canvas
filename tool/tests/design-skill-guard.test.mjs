@@ -10,6 +10,8 @@
  *     other app files are all held, by an edit tool and by a shell command that writes them.
  *   - With references kept, a builder that called the skill is refused until it opened one of its own direction's pictures.
  *   - Without Impeccable the frontend-design skill is asked for; with neither nothing is refused and one note is given once.
+ *   - A builder's direction that passed its look stays open until the round is handed to the reviewer (`--seen` or the round's
+ *     ready link), then refuses its files until a new go or the next pages; a hand-over before the pass does not close it.
  *   - Files outside the explorations, and the canvas folder's other files, are never held.
  *   - Through the real hook: the refusal reaches Claude Code as a deny, and the call after the Skill call passes.
  */
@@ -21,7 +23,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { builderDirection, designSkill, designSkillVerdict, filesRead, lookPassed, ownTranscript, recordLookPass, shellWrites, skillsCalled, unreadableChecks } from "../design-skill-guard.mjs";
+import { builderDirection, designSkill, designSkillVerdict, filesRead, lookLocked, lookPassed, ownTranscript, recordHandOver, recordLookPass, shellWrites, skillsCalled, unreadableChecks } from "../design-skill-guard.mjs";
 
 const TOOL = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const made = [];
@@ -129,6 +131,8 @@ test("without Impeccable the frontend-design skill is asked for; with neither, o
 test("the transcript readers and the shell's written files", () => {
   assert.deepEqual([...skillsCalled(`${call("Skill", { skill: "impeccable" })}\n${call("Skill", { skill: "frontend-design:frontend-design" })}`)].sort(), ["frontend-design", "impeccable"]);
   assert.equal(skillsCalled(`${call("Bash", { command: "echo impeccable" })}`).size, 0, "a word in a command is no call");
+  assert.ok(skillsCalled(call("Read", { file_path: "/p/.claude/skills/impeccable/SKILL.md" })).has("impeccable"), "a skill installed mid-session loads by reading its SKILL.md");
+  assert.equal(skillsCalled(call("Read", { file_path: "/p/.claude/skills/impeccable/reference/craft.md" })).size, 0, "another file of the skill is no load");
   assert.deepEqual(filesRead(call("Read", { file_path: "/p/a b.jpg" })), ["/p/a b.jpg"]);
   assert.equal(ownTranscript({ transcript_path: "/t/s1.jsonl", session_id: "s1" }), "/t/s1.jsonl");
   assert.equal(ownTranscript({ transcript_path: "/t/s1.jsonl", session_id: "s1", agent_id: "a7" }), "/t/s1/subagents/agent-a7.jsonl");
@@ -157,24 +161,58 @@ test("through the real hook: refused before the builder's own call, passed after
   assert.ok(!/"deny"/.test(passed), passed);
 });
 
-test("a builder's work ends at its direction's first LOOK PASS for this round; a new go opens it again", () => {
+test("a direction that passed its look stays open until the round is handed over; then its builder is refused until a new go", () => {
   const one = project({ go: true });
   const prompt = JSON.stringify({ type: "user", message: { role: "user", content: "You build direction 1-ledger: run node explore-map.mjs --canvas main --brief 1-ledger and follow it." } });
   writeFileSync(one.sub("b1"), `${prompt}\n${call("Skill", { skill: "impeccable" })}\n`);
   assert.equal(builderDirection(`${prompt}`), "1-ledger");
   assert.equal(verdict(one, "src/looks/ledger.css", "b1"), null, "before its pass the builder writes freely");
-  recordLookPass({ canvasDir: one.canvasDir, slug: "main", id: "1-ledger" });
+  recordLookPass({ canvasDir: one.canvasDir, slug: "main", id: "1-ledger", at: "2026-11-25T10:10:00.000Z" });
   assert.equal(lookPassed(one.canvasDir, "main", "1-ledger"), true);
+  /* Passed, not yet handed over: a fix found before the round is still welcome, and its look runs again. */
+  assert.equal(lookLocked(one.canvasDir, "main", "1-ledger"), false);
   for (const file of ["src/looks/ledger.css", "design-canvas/project/explore/main/budget/1-ledger.js", "src/components/Row.tsx"])
-    assert.match(verdict(one, file, "b1")?.refuse ?? "", /the direction 1-ledger passed its look for this round, so its work is done: report back now/, file);
+    assert.equal(verdict(one, file, "b1"), null, `before the hand-over: ${file}`);
+  /* The round is handed to the reviewer: the direction's work is done. */
+  recordHandOver({ canvasDir: one.canvasDir, slug: "main", at: "2026-11-25T10:20:00.000Z" });
+  assert.equal(lookLocked(one.canvasDir, "main", "1-ledger"), true);
+  for (const file of ["src/looks/ledger.css", "design-canvas/project/explore/main/budget/1-ledger.js", "src/components/Row.tsx"])
+    assert.match(verdict(one, file, "b1")?.refuse ?? "", /the direction 1-ledger passed its look and this round is with the reviewer, so its work is done: report back now/, file);
   /* Another builder's direction is not closed by it, and the designer is never held. */
   const other = JSON.stringify({ type: "user", message: { role: "user", content: "You build direction 2-cards: run node explore-map.mjs --canvas main --brief 2-cards and follow it." } });
   writeFileSync(one.sub("b2"), `${other}\n${call("Skill", { skill: "impeccable" })}\n`);
   assert.equal(verdict(one, "src/looks/cards.css", "b2"), null);
   writeFileSync(one.main, `${call("Skill", { skill: "impeccable" })}\n`);
   assert.equal(verdict(one, "src/looks/ledger.css"), null, "the designer is not held by a builder's pass");
-  /* The next round's go opens the direction again. */
+  /* The next round's go, from the reviewer's notes, opens the direction again. */
   write(one.root, "design-canvas/rounds/explore-main.go.json", JSON.stringify({ go: { at: "2026-11-25T12:00:00.000Z" } }));
   assert.equal(lookPassed(one.canvasDir, "main", "1-ledger"), false);
   assert.equal(verdict(one, "src/looks/ledger.css", "b1"), null);
+});
+
+test("the round's ready link counts as the hand-over; a hand-over before the pass, or the next pages, leave the direction open", () => {
+  const one = project({ go: true });
+  const prompt = JSON.stringify({ type: "user", message: { role: "user", content: "You build direction 1-ledger: run node explore-map.mjs --canvas main --brief 1-ledger and follow it." } });
+  writeFileSync(one.sub("b1"), `${prompt}\n${call("Skill", { skill: "impeccable" })}\n`);
+  /* Part 1 was handed over before this pass (the next pages under the same go): the new pass is not closed by it. */
+  write(one.root, "design-canvas/rounds/main/round-link.json", JSON.stringify({ at: "2026-11-25T10:20:00.000Z", hash: "q" }));
+  recordLookPass({ canvasDir: one.canvasDir, slug: "main", id: "1-ledger", at: "2026-11-25T10:30:00.000Z" });
+  assert.equal(verdict(one, "src/looks/ledger.css", "b1"), null, "handed over before this pass");
+  /* The round ready for review writes its link: handed over after the pass. */
+  write(one.root, "design-canvas/rounds/main/round-link.json", JSON.stringify({ at: "2026-11-25T10:40:00.000Z", hash: "q" }));
+  assert.match(verdict(one, "src/looks/ledger.css", "b1")?.refuse ?? "", /this round is with the reviewer/);
+  /* --next-pages clears the passes: the new pages are new work. */
+  write(one.root, "design-canvas/rounds/explore-main.passed.json", "{}\n");
+  assert.equal(lookLocked(one.canvasDir, "main", "1-ledger"), false);
+  assert.equal(verdict(one, "src/looks/ledger.css", "b1"), null);
+});
+
+test("a round ready for review (--seen) records the hand-over; a round not passed records none", async () => {
+  const { acceptSeen } = await import("../explore-map.mjs");
+  const one = project({ go: true });
+  recordLookPass({ canvasDir: one.canvasDir, slug: "main", id: "1-ledger", at: "2026-11-25T10:10:00.000Z" });
+  acceptSeen({ canvasDir: one.canvasDir, slug: "main", state: { passed: false, options: [] } });
+  assert.equal(lookLocked(one.canvasDir, "main", "1-ledger"), false, "a failed round is not handed over");
+  acceptSeen({ canvasDir: one.canvasDir, slug: "main", state: { passed: true, options: [] } });
+  assert.equal(lookLocked(one.canvasDir, "main", "1-ledger"), true);
 });

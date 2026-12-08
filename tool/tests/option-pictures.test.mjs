@@ -140,7 +140,7 @@ test("pictures on a question and its options: the flags, the box, the big view, 
         await settle(page);
         const id = await handedOffNote(page, base, out);
         const f = pictureFiles(files);
-        const ask = ["--ids", id, "--ask-file", f.ask, "--options-file", f.options];
+        const ask = ["--ids", id, "--ask-file", f.ask, "--options-file", f.options, "--kind", "waits", "--blocks", "Which way the header goes"];
 
         /* Refused with the reason, nothing left waiting. */
         const stray = await drain(out, base, [...ask, "--option-picture", `4:${f.bar}`]);

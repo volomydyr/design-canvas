@@ -5,14 +5,14 @@
  * never sees it. The browser tests run when CANVAS_TEST_PROJECT names a project with playwright.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { createOpenProgress, OPEN_PROGRESS_PATH, PROGRESS_COOKIE, progressAsked, stepWords, WORDS } from "../server/open-progress.mjs";
+import { createOpenProgress, OPEN_PROGRESS_PATH, PRESS_COOKIE, PROGRESS_COOKIE, progressAsked, stepWords, withoutPressMark, WORDS } from "../server/open-progress.mjs";
 import { openPage } from "../server/simulator.mjs";
 import { startSlowApp } from "./fixtures/open-progress/slow-app.mjs";
 import { NO_SKILL_DEPS } from "./skill-tools.mjs";
@@ -30,6 +30,30 @@ test("only a person's press from the canvas gets the progress page: a tool's vis
   assert.equal(asked({ ...PRESS, "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" }), false, "a script's request");
   assert.equal(asked({ "sec-fetch-mode": "navigate", "sec-fetch-site": "same-origin" }), false, "no destination or press said");
   assert.equal(asked(PRESS, "POST"), false);
+});
+
+test("a browser that sends no Sec-Fetch-User (Safari) is told a press by the Open button's mark, for that frame only, and the app never sees the mark", async () => {
+  const NO_USER = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "sec-fetch-site": "same-origin" };
+  const at = (frame = "c~f") => `http://localhost:4100/a?design-canvas-open=${encodeURIComponent(frame)}`;
+  const asked = (headers, url = at()) => progressAsked(new Request(url, { headers }));
+  assert.equal(asked(NO_USER), false, "no press said");
+  assert.equal(asked({ ...NO_USER, cookie: `a=1; ${PRESS_COOKIE}=${encodeURIComponent("c~f")}` }), true, "the button's mark for this frame");
+  assert.equal(asked({ ...NO_USER, cookie: `${PRESS_COOKIE}=${encodeURIComponent("c~g")}` }), false, "a mark for another frame");
+  assert.equal(asked({ ...NO_USER, "sec-fetch-site": "none", cookie: `${PRESS_COOKIE}=${encodeURIComponent("c~f")}` }), false, "a typed address, mark or not");
+  assert.equal(asked({ ...NO_USER, "sec-fetch-site": "cross-site", cookie: `${PRESS_COOKIE}=${encodeURIComponent("c~f")}` }), false, "another site's link");
+  assert.equal(asked({ ...NO_USER, cookie: `${PRESS_COOKIE}=c~f` }, "http://localhost:4100/a"), false, "an address that opens no frame");
+  /* The mark goes no further than the canvas server. */
+  const kept = withoutPressMark(new Request(at(), { headers: { cookie: `a=1; ${PRESS_COOKIE}=c%7Ef; b=2` } }));
+  assert.equal(kept.headers.get("cookie"), "a=1; b=2");
+  assert.equal(withoutPressMark(new Request(at(), { headers: { cookie: `${PRESS_COOKIE}=c%7Ef` } })).headers.get("cookie"), null);
+  const posted = withoutPressMark(new Request("http://localhost:4100/api", { method: "POST", body: "x", headers: { cookie: `${PRESS_COOKIE}=c%7Ef` } }));
+  assert.equal(await posted.text(), "x");
+  /* One press, one progress page: its answer takes the mark back. */
+  const page = createOpenProgress().begin(new Request(at(), { headers: { ...NO_USER, cookie: `${PRESS_COOKIE}=c%7Ef` } }), { label: "F", work: () => new Promise(() => {}) });
+  assert.ok(page.headers.getSetCookie().includes(`${PRESS_COOKIE}=; Path=/; Max-Age=0; SameSite=Strict`));
+  /* The viewer leaves the mark under the same name. */
+  const viewer = readFileSync(path.join(HERE, "..", "..", "core", "types.ts"), "utf8");
+  assert.equal(/export const PRESS_COOKIE = "([^"]+)"/.exec(viewer)?.[1], PRESS_COOKIE);
 });
 
 test("each step reads as what is being done, with the control's own label, and never a selector", () => {
@@ -93,7 +117,7 @@ test("the store: the press answers at once, the poll follows the work, the page 
 /* ------------------------------------------------------------------ through the canvas server */
 
 /** A throwaway project whose canvas holds the fixture app's frames; resolves to `{ root, canvas, base, close }`. */
-async function canvasFor(appUrl, { storageState = false } = {}) {
+async function canvasFor(appUrl, { storageState = false, pictures = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "open-progress-"));
   const canvasDir = path.join(root, "design-canvas");
   mkdirSync(path.join(canvasDir, "project"), { recursive: true });
@@ -103,8 +127,18 @@ async function canvasFor(appUrl, { storageState = false } = {}) {
     { id: "gone", label: "Missing Control", route: "/wizard", steps: [{ click: "Unpack", seconds: 1 }] },
     { id: "locked", label: "Locked Page", route: "/locked" },
   ];
-  writeFileSync(path.join(canvasDir, "project", "flows.ts"), `export const CANVASES = { bag: { title: "Bag", note: "n", viewport: { w: 1280, h: 800 }, flows: [{ id: "a", title: "A", screens: ${JSON.stringify(screens)}, edges: [] }] } };\n`);
+  writeFileSync(path.join(canvasDir, "project", "flows.ts"), `export const CANVASES = { bag: { title: "Bag", note: "n", frameScale: 0.5, viewport: { w: 1440, h: 900 }, flows: [{ id: "a", title: "A", screens: ${JSON.stringify(screens)}, edges: [] }] } };\n`);
   if (storageState) writeFileSync(path.join(canvasDir, "session.json"), JSON.stringify({ cookies: [], origins: [] }));
+  /* With pictures the canvas is one the reviewer's page shows, so its own Open buttons can be pressed. */
+  if (pictures) {
+    const sample = path.join(HERE, "fixtures", "design-sample-current", "design-canvas", "shots", "sample", "welcome.webp");
+    mkdirSync(path.join(canvasDir, "shots", "bag"), { recursive: true });
+    const shots = screens.map((one) => {
+      copyFileSync(sample, path.join(canvasDir, "shots", "bag", `${one.id}.webp`));
+      return { screenId: one.id, url: `${appUrl}${one.route}`, file: `design-canvas/shots/bag/${one.id}.webp`, w: 1440, h: 900, bytes: 8628, capturedAt: "2026-09-23T12:00:00.000Z", claims: [{ claim: "the page drew", met: true }], stable: true, tries: 1, hash: "083602407b97a8ae" };
+    });
+    writeFileSync(path.join(canvasDir, "shots", "bag", "manifest.json"), JSON.stringify({ contract: "design-canvas/shots@1", capturedAt: "2026-09-23T12:00:00.000Z", viewport: { w: 1440, h: 900 }, shots }));
+  }
   writeFileSync(path.join(canvasDir, "settings.json"), JSON.stringify({ appUrl, ...(storageState ? { storageState: "design-canvas/session.json" } : {}) }));
   const { canvasApp, listenAnyPort } = await import(pathToFileURL(path.join(HERE, "..", "server", "app.mjs")).href);
   const canvas = await canvasApp({ projectRoot: root });
@@ -323,6 +357,42 @@ test("in a browser: a tool's visit to an Open address (the check's proof) gets t
     assert.equal(now.cardOnPage, false);
     assert.equal(documents.length, 1, "one page load: the app's");
     assert.match(now.text, /All packed/);
+  } finally {
+    await browser.close();
+    await lab.close();
+    await app.close();
+  }
+});
+
+const webkit = (() => {
+  try {
+    return project ? createRequire(path.join(project, "package.json"))("playwright").webkit : null;
+  } catch {
+    return null;
+  }
+})();
+
+test("in Safari's engine, which sends no Sec-Fetch-User: the canvas's own Open button still gets the progress page in a new tab, then the app's page", inBrowser, async (t) => {
+  const browser = await webkit?.launch().catch(() => null);
+  if (!browser) return t.skip("no WebKit for Playwright in the test project");
+  const app = await startSlowApp({ delayMs: 2000 });
+  const lab = await canvasFor(app.url, { pictures: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    const canvasPage = await context.newPage();
+    await canvasPage.goto(`${lab.base}/design-canvas/bag`);
+    const button = canvasPage.locator('[data-canvas-open][href*="bag~packed"]');
+    await button.waitFor({ timeout: 20_000 });
+    const opened = context.waitForEvent("page");
+    await button.click();
+    const page = await opened;
+    await page.waitForSelector("#title", { timeout: 5000 });
+    assert.equal(await page.textContent("#title"), "Opening Bag Packed");
+    for (let tries = 0; tries < 600 && !((await watch(page))?.handedOver && !(await watch(page))?.cardOnPage); tries += 1) await new Promise((done) => setTimeout(done, 50));
+    assert.match((await watch(page)).text, /All packed/);
+    assert.equal(app.seen.filter((one) => one.url.startsWith("/wizard")).length, 1, "the app was asked for the page once");
+    assert.ok(app.seen.every((one) => !/design-canvas-press/.test(one.headers.cookie ?? "")), "the press's mark never reaches the app");
+    await context.close();
   } finally {
     await browser.close();
     await lab.close();

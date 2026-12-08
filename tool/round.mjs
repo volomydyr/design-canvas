@@ -121,7 +121,7 @@ import { handoffFiles, readMarker } from "./wait-handoff.mjs";
 import { captureBegan, JOIN_EXIT, readAgent, reportRun } from "./agent-status.mjs";
 import { lateCheckpoint } from "./late-join.mjs";
 import { passRound } from "./passed-state.mjs";
-import { batchHoldLine, currentBatch, waitingLine } from "./questions.mjs";
+import { currentBatch, roundHoldLine, waitingLine } from "./questions.mjs";
 import { projectFrom, TOOL_DIR, toolCommand, withProject } from "./project-root.mjs";
 
 /* The project this run works on (`--project`, else the git top of the working directory) and its canvas folder. */
@@ -179,9 +179,9 @@ const canvasSlug = argOf("canvas") ?? "main";
 if (!/^[a-z0-9][a-z0-9-]*$/.test(canvasSlug) || canvasSlug.includes("--"))
   die("round", `refusing --canvas "${canvasSlug}": a canvas slug is lowercase letters, digits and single dashes only`);
 if (has("no-check")) die("round", "refusing --no-check: every round ends with the automatic check, Open on every frame it photographed included");
-/* One batch of work and one batch to approve: no round runs while this work's questions wait for answers (questions.mjs). */
+/* A question that changes the result stops the round before anything is captured, until it is answered (questions.mjs). */
 {
-  const hold = batchHoldLine(currentBatch(CANVAS_DIR, canvasSlug, readAgent(CANVAS_DIR, canvasSlug)?.startedAt ?? null), canvasSlug);
+  const hold = roundHoldLine(CANVAS_DIR, canvasSlug);
   if (hold) die("round", hold);
 }
 const only = list(argOf("only"));
@@ -666,7 +666,7 @@ if (drain.length > 0) {
     look = await splitForLook({ root: ROOT, canvasDir: CANVAS_DIR, slug: canvasSlug, ids: drain, shownOn: parseShownOn(argOf("shown-on")) });
     if (look.waiting.length > 0) say(`${look.waiting.join(", ")} wait for a look at their new pictures: the last line says what to open and how to mark them`);
     if (look.now.length > 0) {
-      const code = await phase("drain", () => node("drain.mjs", ["--canvas", canvasSlug, "--canvas-url", canvasBase, "--ids", look.now.join(","), ...(look.shownNow ? ["--shown-on", look.shownNow] : [])]));
+      const code = await phase("drain", () => node("drain.mjs", ["--canvas", canvasSlug, "--canvas-url", canvasBase, "--in-round", "--ids", look.now.join(","), ...(look.shownNow ? ["--shown-on", look.shownNow] : [])]));
       if (code !== 0) stop("drain", code);
     }
   }

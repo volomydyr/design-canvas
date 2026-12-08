@@ -7,10 +7,11 @@ While editing:
 - Every option is a screen a person could ship: the product's numbers, actions and logic unchanged, built from the
   platform's standard controls (on iOS: lists, cards, sheets, segmented controls, a tab bar), never a diagram or poster.
 - Build what the plan says (`--plan <question>/<n>`), one direction at a time: the reference's structure first (the page's
-  `pattern`: navigation, what leads, grouping, where actions sit), then its look; its colors over today's structure fail.
-  Then `explore-look.mjs --canvas <slug> --direction <id>`: open every picture, compare each built screen with its beside
-  picture screen by screen, structure then look, fix, and run again until `LOOK PASS`. A helper building a direction is
-  started with the text of `explore-map.mjs --canvas <slug> --brief <direction>`; `--go` wrote the option files.
+  `pattern`), then its look, with the pictures it shows (illustrations, 3D objects, textures) from the plan's picture
+  source, never plain cards in their place; its colors over today's structure fail. Then `explore-look.mjs --canvas <slug>
+  --direction <id>`: open every picture, compare each built screen with its beside picture (structure, look, pictures), fix,
+  run again until `LOOK PASS`. A helper building a direction gets the text of `--brief <direction>`; `--go` wrote the files (in parts, `--next-pages` writes each later part's): on React, starters to design inside, every save checked at once (`option-lint.mjs --fast`), the look run once all pages are designed.
+  Move anything; a control the map's `today.steps` press keeps its words or its test id. A fix before the hand-over is welcome: run the look again.
 - Export `option` (`label`, `note`) and `states`, one per state the map names (no other); it changes only the part
   redesigned, inside the real screen and data; at a `slot` it takes the slot's props.
 - Build from the product's own parts: `components.mjs find "<what>"` before writing UI. A raw button, input, select,
@@ -26,8 +27,7 @@ While editing:
   is the same. A restructure keeps the product's look: a typeface or a color the product does not have is refused.
 - A whole-screen option mostly today's or another option's, a part that changes almost nothing, words in the color behind
   them, a word broken mid-word: each is refused with the option's file and the part. Give the content another structure.
-- An option that is a whole page says `export const page = "<the address it stands for>"` and draws only its content. A
-  name and its import change in one edit; never end an Edit's old or new text on a space.
+- An option that is a whole page says `export const page = "<the address it stands for>"` and draws only its content. A name and its import change in one edit; never end an Edit's old or new text on a space.
 
 Right after:
 - `option-lint.mjs --canvas <slug>` checks the option files; then build the round with `snap.mjs --explore <slug>`. The

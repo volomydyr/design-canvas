@@ -448,6 +448,48 @@ async function endChild(child, graceMs = 1000) {
 }
 
 /**
+ * How a browser this process launched ended, once it closed under the run: `{ signal, code, stopping }`. Its process gets up to
+ * `waitMs` to report its end (the pipe to it closes a moment before). `stopping` is true when this run is being stopped (a signal
+ * reached it, or the tool that started it is gone, whose watchdog closes the browser on purpose): such a browser is not opened again.
+ */
+export async function browserEnd(browser, { waitMs = 1500, env = process.env, alive = pidAlive } = {}) {
+  const child = childOf.get(browser);
+  if (child && child.exitCode === null && child.signalCode === null)
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, waitMs);
+      child.once("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  const owners = ownersOf(env).filter((pid) => pid !== process.pid);
+  return { signal: child?.signalCode ?? null, code: child?.exitCode ?? null, stopping: shuttingDown || owners.some((pid) => !alive(pid)) };
+}
+
+/**
+ * Why a browser closed under a run, as a clause of one line: how its process ended (`browserEnd`), and, when it was killed and memory
+ * was short, that this Mac most likely ended it for memory. `memory` is what `checkAppHealth` (app-health.mjs) measured right after,
+ * or null: a machine under memory pressure, swapping past its limit, or a server over its limit counts as short.
+ */
+export function lostBrowserCause(end, memory = null) {
+  const gb = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  const facts = [];
+  const machine = memory?.machine;
+  if (machine?.level === "warning" || machine?.level === "critical") facts.push(`this Mac was under ${machine.level} memory pressure`);
+  if (machine?.swapIn != null && memory?.limits?.swapIn != null && machine.swapIn >= memory.limits.swapIn) facts.push(`swapping in ${Math.round(machine.swapIn / 1024 ** 2)} MB/s`);
+  if (memory?.server?.bytes !== undefined && memory?.server?.kept) facts.push(`the server at :${memory.server.port} held ${gb(memory.server.bytes)}`);
+  const killed = end?.signal === "SIGKILL";
+  if (killed && facts.length > 0) return `its process was killed (SIGKILL) while ${facts.join(", ")}: most likely this Mac ended it for memory`;
+  if (killed) return "its process was killed (SIGKILL) from outside the run, as this Mac does to free memory, though memory looked normal right after";
+  if (end?.signal) return `its process crashed (${end.signal})${facts.length > 0 ? ` while ${facts.join(", ")}` : ""}`;
+  if (end?.code !== null && end?.code !== undefined) return `its process exited with code ${end.code}${facts.length > 0 ? ` while ${facts.join(", ")}` : ""}`;
+  return `it closed without its process saying why${facts.length > 0 ? `, while ${facts.join(", ")}` : ""}`;
+}
+
+/** Did this error come from a browser, context or page that closed under the call (Playwright's own words)? */
+export const closedUnder = (error) => /Target page, context or browser has been closed|Browser has been closed|browser has disconnected|Target closed|Connection closed/i.test(String(error?.message ?? error));
+
+/**
  * A browser for the length of one function, and never longer: closed in a `finally`, whatever the function does. `timeoutMs` is a
  * ceiling for a short job nobody watches (a contact sheet): past it the function is abandoned, the browser is closed and killed,
  * and the caller gets an error naming the ceiling.

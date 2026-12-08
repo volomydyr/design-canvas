@@ -1,7 +1,7 @@
 import { expect, mock, test, type Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { pickRow, rowText, type CanvasView } from './model'
+import { readyWords } from './model'
 
 /*
  * A project on a disk held in memory, and a stand-in for the skill's waiter that keeps its rules: a press is taken by
@@ -25,12 +25,12 @@ type World = {
   press: (slug: string) => void
   /** The session's own folder. */
   cwd: string
-  /** The addresses Open sent to the browser. */
-  opened: string[]
+  /** Whether the terminal window has the focus, as the engine says it (`focus` under `engine`). */
+  focus: 'focused' | 'blurred' | 'unknown'
 }
 
 function world(on: On, clock: { now: () => number }): World {
-  const w: World = { files: new Map(), spawned: [], killed: [], submitted: [], notified: [], stolen: false, press: () => undefined, cwd: ROOT, opened: [] }
+  const w: World = { files: new Map(), spawned: [], killed: [], submitted: [], notified: [], stolen: false, press: () => undefined, cwd: ROOT, focus: 'unknown' }
   const presses: Array<() => void> = []
   const children = new Map<string, () => void>()
   let nextPid = 7000
@@ -49,6 +49,11 @@ function world(on: On, clock: { now: () => number }): World {
     return { value: { isSent: true as const, channel: 'terminal_bell' as const } }
   })
   on('http.fetch', () => ({ deny: 'no server in a test' }))
+  on('state.get', ($, e, next) =>
+    (e as { plugin: string; key: string }).plugin === 'engine' && (e as { plugin: string; key: string }).key === 'focus'
+      ? ({ value: { value: w.focus, version: 1 } } as never)
+      : next(e),
+  )
   on('prompt.submit', (_, e) => {
     w.submitted.push(e.text)
     return { text: e.text }
@@ -85,9 +90,6 @@ function world(on: On, clock: { now: () => number }): World {
       children.get(args[0]!)?.()
     }
     if (command === 'rm') for (const path of args.filter(one => !one.startsWith('-'))) w.files.delete(path)
-    if (command === 'open') w.opened.push(args[0]!)
-    if (command === 'node' && args[0]?.endsWith('/tool/serve.mjs'))
-      return { value: { exitCode: 0, stdout: 'http://localhost:4102/design-canvas\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('process.spawn', async function* (_, e) {
@@ -148,27 +150,34 @@ const BAND = {
   props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 100, scroll: { offset: 0, bodyRows: 10 }, view: {} },
 } as const
 
-async function rowOn($: Engine, surface: 'terminal' | 'desktop') {
+/** Whether the mod draws anything above the prompt on a surface: words, a progress bar or a button. */
+async function drawn($: Engine, surface: 'terminal' | 'desktop') {
   const ui = await $.ui.mount({ ...BAND, surface })
-  const words = (await ui.find({ type: 'Text', text: /canvas|Claude|ready/ }))?.text ?? null
-  const progress = await ui.find({ type: 'Progress' })
-  const open = await ui.find({ type: 'Button', key: 'open' })
+  const found = [await ui.find({ type: 'Text' }), await ui.find({ type: 'Progress' }), await ui.find({ type: 'Button' })].some(Boolean)
   await ui.unmount()
-  return { words, progress: progress?.props ?? null, open: open !== undefined && open !== null }
+  return found
 }
 
 const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true } as never)
+const agentAt = (w: World, slug: string, record: unknown, at: number) =>
+  w.files.set(`${ROOT}/design-canvas/rounds/${slug}/agent.json`, { text: JSON.stringify(record), mtimeMs: at })
 
-test('open notes: the row counts them as the canvas does, waiting to be sent apart from sent, with Open', async ($, on) => {
+test('nothing is drawn above the prompt: open notes, a round in progress and a finished round draw no row on any surface', async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
-  world(on, clock)
+  const w = world(on, clock)
+  w.files.set(`${ROOT}/design-canvas/rounds/_passed/checkout/index.json`, { text: '{"files":{}}', mtimeMs: T0 })
   await start($)
   await clock.advance(1000)
-  for (const surface of ['terminal', 'desktop'] as const) {
-    const row = await rowOn($, surface)
-    expect(row.words).toBe('Checkout canvas · 1 comment waiting · 2 sent, not done yet')
-    expect(row.open).toBe(true)
-  }
+  /* Open notes, waiting and sent. */
+  for (const surface of ['terminal', 'desktop'] as const) expect(await drawn($, surface)).toBe(false)
+  /* A round in progress, with its counts. */
+  agentAt(w, 'checkout', { startedAt: new Date(T0 - 71_000).toISOString(), finishedAt: null, step: { text: 'Updating your comments', done: 1, total: 3 }, session: { pid: Number(PID), start: 'x' } }, clock.now())
+  await clock.advance(1000)
+  for (const surface of ['terminal', 'desktop'] as const) expect(await drawn($, surface)).toBe(false)
+  /* The round ends ready. */
+  agentAt(w, 'checkout', { startedAt: new Date(T0 - 71_000).toISOString(), finishedAt: new Date(T0 + 2000).toISOString(), step: null, session: { pid: Number(PID), start: 'x' } }, clock.now())
+  await clock.advance(2000)
+  for (const surface of ['terminal', 'desktop'] as const) expect(await drawn($, surface)).toBe(false)
 })
 
 test('the session keeps the listening record the canvas reads, under its own pid', async ($, on) => {
@@ -195,9 +204,8 @@ test('a waiter is kept ready while the chat is idle; a Hand Off is taken once an
   w.press('checkout')
   await clock.advance(1000)
   expect(w.submitted).toEqual(["Work the checkout canvas's comments."])
-  const row = await rowOn($, 'terminal')
-  expect(row.words).toBe('Claude is working on 3 comments from Checkout')
-  expect(row.open).toBe(true)
+  /* The press starts the turn by itself, with nothing drawn above the prompt before or after it. */
+  for (const surface of ['terminal', 'desktop'] as const) expect(await drawn($, surface)).toBe(false)
   for (let i = 0; i < 5; i += 1) await clock.advance(1000)
   expect(w.submitted.length).toBe(1)
 })
@@ -237,98 +245,92 @@ test('a press while a turn runs waits for the turn to end, then is taken', async
   expect(w.submitted.length).toBe(1)
 })
 
-test('a run in progress shows its counts and clock; its end shows the round ready and notifies', async ($, on) => {
+test('a round that ends while the person is away from the terminal raises a notification, once', async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on, clock)
+  w.focus = 'blurred'
   await start($)
-  const agent = (record: unknown) =>
-    w.files.set(`${ROOT}/design-canvas/rounds/checkout/agent.json`, { text: JSON.stringify(record), mtimeMs: clock.now() })
-  /* The run began 1 min 11 s before the session looked. */
-  agent({ startedAt: new Date(T0 - 71_000).toISOString(), finishedAt: null, step: { text: 'Capturing screens', done: 18, total: 42 }, session: { pid: Number(PID), start: 'x' } })
+  agentAt(w, 'checkout', { startedAt: new Date(T0 - 71_000).toISOString(), finishedAt: null, step: { text: 'Capturing screens', done: 18, total: 42 }, session: { pid: Number(PID), start: 'x' } }, clock.now())
   await clock.advance(1000)
-  {
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    const line = await ui.find({ type: 'Text', text: /Capturing/ })
-    expect(line?.text).toBe('Capturing Checkout ██████░░░░░░░░ 18 of 42 · 1:12')
-    expect(await ui.find({ type: 'Button', key: 'open' })).toBeTruthy()
-    await ui.unmount()
-  }
-  {
-    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-    /* Desktop draws the engine's own progress bar: its label and figure are what it shows. */
-    const whole = await ui.find({ type: 'Box' })
-    expect(whole?.text).toContain('Capturing Checkout')
-    expect(whole?.text).toContain('18 of 42 · 1:12')
-    expect(await ui.find({ type: 'Button', key: 'open' })).toBeTruthy()
-    await ui.unmount()
-  }
-  /* The person looks away from the terminal before the round ends. */
-  const away = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await away.setWindowFocused(false)
-  agent({ startedAt: new Date(T0 - 71_000).toISOString(), finishedAt: new Date(T0 + 2000).toISOString(), step: null, session: { pid: Number(PID), start: 'x' } })
+  expect(w.notified).toEqual([])
+  agentAt(w, 'checkout', { startedAt: new Date(T0 - 71_000).toISOString(), finishedAt: new Date(T0 + 2000).toISOString(), step: null, session: { pid: Number(PID), start: 'x' } }, clock.now())
   await clock.advance(2000)
-  await away.unmount()
-  const row = await rowOn($, 'terminal')
-  expect(row.words).toBe('Checkout round ready · 42 screens')
+  await clock.advance(2000)
   expect(w.notified).toEqual(['Checkout round ready · 42 screens'])
 })
 
 test('a round that ends while the person looks at the terminal raises no notification', async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on, clock)
+  w.focus = 'focused'
   await start($)
-  const agent = (record: unknown) =>
-    w.files.set(`${ROOT}/design-canvas/rounds/checkout/agent.json`, { text: JSON.stringify(record), mtimeMs: clock.now() })
-  agent({ startedAt: new Date(T0).toISOString(), finishedAt: null, step: { text: 'Capturing screens', done: 1, total: 42 }, session: { pid: Number(PID), start: 'x' } })
+  agentAt(w, 'checkout', { startedAt: new Date(T0).toISOString(), finishedAt: null, step: { text: 'Capturing screens', done: 1, total: 42 }, session: { pid: Number(PID), start: 'x' } }, clock.now())
   await clock.advance(2000)
-  const here = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  agent({ startedAt: new Date(T0).toISOString(), finishedAt: new Date(T0 + 3000).toISOString(), step: null, session: { pid: Number(PID), start: 'x' } })
+  agentAt(w, 'checkout', { startedAt: new Date(T0).toISOString(), finishedAt: new Date(T0 + 3000).toISOString(), step: null, session: { pid: Number(PID), start: 'x' } }, clock.now())
   await clock.advance(3000)
-  await here.unmount()
-  expect((await rowOn($, 'terminal')).words).toBe('Checkout round ready · 42 screens')
   expect(w.notified).toEqual([])
 })
 
-test('notes a Hand Off carried and no chat worked yet read as sent, never as waiting', async ($, on) => {
+test('a round that ends where the host does not say whether the terminal has the focus raises no notification', async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on, clock)
-  w.files.set(`${ROOT}/design-canvas/comments/checkout.json`, {
-    text: JSON.stringify({
-      comments: ['c1', 'c2', 'c3'].map(id => ({ id, kind: 'note', handedOffAt: '2026-11-26T11:59:00.000Z' })),
-    }),
-    mtimeMs: T0,
-  })
+  w.focus = 'unknown'
   await start($)
-  await clock.advance(1000)
-  for (const surface of ['terminal', 'desktop'] as const) {
-    expect((await rowOn($, surface)).words).toBe('Checkout canvas · 3 comments sent, not done yet')
-  }
+  agentAt(w, 'checkout', { startedAt: new Date(T0).toISOString(), finishedAt: null, step: { text: 'Capturing screens', done: 1, total: 42 }, session: { pid: Number(PID), start: 'x' } }, clock.now())
+  await clock.advance(2000)
+  agentAt(w, 'checkout', { startedAt: new Date(T0).toISOString(), finishedAt: new Date(T0 + 3000).toISOString(), step: null, session: { pid: Number(PID), start: 'x' } }, clock.now())
+  await clock.advance(3000)
+  expect(w.notified).toEqual([])
 })
 
-test('nothing waiting: no row', async ($, on) => {
+test('the notification words a finished round, or a run of several canvases as one', () => {
+  expect(readyWords({ title: 'Checkout', screens: 42 })).toBe('Checkout round ready · 42 screens')
+  expect(readyWords({ title: 'Home', screens: 1 })).toBe('Home round ready · 1 screen')
+  expect(readyWords({ title: '', canvases: 6, screens: 12 })).toBe('6 canvases ready · 12 screens')
+  for (const one of [readyWords({ title: 'Checkout', screens: 2 }), readyWords({ title: '', canvases: 2, screens: 2 })]) expect(one).not.toMatch(/[–—]/)
+})
+
+test('a snap run is told once for all its canvases, only when it ends ready; one canvas finishing inside it tells nothing', async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on, clock)
-  w.files.set(`${ROOT}/design-canvas/comments/checkout.json`, { text: JSON.stringify({ comments: [] }), mtimeMs: T0 })
+  w.focus = 'blurred'
+  const put = (path: string, record: unknown) => w.files.set(`${ROOT}/design-canvas/${path}`, { text: JSON.stringify(record), mtimeMs: clock.now() })
+  const slugs = ['first-run', 'home', 'history', 'trends', 'settings', 'error-page']
+  for (const slug of slugs) put(`shots/${slug}/manifest.json`, { shots: [{ screenId: `${slug}-1` }, { screenId: `${slug}-2` }] })
+  const canvases = slugs.map(slug => ({ slug, title: slug }))
+  const started = new Date(T0 + 500).toISOString()
+  const working = { startedAt: started, finishedAt: null, step: { text: 'Capturing screens', done: 1, total: 1 }, session: { pid: Number(PID), start: 'x' } }
+  for (const slug of slugs) put(`rounds/${slug}/agent.json`, working)
+  put('rounds/_passed/snap-run.json', { pid: 9100, startedAt: started, endedAt: null, ready: null, label: 'Capturing Home and 3 more', done: 2, total: 8, canvases })
   await start($)
   await clock.advance(1000)
-  const row = await rowOn($, 'terminal')
-  expect(row.words).toBe(null)
-  expect(row.open).toBe(false)
+  /* One canvas's own capture ends while the run goes on. */
+  put('rounds/error-page/agent.json', { ...working, finishedAt: new Date(T0 + 1500).toISOString(), step: null })
+  await clock.advance(1000)
+  expect(w.notified).toEqual([])
+  const ended = new Date(T0 + 3000).toISOString()
+  for (const slug of slugs) put(`rounds/${slug}/agent.json`, { ...working, finishedAt: ended, step: null })
+  put('rounds/_passed/snap-run.json', { pid: 9100, startedAt: started, endedAt: ended, ready: true, label: 'Canvases ready', done: 8, total: 8, canvases })
+  await clock.advance(2000)
+  await clock.advance(2000)
+  expect(w.notified).toEqual(['6 canvases ready · 12 screens'])
+  for (const surface of ['terminal', 'desktop'] as const) expect(await drawn($, surface)).toBe(false)
 })
 
-test('the row model picks the most pressing canvas and words each state', () => {
-  const base: CanvasView = { slug: 'checkout', title: 'Checkout', comments: 0, sent: 0, commentsAt: 0, agent: null, sessionAlive: true, screens: 42, activeAt: 0 }
-  expect(pickRow([base], { working: null, done: null })).toBe(null)
-  expect(rowText(pickRow([{ ...base, comments: 1 }], { working: null, done: null })!).text).toBe('Checkout canvas · 1 comment waiting')
-  expect(rowText(pickRow([{ ...base, sent: 1 }], { working: null, done: null })!).text).toBe('Checkout canvas · 1 comment sent, not done yet')
-  expect(rowText(pickRow([{ ...base, comments: 2, sent: 3 }], { working: null, done: null })!).text).toBe('Checkout canvas · 2 comments waiting · 3 sent, not done yet')
-  expect(rowText(pickRow([base], { working: { slug: 'checkout', what: 'Build Design System' }, done: null })!).text).toBe('Claude is working on Build Design System from Checkout')
-  expect(rowText(pickRow([base], { working: null, done: { slug: 'checkout' } })!).text).toBe('Checkout round ready · 42 screens')
-  const gone = { ...base, agent: { startedAt: '2026-11-26T12:00:00.000Z', finishedAt: null, step: { text: 'Capturing screens', done: 1, total: 2 }, sessionPid: 9 }, sessionAlive: false }
-  expect(pickRow([gone], { working: null, done: null })).toBe(null)
-  for (const text of [...rowText(pickRow([{ ...base, comments: 2 }], { working: null, done: null })!).text]) expect(text).not.toMatch(/[–—]/)
+test('a snap run that stops tells nothing', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const w = world(on, clock)
+  w.focus = 'blurred'
+  const put = (path: string, record: unknown) => w.files.set(`${ROOT}/design-canvas/${path}`, { text: JSON.stringify(record), mtimeMs: clock.now() })
+  put('shots/shortcut/manifest.json', { shots: [{ screenId: 'a' }] })
+  const started = new Date(T0 + 500).toISOString()
+  const canvases = [{ slug: 'shortcut', title: 'Shortcut' }, { slug: 'checkout', title: 'Checkout' }]
+  put('rounds/shortcut/agent.json', { startedAt: started, finishedAt: null, step: { text: 'The last run stopped: fix in progress' }, session: { pid: Number(PID), start: 'x' } })
+  put('rounds/_passed/snap-run.json', { pid: 9100, startedAt: started, endedAt: new Date(T0 + 900).toISOString(), ready: false, label: 'The last run stopped', canvases })
+  await start($)
+  await clock.advance(2000)
+  expect(w.notified).toEqual([])
 })
-
 test('a canvas the session makes after it started is found, and a copy of the skill above it is never taken', async ($, on) => {
   const clock = mock.clock(on, { now: T0 })
   const w = world(on, clock)
@@ -361,92 +363,4 @@ test('a nearer canvas replaces a farther one, and the farther one stops being li
   for (let i = 0; i < 11; i += 1) await clock.advance(1000)
   expect(w.files.has(`${near}/design-canvas/rounds/home/listening-${PID}.json`)).toBe(true)
   expect(w.files.has(far)).toBe(false)
-})
-
-test('a snap run is one row for all its canvases: one progress, never one canvas\'s 1 of 1, done only when the run ends', async ($, on) => {
-  const clock = mock.clock(on, { now: T0 })
-  const w = world(on, clock)
-  const put = (path: string, record: unknown) => w.files.set(`${ROOT}/design-canvas/${path}`, { text: JSON.stringify(record), mtimeMs: clock.now() })
-  const slugs = ['first-run', 'home', 'history', 'trends', 'settings', 'error-page']
-  for (const slug of slugs) put(`shots/${slug}/manifest.json`, { shots: [{ screenId: `${slug}-1` }, { screenId: `${slug}-2` }] })
-  const canvases = slugs.map(slug => ({ slug, title: slug === 'error-page' ? 'Error page' : slug.replace(/-/g, ' ').replace(/^[a-z]/, c => c.toUpperCase()) }))
-  const started = new Date(T0 + 500).toISOString()
-  const working = { startedAt: started, finishedAt: null, step: { text: 'Capturing screens', done: 1, total: 1 }, session: { pid: Number(PID), start: 'x' } }
-  /* One canvas's own capture is done (1 of 1) while the run goes on with the others. */
-  for (const slug of slugs) put(`rounds/${slug}/agent.json`, slug === 'error-page' ? working : { ...working, step: { text: 'Exploring the app' } })
-  put('rounds/_passed/snap-run.json', { pid: 9100, startedAt: started, endedAt: null, ready: null, label: 'Capturing Home and 3 more', done: 2, total: 8, canvases })
-  await start($)
-  await clock.advance(1000)
-  {
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    const line = await ui.find({ type: 'Text', text: /Capturing/ })
-    expect(line?.text).toContain('Capturing Home and 3 more')
-    expect(line?.text).toContain('2 of 8')
-    expect(line?.text).not.toContain('1 of 1')
-    expect(line?.text).not.toContain('Error page')
-    await ui.unmount()
-  }
-  /* A record that claims every unit done while the run goes on still reads as not done. */
-  put('rounds/_passed/snap-run.json', { pid: 9100, startedAt: started, endedAt: null, ready: null, label: 'Opening the canvas', done: 8, total: 8, canvases })
-  await clock.advance(1000)
-  {
-    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-    expect((await ui.find({ type: 'Box' }))?.text).toContain('7 of 8')
-    await ui.unmount()
-  }
-  /* Open while it runs: the canvas list, since the run makes several canvases and none of them passed yet. */
-  {
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    await ui.press({ key: 'open' })
-    await clock.advance(100)
-    await ui.unmount()
-  }
-  expect(w.opened).toEqual(['http://localhost:4102/design-canvas'])
-  /* The run ends ready: every canvas finishes at once, and the row and the notification say so once, for all of them. */
-  const away = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await away.setWindowFocused(false)
-  const ended = new Date(T0 + 3000).toISOString()
-  for (const slug of slugs) put(`rounds/${slug}/agent.json`, { ...working, finishedAt: ended, step: null })
-  put('rounds/_passed/snap-run.json', { pid: 9100, startedAt: started, endedAt: ended, ready: true, label: 'Canvases ready', done: 8, total: 8, canvases })
-  await clock.advance(2000)
-  await away.unmount()
-  expect((await rowOn($, 'terminal')).words).toBe('6 canvases ready · 12 screens')
-  expect(w.notified).toEqual(['6 canvases ready · 12 screens'])
-})
-
-test('a snap run that stops shows no finished round; Open never goes to a canvas the page does not hold', async ($, on) => {
-  const clock = mock.clock(on, { now: T0 })
-  const w = world(on, clock)
-  const put = (path: string, record: unknown) => w.files.set(`${ROOT}/design-canvas/${path}`, { text: JSON.stringify(record), mtimeMs: clock.now() })
-  w.files.delete(`${ROOT}/design-canvas/comments/checkout.json`)
-  put('shots/shortcut/manifest.json', { shots: [{ screenId: 'a' }] })
-  const started = new Date(T0 + 500).toISOString()
-  const canvases = [{ slug: 'shortcut', title: 'Shortcut' }, { slug: 'checkout', title: 'Checkout' }]
-  put('rounds/shortcut/agent.json', { startedAt: started, finishedAt: null, step: { text: 'The last run stopped: fix in progress' }, session: { pid: Number(PID), start: 'x' } })
-  put('rounds/_passed/snap-run.json', { pid: 9100, startedAt: started, endedAt: new Date(T0 + 900).toISOString(), ready: false, label: 'The last run stopped', canvases })
-  await start($)
-  await clock.advance(1000)
-  {
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    const line = await ui.find({ type: 'Text', text: /stopped/ })
-    expect(line?.text).toContain('The last run stopped: fix in progress')
-    expect(line?.text).not.toContain('Shortcut')
-    await ui.press({ key: 'open' })
-    await clock.advance(100)
-    await ui.unmount()
-  }
-  expect(w.notified).toEqual([])
-  /* A one-canvas run whose canvas never passed opens the list; once it passed, the canvas itself. */
-  put('rounds/_passed/snap-run.json', { pid: 9101, startedAt: new Date(T0 + 1500).toISOString(), endedAt: null, ready: null, label: 'Capturing Shortcut', done: 0, total: 2, canvases: [canvases[0]] })
-  await clock.advance(1000)
-  const press = async () => {
-    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-    await ui.press({ key: 'open' })
-    await clock.advance(100)
-    await ui.unmount()
-  }
-  await press()
-  put('rounds/_passed/shortcut/index.json', { at: started, files: {}, declaration: { title: 'Shortcut' } })
-  await press()
-  expect(w.opened).toEqual(['http://localhost:4102/design-canvas', 'http://localhost:4102/design-canvas', 'http://localhost:4102/design-canvas/shortcut'])
 })

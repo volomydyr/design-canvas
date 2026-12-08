@@ -38,6 +38,7 @@ export function project({ map = MAP, directions = DIRECTIONS } = {}) {
   write(root, "app/page.tsx", 'import { Card } from "@/components/ui/card";\nexport default function Page() {\n  return <Card>Tasks</Card>;\n}\n');
   write(root, "app/done/page.tsx", 'import { Card } from "@/components/ui/card";\nexport default function Done() {\n  return <Card>Done</Card>;\n}\n');
   for (const name of [...new Set(DIRECTIONS.directions.flatMap((one) => one.references.map((ref) => ref.ref)))]) write(root, `design-canvas/evidence/tasks/${name}`, "png");
+  write(root, "design-canvas/evidence/tasks/notes.md", DIRECTIONS.directions.flatMap((one) => one.references.map((ref) => `- ${ref.ref}: ${ref.of}, a list of a team's tasks`)).join("\n"));
   mkdirSync(path.join(root, "design-canvas", "project"), { recursive: true });
   if (map) write(root, "design-canvas/project/explore/tasks/map.json", JSON.stringify(map, null, 2));
   if (directions) write(root, "design-canvas/project/explore/tasks/directions.json", JSON.stringify(directions, null, 2));
@@ -58,6 +59,8 @@ const page = (id, surface, file, references) => ({
   asked: "two ways to start a task, on the open list and on the done list",
   options: 2,
   pageKind: "list",
+  job: id === "start" ? "the open list of tasks, where a new task is started" : "the list of finished tasks, read back by day",
+  content: id === "start" ? "the open tasks of a team" : "the finished tasks of a team",
   references,
   today: { route: id === "start" ? "/" : "/done" },
   slot: `${file}:3`,
@@ -117,12 +120,12 @@ export const DIRECTIONS = {
       differs:
         "The only direction that keeps the list untouched and moves starting a task into the page header, where a primary button opens a side sheet over the dimmed list",
       references: [
-        { ref: "listly-inbox.png", of: "Listly, the inbox", takes: "a single primary add button at the header's right end, and a sheet that slides over the list", page: "start", kind: "list" },
-        { ref: "listly-today.png", of: "Listly, the today list", takes: "a sidebar of lists on the left with the open list filling the rest of the page", page: "start", kind: "list" },
-        { ref: "listly-project.png", of: "Listly, a project list", takes: "rows grouped under quiet headings with the count of each group beside it", page: "start", kind: "list" },
-        { ref: "listly-done.png", of: "Listly, the done list", takes: "the header keeps its add button even on a list of finished items, quiet in gray", page: "finish", kind: "list" },
-        { ref: "listly-logbook.png", of: "Listly, the logbook", takes: "finished items grouped by the day they were finished, newest day first", page: "finish", kind: "list" },
-        { ref: "listly-trash.png", of: "Listly, the trash list", takes: "a sidebar entry that opens a plain list of removed items with one action in the header", page: "finish", kind: "list" },
+        { ref: "listly-inbox.png", of: "Listly, the inbox", takes: "a single primary add button at the header's right end, and a sheet that slides over the list", page: "start", content: "open tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the home it opens on: the open list of tasks, read and added to" },
+        { ref: "listly-today.png", of: "Listly, the today list", takes: "a sidebar of lists on the left with the open list filling the rest of the page", page: "start", content: "open tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the home it opens on: the open list of tasks, read and added to" },
+        { ref: "listly-project.png", of: "Listly, a project list", takes: "rows grouped under quiet headings with the count of each group beside it", page: "start", content: "open tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the home it opens on: the open list of tasks, read and added to" },
+        { ref: "listly-done.png", of: "Listly, the done list", takes: "the header keeps its add button even on a list of finished items, quiet in gray", page: "finish", content: "finished tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the list of finished tasks, read back" },
+        { ref: "listly-logbook.png", of: "Listly, the logbook", takes: "finished items grouped by the day they were finished, newest day first", page: "finish", content: "finished tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the list of finished tasks, read back" },
+        { ref: "listly-trash.png", of: "Listly, the trash list", takes: "a sidebar entry that opens a plain list of removed items with one action in the header", page: "finish", content: "finished tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the list of finished tasks, read back" },
       ],
       look: LOOK,
       reuse: [
@@ -174,12 +177,12 @@ export const DIRECTIONS = {
       differs:
         "The only direction where a task starts inside the list itself: an empty first row takes the new name in place and saves on Enter, with no form and no button in the header",
       references: [
-        { ref: "boardy-columns.png", of: "Boardy, the column view", takes: "an always-present add row at the top of a column that turns into a text field on a press", page: "start", kind: "list" },
-        { ref: "boardy-board.png", of: "Boardy, the board view", takes: "tabs across the top of the page switch between boards, the board filling the width", page: "start", kind: "list" },
-        { ref: "boardy-swimlanes.png", of: "Boardy, the swimlanes", takes: "cards laid side by side in columns, each column read on its own", page: "start", kind: "list" },
-        { ref: "boardy-archive.png", of: "Boardy, the archive", takes: "the archive keeps an add row at its top, so a finished item can be followed by a new one", page: "finish", kind: "list" },
-        { ref: "boardy-closed.png", of: "Boardy, the closed cards", takes: "closed cards in a grid of small tiles, each with its name and date", page: "finish", kind: "list" },
-        { ref: "boardy-history.png", of: "Boardy, the history tab", takes: "a top tab that holds the history beside the board tabs, nothing in a sidebar", page: "finish", kind: "list" },
+        { ref: "boardy-columns.png", of: "Boardy, the column view", takes: "an always-present add row at the top of a column that turns into a text field on a press", page: "start", content: "open tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the home it opens on: the open list of tasks, read and added to" },
+        { ref: "boardy-board.png", of: "Boardy, the board view", takes: "tabs across the top of the page switch between boards, the board filling the width", page: "start", content: "open tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the home it opens on: the open list of tasks, read and added to" },
+        { ref: "boardy-swimlanes.png", of: "Boardy, the swimlanes", takes: "cards laid side by side in columns, each column read on its own", page: "start", content: "open tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the home it opens on: the open list of tasks, read and added to" },
+        { ref: "boardy-archive.png", of: "Boardy, the archive", takes: "the archive keeps an add row at its top, so a finished item can be followed by a new one", page: "finish", content: "finished tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the list of finished tasks, read back" },
+        { ref: "boardy-closed.png", of: "Boardy, the closed cards", takes: "closed cards in a grid of small tiles, each with its name and date", page: "finish", content: "finished tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the list of finished tasks, read back" },
+        { ref: "boardy-history.png", of: "Boardy, the history tab", takes: "a top tab that holds the history beside the board tabs, nothing in a sidebar", page: "finish", content: "finished tasks", lends: { what: "layout", part: "Page header" }, kind: "list", job: "the list of finished tasks, read back" },
       ],
       look: LOOK,
       reuse: [{ what: "The card the list sits in", file: "components/ui/card.tsx" }],

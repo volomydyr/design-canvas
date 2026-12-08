@@ -135,3 +135,15 @@ test("a section holds versions of one thing: the page, one surface shown twice o
   assert.ok(media.explored.flows[0].screens.every((one) => !("stateKind" in one) && !("surface" in one)), "the explorer's notes stay out of the canvas");
 });
 
+
+test("a rerun naming a canvas the run already makes reruns that canvas in place, never a second one under <slug>-2", () => {
+  /* The run's own file takes the named slug (`taken`), as `snap.mjs --canvas home` passes it. */
+  const rerun = pageCanvases(twoPages, { taken: ["design-system", "home"], single: "home" });
+  assert.deepEqual(rerun.map((one) => [one.slug, one.title, one.route]), [["home", "Home", "/home"]], "only the named canvas, under its own slug");
+  assert.equal(rerun[0].order, pageCanvases(twoPages).find((one) => one.slug === "home").order, "in the place the whole run gives it");
+  assert.ok(rerun[0].explored.flows[0].screens.every((state) => state.route === "/home"), "with its own page's states");
+  /* Another page is never moved onto the named slug. */
+  const media = pageCanvases(twoPages, { taken: ["design-system", "media-library"], single: "media-library" });
+  assert.deepEqual(media.map((one) => one.slug), ["media-library"]);
+  assert.ok(!pageCanvases(twoPages, { taken: ["design-system", "home"], single: "home" }).some((one) => /-2$/.test(one.slug)));
+});

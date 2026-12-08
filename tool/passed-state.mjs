@@ -159,6 +159,8 @@ export function recordPassed(canvasDir, slug, { declaration = null, at = new Dat
   index.changedAt = changed ? index.at : (before.changedAt ?? before.at ?? index.at);
   index.changedMs = changed ? performance.timeOrigin + performance.now() : (before.changedMs ?? Date.parse(index.changedAt));
   writeAtomically(indexOf(canvasDir, slug), `${JSON.stringify(index)}\n`);
+  /* What passed is on the page now: a failed round before it no longer holds anything back. */
+  clearRoundFailed(canvasDir, slug);
   /* Only once the new index is in place: a blob the old one named is never removed while the old one could still be read. */
   const named = new Set(Object.values(files));
   for (const name of readdirSync(blobs)) if (!named.has(name)) rmSync(path.join(blobs, name), { force: true });
@@ -177,12 +179,108 @@ export function readPassed(canvasDir, slug) {
 }
 
 /**
- * Why a canvas's work is not a passed round now, or null when it is: its newest round did not pass (`round.mjs` keeps `open` in
- * it until it does), its last snap run never ended ready, a frame's last capture failed (no ready line is given while one did),
- * or another snap run is under way on the project (`runUnderWay`), whose half-written files are no finished work.
+ * Of `slugs`, the canvases a person's page does not show because none of their rounds passed, in the order given. The Design System
+ * is never left out of the page. With `declarations` (slug to screen list entry), a canvas the server would adopt as it is
+ * (`adoptable`) counts as shown.
  */
-export function unfinishedRound(canvasDir, slug, { declared = null } = {}) {
-  if (runUnderWay(canvasDir) !== null) return "a snap run is under way";
+export function waitingCanvases(canvasDir, slugs, { declarations = null } = {}) {
+  return [...new Set(slugs)].filter(
+    (slug) => slug !== SYSTEM_SLUG && !readPassed(canvasDir, slug)?.declaration && !(declarations?.[slug] && adoptable(canvasDir, slug, declarations[slug])),
+  );
+}
+
+/** What the reviewer's page shows of a canvas after a round that failed: its last passed round, or nothing when none passed. */
+export function failedRoundPageLine(canvasDir, slug) {
+  return waitingCanvases(canvasDir, [slug]).length
+    ? `the reviewer's page does not show ${slug}: none of its rounds passed, and nothing of it reaches the page until a round passes.`
+    : `the reviewer's page still shows the last passed round of ${slug}: nothing of this round reaches it until a round passes.`;
+}
+
+/* ------------------------------------------------------------------ a round that failed */
+
+/**
+ * An exploration round that ended ROUND FAIL leaves `rounds/<slug>/round-failed.json` (`{ at, lines }`), written by
+ * explore-round.mjs and removed by its next round that does not fail, or by any pass of the canvas (`recordPassed`). round.mjs
+ * says the same with the `open` file it keeps in its round's folder. While either is there, the files on disk are not what the
+ * reviewer's page shows, so nothing is marked worked by hand (drain.mjs) and the waiter publishes nothing.
+ */
+export const failedRoundFile = (canvasDir, slug) => path.join(canvasDir, "rounds", slug, "round-failed.json");
+
+/** Records that a canvas's newest exploration round failed, with the lines it failed on (at most the first ten). Never throws. */
+export function markRoundFailed(canvasDir, slug, lines = []) {
+  try {
+    mkdirSync(path.dirname(failedRoundFile(canvasDir, slug)), { recursive: true });
+    writeAtomically(failedRoundFile(canvasDir, slug), `${JSON.stringify({ at: new Date().toISOString(), lines: lines.map(String).slice(0, 10) }, null, 2)}\n`);
+  } catch {
+    /* Not marked: the round's own last line still says it failed. */
+  }
+}
+
+/** Clears the record of a failed round. Never throws. */
+export function clearRoundFailed(canvasDir, slug) {
+  try {
+    rmSync(failedRoundFile(canvasDir, slug), { force: true });
+  } catch {
+    /* Nothing to clear. */
+  }
+}
+
+/**
+ * The line that says the reviewer's page is behind the files on disk, or null when it is not: when the canvas's newest work is
+ * not a passed round (`unfinishedRound`), it names when the page's round passed and how the new work gets onto it. `command` is
+ * the round command that puts it there.
+ */
+export function pageBehindLine(canvasDir, slug, { command = null, declared = null, runs = true } = {}) {
+  const why = unfinishedRound(canvasDir, slug, { declared, runs });
+  if (!why) return null;
+  const passed = readPassed(canvasDir, slug);
+  const shows = passed?.at ? `the last passed round (${passed.at.replace("T", " ").replace(/\.\d+Z$/, " UTC")})` : "nothing of this canvas yet";
+  return (
+    `the reviewer's page still shows ${shows}, not this work: ${why}. ` +
+    `To put this work on it, fix the round's lines and run ${command ?? "the round"} again until it passes; notes worked meanwhile are marked by that round (--drain <ids> --shown-on <id>:<frame>)`
+  );
+}
+
+/** The flag a round passes to its own drain: the round marks the notes it delivered while it is still deciding its verdict. */
+export const IN_ROUND = "in-round";
+
+/**
+ * Why a note may not be marked worked by hand on a canvas now, as one line (`pageBehindLine`), or null when it may: its own newest
+ * round failed (explore-round.mjs's record, or round.mjs's `open` file). A snap run under way elsewhere on the project, or a frame
+ * a captured round went on without, holds nothing back here: those rounds still pass with the notes marked.
+ */
+export function roundBehind(canvasDir, slug) {
+  const tool = (name) => `node ${path.join(path.dirname(fileURLToPath(import.meta.url)), name)}`;
+  const explore = existsSync(failedRoundFile(canvasDir, slug));
+  if (!explore && !openRound(canvasDir, slug)) return null;
+  const command = explore ? `${tool("snap.mjs")} --explore ${slug}` : `${tool("round.mjs")} --canvas ${slug}`;
+  return pageBehindLine(canvasDir, slug, { command, runs: false });
+}
+
+/** The newest round folder of a canvas that round.mjs left open (it did not pass), or null. */
+function openRound(canvasDir, slug) {
+  try {
+    const rounds = path.join(canvasDir, "rounds", slug);
+    const newest = readdirSync(rounds, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^\d{8}-\d{6}$/.test(entry.name))
+      .map((entry) => entry.name)
+      .sort()
+      .at(-1);
+    return newest && existsSync(path.join(rounds, newest, "open")) ? newest : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why a canvas's work is not a passed round now, or null when it is: its newest round did not pass (`round.mjs` keeps `open` in
+ * it until it does, explore-round.mjs leaves `round-failed.json`), its last snap run never ended ready, a frame's last capture
+ * failed (no ready line is given while one did), or another snap run is under way on the project (`runUnderWay`), whose
+ * half-written files are no finished work.
+ */
+export function unfinishedRound(canvasDir, slug, { declared = null, runs = true } = {}) {
+  if (runs && runUnderWay(canvasDir) !== null) return "a snap run is under way";
+  if (existsSync(failedRoundFile(canvasDir, slug))) return "its newest exploration round failed";
   const rounds = path.join(canvasDir, "rounds", slug);
   try {
     const newest = readdirSync(rounds, { withFileTypes: true })
@@ -239,7 +337,16 @@ export async function passRound({ canvasDir, slugs, load = null, ifFinished = fa
     const open = named.map((slug) => [slug, unfinishedRound(canvasDir, slug, { declared: frameIds(registry[slug]) }) ?? unpictured(slug)]).filter(([, why]) => why);
     if (open.length > 0) return open.map(([slug, why]) => `the reviewer's page keeps the last passed round of ${slug}: ${why}`);
   }
-  for (const slug of [...new Set([...named, SYSTEM_SLUG])]) {
+  /* A question that changes the result holds its canvas's round until it is answered: nothing of it is shown (questions.mjs). */
+  const { roundHoldLine } = await import("./questions.mjs");
+  const holding = new Set();
+  for (const slug of named) {
+    const hold = roundHoldLine(canvasDir, slug);
+    if (!hold) continue;
+    holding.add(slug);
+    lines.push(`the reviewer's page keeps the last passed round of ${slug}: ${hold}`);
+  }
+  for (const slug of [...new Set([...named, SYSTEM_SLUG])].filter((one) => !holding.has(one))) {
     try {
       recordPassed(canvasDir, slug, { declaration: registry[slug] ?? null });
     } catch (error) {
@@ -527,8 +634,8 @@ const WORK_FIELDS = ["answer", "shownOn", "removedAt", "walkKeptAt"];
  * The review file as the page is served it: the records as they are now, but what the agent's unfinished round wrote into them as
  * the last passed round had it. A note marked worked since is shown as it was before (sent, or reopened by the reviewer); a pin the
  * capture moved, or marked stale, since is shown where and as it was. A screen queued as new or changed since is not queued yet; a
- * mark the reviewer cleared stays cleared. Everything else (the reviewer's notes, edits, approvals, answers, the agent's questions)
- * is the file's own. `passed` is the record's `comments`, null for a canvas recorded with no review file.
+ * mark the reviewer cleared stays cleared. A question that goes out with the result (`kind: "with-result"`), asked since, is not
+ * shown yet. Everything else (the reviewer's notes, edits, approvals, answers, the agent's other questions) is the file's own. `passed` is the record's `comments`, null for a canvas recorded with no review file.
  */
 export function heldComments(file, passed) {
   if (!file || !Array.isArray(file.comments)) return file;
@@ -550,6 +657,14 @@ export function heldComments(file, passed) {
         if (was[field] === undefined) delete out[field];
         else out[field] = was[field];
       }
+    }
+    /* A question that goes out with the round's result, asked since the last pass: shown once the round passes, with the result. */
+    if (one?.question?.kind === "with-result" && one.question.at !== (was?.question?.at ?? null)) {
+      out = { ...out };
+      if (was?.question !== undefined) out.question = was.question;
+      else delete out.question;
+      if (was?.askedFor !== undefined) out.askedFor = was.askedFor;
+      else delete out.askedFor;
     }
     if (was && one.stale && !was.stale) {
       out = { ...out };
@@ -657,5 +772,7 @@ export function passedReader(canvasDir) {
     const index = state(slug);
     return index ? heldComments(file, index.comments) : file;
   };
-  return { state, resolve, adopt, canvases, pictured, comments };
+  /** The canvases of `live` a person's page leaves out because none of their rounds passed (`canvases`), so the page can say so. */
+  const waiting = (live) => Object.keys(live ?? {}).filter((slug) => slug !== SYSTEM_SLUG && !state(slug)?.declaration);
+  return { state, resolve, adopt, canvases, pictured, comments, waiting };
 }

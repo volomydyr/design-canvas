@@ -14,7 +14,7 @@
  *      reimplemented instead of viewed.
  *   3. The pieces the app compiles are where they must be, and only once they are needed: the state pin in the root layout once a
  *      screen declares a state, the specimen page once project/system.tsx declares a set, and the capture build's folder line in a
- *      Next config.
+ *      Next config. Every canvas file a canvas line in an app file imports is there (`canvas-imports.mjs`).
  *   4. Git: the reviewer's comments, the saved session and the canvas's build folder (design-canvas/.build/, the iPhone app's
  *      copied data) are ignored and untracked (asked of git, which answers for any source: a .gitignore, the
  *      repository's exclude list or a global file). A local canvas (the default, `canvasMode`) is kept out of git whole; a shared one
@@ -180,6 +180,13 @@ const APP = appDir(target);
   const optionPage = native ? `${APP}/design-canvas/explore/[slug]/[question]/[option].tsx` : `${APP}/design-canvas/explore/[slug]/[question]/[option]/page.tsx`;
   if (needs.explore && !existsSync(path.join(target, optionPage)))
     failures.push(`a question map exists, and ${optionPage} is missing, so no exploration option can render: run install-canvas.mjs`);
+}
+/* A canvas line in an app file that imports a canvas file which is not there: the app fails to compile that file, and with it every
+   page that uses it (`canvasImportPlan` in canvas-imports.mjs, which the installer writes back from). */
+{
+  const { canvasImportPlan, restorableImportLine, unknownImportLine } = await import("./canvas-imports.mjs");
+  const { restore, unknown } = await canvasImportPlan(target, SKILL, { plan });
+  failures.push(...restore.map(restorableImportLine), ...unknown.map(unknownImportLine));
 }
 
 /* The plan's files and links, and its lines in the team's files: each one missing is a failure, and a canvas line that lost its mark

@@ -426,7 +426,7 @@ describe("Send to Agent, one rule: what the reviewer can do now, a ring while th
     expect(words()).toBe("Send to Claude1");
     await act(async () => answer());
     await act(async () => vi.advanceTimersByTime(20));
-    expect(words()).toBe("Sent");
+    expect(words()).toMatch(/^Sent to Claude\d*$/);
     expect(main().querySelector("svg")).not.toBeNull();
     expect(menu()).toBeNull();
     /* A send taken while the agent works: the message shows by itself. */
@@ -523,7 +523,7 @@ describe("Send to Agent, one rule: what the reviewer can do now, a ring while th
     expect(await hover()).toBe(NO_AGENT_LISTENING);
     await act(async () => main().click());
     expect(writeText).toHaveBeenCalledTimes(1);
-    expect(words()).toBe("Copied");
+    expect(words()).toBe("Prompt Copied");
     await act(async () => vi.advanceTimersByTime(2100));
     expect(words()).toBe(`${COPY_WORDS}2`);
     await act(async () => arrow().click());
@@ -602,7 +602,7 @@ describe("Send to Agent, one rule: what the reviewer can do now, a ring while th
     act(() => round!.observe(working({ step: { text: "Capturing screens", done: 3, total: 8, at: null } })));
     await act(async () => main().click());
     await act(async () => vi.advanceTimersByTime(20));
-    expect(words()).toBe("Sent");
+    expect(words()).toMatch(/^Sent to Claude\d*$/);
     await act(async () => vi.advanceTimersByTime(MESSAGE_MS + 50));
     const late = (joined: number, after: number) =>
       readStatus({ working: true, startedAt: "2026-11-20T09:50:00.000Z", step: { text: "Capturing screens", done: 3, total: 8 }, late: { joined, after } })!;

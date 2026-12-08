@@ -20,6 +20,8 @@ import { execFileSync } from "node:child_process";
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { KIT } from "./in-project.mjs";
+
 const SLUG = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 const writeJson = (file, value) => writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
@@ -51,6 +53,25 @@ function historyHighest(canvasDir, slug) {
   } catch {
     return 0;
   }
+}
+
+/**
+ * Whether the install is an older one whose core never recorded visits. An older install copied the whole core into
+ * design-canvas/core/ (the comments route and its file writer among it), and the installer moves that copy out only after this
+ * migration has run. A current install keeps only the kit the app compiles there (`KIT`: types.ts, system.ts,
+ * system-specimen.tsx), so a core folder holding nothing beyond the kit, or no core folder, is never older. An older core that
+ * mentions `viewedAt` anywhere already recorded visits, and its review files say for themselves whether the canvas was opened.
+ */
+export function olderCoreWithoutVisits(canvasDir) {
+  const core = path.join(canvasDir, "core");
+  let names;
+  try {
+    names = readdirSync(core, { withFileTypes: true }).filter((one) => one.isFile() && !KIT.includes(one.name) && /\.(?:m?js|tsx?)$/.test(one.name)).map((one) => one.name);
+  } catch {
+    return false;
+  }
+  if (names.length === 0) return false;
+  return !names.some((name) => readFileSync(path.join(core, name), "utf8").includes("viewedAt"));
 }
 
 /** Run every step on one `design-canvas/` folder. Returns the lines it has to say; empty when there was nothing to do. */
@@ -135,10 +156,8 @@ export function migrateLayout(canvasDir) {
 
   /* 3. Every review file: the waiting map, `maxId`, `viewedAt`, and no claim field. An install whose core never wrote
      `viewedAt` predates first visits, so each review file it holds was delivered already: it is marked as visited, keeping
-     its queue. A core that writes the field means its files say for themselves whether the canvas was opened. */
-  const installedCore = path.join(canvasDir, "core", "comment-file.mjs");
-  const beforeFirstVisits =
-    existsSync(path.join(canvasDir, "core")) && !(existsSync(installedCore) && readFileSync(installedCore, "utf8").includes("viewedAt"));
+     its queue (`beforeFirstVisits`). Any other install's files say for themselves whether the canvas was opened. */
+  const beforeFirstVisits = olderCoreWithoutVisits(canvasDir);
   const now = new Date().toISOString();
   if (existsSync(comments)) {
     for (const name of readdirSync(comments).filter((one) => one.endsWith(".json"))) {

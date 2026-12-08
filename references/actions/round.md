@@ -6,7 +6,7 @@ seconds and names the dev command). Not for: proving a whole canvas (capture-run
 frames (snap.mjs --explore); on a canvas an exploration joined, its own screens only when asked. A kit behind is reinstalled first.
 
 Before:
-- Work the batch, then run the round once: `--only <commented frames> --drain <comments worked>`.
+- Work the batch, then run the round once: `--only <commented frames> --drain <comments worked>`. A `waits` question unanswered refuses it.
 - Every frame changed since its picture is retaken too, named or not (`also retaking N frame(s)`); `--only` only adds frames.
 - A fix in a hover, an open menu or a later step is worked where it can be seen: a frame that shows that state, `--shown-on c5:<frame>`.
 - Only a question gets an answer. A note that asked something with no answer, in its current words or an earlier round,

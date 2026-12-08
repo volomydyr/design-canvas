@@ -36,7 +36,11 @@
  *                  the same steps, whose picture the capture adopted, counts as proved by it, and so does a frame this run's capture
  *                  photographed itself there as declared now (`exploredProofs`). On a phone or tablet app whose driver reads the app's tree,
  *                  each one is opened on the device instead, and its state and picture are compared with its capture's
- *                  (`deviceOpenPass`); `--live-later` only where the driver reads none (today's React Native canvases)
+ *                  (`deviceOpenPass`), except a frame the device capture just photographed on this device as declared now, which
+ *                  its capture's visit proves (`deviceCapturedProofs`, a sample or two still opened); the check keeps each proved frame's Open stamp so a changed Open is visited again
+ *                  (`deviceOpenOwed`); `--live-later` only where the driver reads none (today's React Native canvases). The
+ *                  live visits run only on a run with nothing else failing (`openPassWaits`), unless `--only` or `--live-all`
+ *                  asks for them: a failing run says the visits wait for a clean capture, and a passing run has made them
  * The canvas's own look is not checked here: the skill's design-reference test holds it, not each canvas.
  *
  * The last line is the verdict: `PASS`, or `FAIL (<count>): <kind> <n>, ...`. Exit codes: 0
@@ -50,18 +54,24 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { foldNext, otherFold } from "./capture-device.mjs";
 import { oldPictureLine } from "./capture-gates.mjs";
+import { keptImageFault } from "./network.mjs";
+import { cutAddresses, keyOf, outsideStore, runId, storedRuns } from "./outside-reads.mjs";
 import { asking, carried, heldBackCount, heldBackLine } from "../core/note-state.mjs";
 import { declaredFrames, planPins, refusalFailures, remedyLine } from "./comment-integrity.mjs";
 import { handedOverNotes, mapFile, mustBeInScreen, optionFiles, readMap, removedQuestions } from "./explore-map.mjs";
 import { emptyCanvasLines, explorerRemovals } from "./explorer-removals.mjs";
+import { dataStateDiversion, dropDataStates, droppedLine, explorerScreens, generatedDataStates, readDropped, sameLookDrops, stampReader } from "./data-states.mjs";
 import { bareOpens, handWrittenOpens, sameLookProblems, unsaidOriginalProblems, variantPictureProblems } from "./preflight-rules.mjs";
 import { CAMERA_FEED_REMEDY, cameraFeedFile, cameraFeedProblem } from "./server/proxy.mjs";
 import { sectionMixNotes } from "./section-mix.mjs";
 import { heldInShot, loadingState, nearlyEmpty, pageOf } from "./shoot.mjs";
 import { MARKER_REMEDY, markerClaim, markersIn } from "./steps.mjs";
-import { optionLookAlikes, sameLookGroups } from "./visual-delta.mjs";
+import { optionLookAlikes, PIXEL_TOLERANCE, sameLookGroups } from "./visual-delta.mjs";
+import { MACHINE_HEADER } from "./canvas-cover.mjs";
 import { LIVE_HEADER } from "./passed-state.mjs";
 import { routeStaticFiles } from "./static-files.mjs";
+import { steadyExpect } from "./moment-words.mjs";
+import { claimedBy } from "./dismiss-notices.mjs";
 
 /* ------------------------------------------------------------------ the rules, without a browser */
 
@@ -181,20 +191,90 @@ const holesNamed = (shot) => {
 const declaredCovers = (declared, source) => declared === true || (Array.isArray(declared) && declared.some((part) => typeof part === "string" && part !== "" && source.includes(part)));
 
 /**
+ * What the run's store of answers from other hosts (outside-reads.mjs, this run's first, then the runs kept beside it) says of an
+ * image address: `imageFault` on its kept answer, a cut fault when the read guard stopped waiting for it, or null with no record.
+ */
+export function storedImageFault(url) {
+  for (const run of [...new Set([runId(), ...storedRuns()].filter(Boolean))]) {
+    const answer = outsideStore({ run, readOnly: true }).peek(keyOf("GET", url));
+    if (answer) return keptImageFault(answer);
+    if (cutAddresses(undefined, run).includes(url)) return keptImageFault({ failed: "timedout" });
+  }
+  return null;
+}
+
+/** The faults that mean the app itself shows an image broken: its host answered, with nothing drawable. */
+const SHOWN_BROKEN = new Set(["empty", "not-image"]);
+
+/**
+ * The images of a picture the app really shows broken (`faultOf(url)`, `storedImageFault` by default): every address its capture
+ * recorded whose host answered with an empty body or with something that is not a picture, as `[{ source, fault }]`. An image the
+ * read guard cut, one that failed with no answer, and one with no answer on record are never among them.
+ */
+export function appBrokenImages(shot, faultOf = storedImageFault) {
+  return (shot?.images?.sources ?? []).map((source) => ({ source, fault: faultOf(source) })).filter((one) => SHOWN_BROKEN.has(one.fault?.how));
+}
+
+/**
+ * What to do about a picture's images that never loaded, from what the store kept for them: one the read guard cut loads once its
+ * host is in `allowReads`; one that failed with no answer is shown broken by the app; with no answer on record, both are named.
+ */
+function holeAdvice(sources, faultOf = storedImageFault) {
+  const faults = sources.map(faultOf);
+  if (faults.length > 0 && faults.every((one) => one && one.how !== "cut"))
+    return `its host answered it with ${faults[0].how === "failed" ? `no picture (${faults[0].detail})` : faults[0].detail}, so the app really shows it broken and "allowReads" would not change that: declare brokenImages naming its address`;
+  if (faults.some((one) => one?.how === "cut")) return "the read guard stopped waiting for its host: let the image load (its host in allowReads in design-canvas/settings.json) and capture again, or, when the app really shows it broken, declare brokenImages naming its address";
+  return "let the image load (its host in allowReads in design-canvas/settings.json) and capture again, or, when the app really shows it broken, declare brokenImages naming its address";
+}
+
+/**
  * A picture with an image that never loaded is never a ready frame by silence: with no `brokenImages` it fails, naming the
  * images; with a list, every broken image must be one the list names. What a declaration covers is said in the check's
- * verdict instead (`declaredBrokenFrames`), so a ready canvas never hides a broken image in a note.
+ * verdict instead (`declaredBrokenFrames`), so a ready canvas never hides a broken image in a note. An image whose host answered
+ * with nothing drawable (`appBrokenImages`) is what the app shows: it fails nothing, needs no declaration and is said once per
+ * host (`appBrokenNotes`), as long as every image that never loaded is named by its address.
  */
-export function brokenImageProblems(screen, shot) {
+export function brokenImageProblems(screen, shot, { faultOf = storedImageFault } = {}) {
   if (!(shot?.images?.empty > 0)) return [];
-  const declared = screen.brokenImages;
-  if (!declared || (Array.isArray(declared) && declared.length === 0))
-    return [
-      `${screen.id}: ${shot.images.empty} image(s) on screen never loaded${holesNamed(shot)}, so the picture has holes in it: let the image load (its host in allowReads in design-canvas/settings.json) and capture again, or, when the app really shows it broken, declare brokenImages naming its address`,
-    ];
   const sources = shot.images?.sources ?? [];
-  const uncovered = sources.filter((source) => !declaredCovers(declared, source));
+  const shown = new Set(appBrokenImages(shot, faultOf).map((one) => one.source));
+  const declared = screen.brokenImages;
+  if (!declared || (Array.isArray(declared) && declared.length === 0)) {
+    if (sources.length >= shot.images.empty && sources.every((source) => shown.has(source))) return [];
+    return [`${screen.id}: ${shot.images.empty} image(s) on screen never loaded${holesNamed(shot)}, so the picture has holes in it: ${holeAdvice(sources.filter((source) => !shown.has(source)), faultOf)}`];
+  }
+  const uncovered = sources.filter((source) => !declaredCovers(declared, source) && !shown.has(source));
   return uncovered.length > 0 ? [`${screen.id}: image(s) never loaded that its brokenImages does not name: ${uncovered.join(", ")}`] : [];
+}
+
+/**
+ * The notes for the images the app itself shows broken (`appBrokenImages`) on frames whose declaration does not name them: one
+ * line per host, with how it answered, its addresses and the frames that show them.
+ */
+export function appBrokenNotes({ screens, shots, faultOf = storedImageFault }) {
+  const shotOf = new Map((shots ?? []).map((shot) => [shot.screenId, shot]));
+  const hosts = new Map();
+  for (const screen of screens ?? []) {
+    const shot = shotOf.get(screen.id);
+    if (screen.explain || screen.brokenImages === true || !(shot?.images?.empty > 0)) continue;
+    for (const { source, fault } of appBrokenImages(shot, faultOf)) {
+      if (Array.isArray(screen.brokenImages) && declaredCovers(screen.brokenImages, source)) continue;
+      let host;
+      try {
+        host = new URL(source).host;
+      } catch {
+        continue;
+      }
+      if (!hosts.has(host)) hosts.set(host, { detail: fault.detail, urls: new Set(), frames: new Set() });
+      hosts.get(host).urls.add(source);
+      hosts.get(host).frames.add(screen.id);
+    }
+  }
+  const listed = (set, cap) => `${[...set].sort().slice(0, cap).join(", ")}${set.size > cap ? `, and ${set.size - cap} more` : ""}`;
+  return [...hosts].map(
+    ([host, one]) =>
+      `the app shows ${one.urls.size} image(s) from ${host} broken (${listed(one.urls, 3)}): its host answered with ${one.detail}, so ${one.frames.size} frame(s) show them as the app does, and nothing fails for it (${listed(one.frames, 5)})`,
+  );
 }
 
 /** The frames that show broken images as their declaration says, for the verdict: `[{ id, sources }]`. */
@@ -210,6 +290,19 @@ export function declaredBrokenWords(frames) {
   if (frames.length === 0) return "";
   const sources = [...new Set(frames.flatMap((one) => one.sources))];
   return `; ${frames.length} frame(s) show images broken as declared (brokenImages)${sources.length > 0 ? `: ${sources.slice(0, 3).join(", ")}${sources.length > 3 ? ", ..." : ""}` : ""}`;
+}
+
+/**
+ * The frames proved by another visit (the explorer's or the capture's), recorded only once every sample's own visit passed: a
+ * broken Open path leaves them all owed. A check that visited nothing has no samples, and its frames proved that way are recorded
+ * as they are. Returns `[{ kind: "explored" | "captured", ids }]`, the lists with any frame.
+ */
+export function provenByProxy({ samples = [], clean = [], explored = [], captured = [] }) {
+  if (!(samples ?? []).every((id) => clean.includes(id))) return [];
+  return [
+    { kind: "explored", ids: explored ?? [] },
+    { kind: "captured", ids: captured ?? [] },
+  ].filter((one) => one.ids.length > 0);
 }
 
 /**
@@ -244,13 +337,32 @@ export function failedFrameProblems({ screens, shots, failed = [], why = {}, slu
 }
 
 /**
+ * The questions a canvas declares an exploration of, as `<slug>/<question>`: of its own map, each exploration it draws (by id) and
+ * each question a round took (`plans`, the round's plan record by question); of any map, each question an option frame draws.
+ */
+export function exploredQuestions({ canvas, explorations = [], screens = [], plans = {} }) {
+  return new Set([
+    ...explorations.map((one) => `${canvas}/${one.id}`),
+    ...Object.keys(plans ?? {}).map((id) => `${canvas}/${id}`),
+    ...screens.map((screen) => optionOf(screen.route)).filter(Boolean).map((one) => `${one.slug}/${one.question}`),
+  ]);
+}
+
+/** Whether a round of a canvas's exploration got as far as its capture: its generated panels or its plan record are written. */
+export function explorationRoundRan(canvasDir, slug) {
+  return existsSync(path.join(canvasDir, "generated", `explore-${slug}.json`)) || existsSync(path.join(canvasDir, "rounds", `explore-${slug}.plans.json`));
+}
+
+/**
  * Result 6, every state on record: each declared frame has a picture, and each state a question map names for an option (its main
  * state, or every state once the panel is refined to one option or asks for all, and every state a named case points at) and each
  * real screen around its options (`context`) has a frame. `optionsOf(slug, question)` lists a question's option ids; a question with none fails, because the round ends without
  * a result the map asked for. With `canvas` named, every question of that canvas's own map is held to this, and of any other map
- * only the questions this canvas draws frames of.
+ * only the questions this canvas draws frames of. A map in `skip` (an abandoned one, `abandonedMaps`) is left out. With `explored`
+ * (the `<slug>/<question>` the canvas declares an exploration of), a question is held only once its exploration is on the canvas:
+ * before the round that draws it, one line per map goes to `notes` naming the round's command (`command(tool)`), never a failure.
  */
-export function missingStateProblems({ screens, shots, maps, optionsOf, canvas = null }) {
+export function missingStateProblems({ screens, shots, maps, optionsOf, canvas = null, skip = new Set(), explored = null, notes = null, command = (tool) => tool }) {
   const pictured = new Set(shots.map((shot) => shot.screenId));
   const declared = new Set(screens.map((screen) => screen.id));
   const problems = [];
@@ -272,8 +384,14 @@ export function missingStateProblems({ screens, shots, maps, optionsOf, canvas =
     }
   }
   for (const [slug, map] of maps) {
+    if (skip.has(slug)) continue;
+    const waiting = [];
     for (const question of map.questions ?? []) {
       if (canvas !== null && slug !== canvas && !asked.has(`${slug}/${question.id}`)) continue;
+      if (explored && !explored.has(`${slug}/${question.id}`)) {
+        waiting.push(question.id);
+        continue;
+      }
       const options = optionsOf(slug, question.id);
       if (options.length === 0) {
         problems.push(`${question.id}: the map asks this question and it has no options yet, so nothing of it is on the canvas`);
@@ -294,8 +412,124 @@ export function missingStateProblems({ screens, shots, maps, optionsOf, canvas =
         if (!declared.has(`${question.id}-${one.id}`))
           problems.push(`${question.id}: the real screen "${one.label ?? one.id}" the map shows around its options has no frame`);
     }
+    if (waiting.length && notes)
+      notes.push(`question map ${slug}: ${waiting.join(", ")} ${waiting.length === 1 ? "is" : "are"} not on the canvas yet, so ${waiting.length === 1 ? "its states are" : "their states are"} not checked; the round draws them: ${command("snap.mjs")} --explore ${slug}`);
   }
   return problems;
+}
+
+/** Whether Metro answers on a port as a running packager. */
+const metroAnswers = (port) =>
+  fetch(`http://127.0.0.1:${port}/status`, { signal: AbortSignal.timeout(2000) })
+    .then(async (answer) => answer.ok && (await answer.text()).includes("packager-status:running"))
+    .catch(() => false);
+
+/**
+ * Whether a phone app's original build can be reached for a redesign's originals, decided as snap decides it (`phoneOriginal` in
+ * snap.mjs): design-canvas/settings.json "apps" names another phone app with a `simulator` block (`phoneApps`), whose folder exists
+ * when it names one and whose Metro answers when it names a port (`answers`). `{ reachable, why }`, `why` the plain reason.
+ */
+export async function phoneOriginal(settings, { answers = metroAnswers } = {}) {
+  const apps = Object.entries(settings?.phoneApps ?? {}).filter(([, one]) => one?.simulator);
+  if (apps.length === 0) return { reachable: false, why: 'no original build of this phone app is reachable (design-canvas/settings.json "apps" names none)' };
+  for (const [name, one] of apps) {
+    if (one.worktree && !existsSync(one.worktree)) continue;
+    if (one.simulator.metroPort && !(await answers(one.simulator.metroPort))) continue;
+    return { reachable: true, why: null, name };
+  }
+  const names = apps.map(([name]) => `"${name}"`).join(", ");
+  return { reachable: false, why: `no original build of this phone app is reachable (${names} in design-canvas/settings.json "apps": its folder is missing or its Metro does not answer)` };
+}
+
+/**
+ * The original switch rule for this run: a phone canvas declared a redesign whose original build cannot be reached is held to no
+ * original (its frames keep Add Original) and says so in one note; any other canvas is held as it declares. `{ redesign, note }`.
+ */
+export async function originalSwitchFor({ redesign, native, settings, answers }) {
+  if (redesign !== true || !native) return { redesign, note: null };
+  const original = await phoneOriginal(settings, answers ? { answers } : {});
+  if (original.reachable) return { redesign, note: null };
+  return { redesign: false, note: `original switch: this redesign names no original yet: ${original.why}, so each frame keeps Add Original and none is asked for` };
+}
+
+/**
+ * This canvas's own question map, when an earlier exploration left it behind: none of its questions has an option written, or no
+ * frame of the canvas (`screens`, the whole canvas) draws one of its options. Nothing of it is on the canvas, so it is a note
+ * naming the command that retires it, never a missing state. Returns `{ slugs, notes }`; `command(tool)` is the tool's command line.
+ */
+export function abandonedMaps({ screens, maps, optionsOf, canvas, command, explored = true }) {
+  const map = canvas ? maps.get(canvas) : null;
+  const questions = (map?.questions ?? []).filter((one) => typeof one?.id === "string");
+  if (questions.length === 0) return { slugs: new Set(), notes: [] };
+  const written = questions.filter((question) => optionsOf(canvas, question.id).length > 0);
+  const drawn = screens.some((screen) => optionOf(screen.route)?.slug === canvas);
+  if (written.length > 0 && drawn) return { slugs: new Set(), notes: [] };
+  /* Options written and no round run yet: a new exploration, whose round draws it. */
+  if (written.length > 0 && !explored)
+    return {
+      slugs: new Set([canvas]),
+      notes: [`question map ${canvas}: options are written for ${written.map((one) => one.id).join(", ")}, and no round has drawn them on the canvas yet, so its states are not checked; the round draws them: ${command("snap.mjs")} --explore ${canvas}`],
+    };
+  const why =
+    written.length === 0
+      ? `none of its ${questions.length} question(s) has an option written (${questions.map((one) => one.id).join(", ")})`
+      : `options are written for ${written.map((one) => one.id).join(", ")}, and no frame of the canvas draws one of them`;
+  return {
+    slugs: new Set([canvas]),
+    notes: [`question map ${canvas} is left from an earlier exploration: ${why}, so nothing of it is on the canvas and it is not checked; retire it with ${command("explore-map.mjs")} --canvas ${canvas} --retire`],
+  };
+}
+
+/**
+ * On a phone or tablet the capture keeps no Open stamp (`openStamp` in live-pass.mjs), so the check keeps it: of the frames
+ * proved on `address` (`provenOn`), `owed` are those whose Open changed since the stamp recorded at their proof (`openOf`), visited
+ * again as a web frame whose Open changed is; `unstamped` are those proved before any stamp was kept, which take today's stamp
+ * without a visit. `opens(screen)` says whether a frame has an Open destination; `stampOf(screen)` is its Open stamp now.
+ */
+export function deviceOpenOwed({ screens, provenOn, openOf, address, stampOf, opens = () => true }) {
+  const owed = [];
+  const unstamped = [];
+  for (const screen of screens) {
+    if (!opens(screen) || provenOn.get(screen.id) !== address) continue;
+    const was = openOf.get(screen.id);
+    if (was === undefined) unstamped.push(screen.id);
+    else if (was !== stampOf(screen)) owed.push(screen.id);
+  }
+  return { owed, unstamped };
+}
+
+/**
+ * Keeps the Open stamp of each frame proved on a device (`deviceOpenOwed`): the frames this pass proved (`clean`, marked proved by
+ * the caller right after) and those proved before stamps were kept and not visited now (`adopted`), which keep their proof and the
+ * way it was made. `live` is live-pass.mjs; `network` the canvas-wide rules the stamp includes.
+ */
+export function stampDeviceProofs({ live, canvasDir, slug, screens, clean, adopted, network, address }) {
+  const stamped = screens.filter((one) => clean.includes(one.id) || adopted.includes(one.id));
+  if (stamped.length === 0) return;
+  const howBefore = live.readProvenHow(canvasDir, slug);
+  /* Stamping marks a frame owed; the proofs are written again right after it. */
+  live.markRetaken(canvasDir, slug, stamped, { network });
+  for (const how of new Set(adopted.map((id) => howBefore.get(id) ?? null)))
+    live.markProven(canvasDir, slug, adopted.filter((id) => (howBefore.get(id) ?? null) === how), { address, how });
+}
+
+/**
+ * Whether the live Open pass waits: it runs only on a run with nothing else failing, so a capture that already fails is not
+ * also opened frame by frame (minutes on a device). `failures` are this run's failure lines so far; a line about a data state the
+ * run drops (`dropping`, ids) does not count, since dropping removes it. An explicit `--only` or `--live-all` (`mode`) always
+ * runs. A run that passes never waits, so the pass always runs before a hand-over.
+ */
+export function openPassWaits({ failures, dropping = [], visit, mode }) {
+  if (mode === "only" || mode === "all" || visit === 0) return false;
+  return failures.some((line) => !dropping.some((id) => line.startsWith(`${id}:`)));
+}
+
+/** The note a run whose Open pass waits prints in place of the pass's own line. */
+export function openWaitsLine({ visit }) {
+  return (
+    `open: the live Open pass waits for a clean capture: this run already fails on the lines below, so the ${visit} frame(s) it owes a visit ` +
+    `were not opened; they stay owed, and the first run with nothing else failing opens them before READY FOR REVIEW (--only <ids> or --live-all opens them now)`
+  );
 }
 
 /**
@@ -323,6 +557,11 @@ export function optionPanels({ screens, shots, maps }) {
       file: shot.file,
       box: shot.option ?? null,
       ...(shot.scale > 1 ? { scale: shot.scale } : {}),
+      /* A picture that never held still (failed for it, or declared `animated`), where it moves on its own when the capture recorded
+         it, and whether a simulator took it: the states of one option are compared apart from that motion (`optionStateLookAlikes`). */
+      ...(shot.stable === false ? { moved: true } : {}),
+      ...(Array.isArray(shot.moves) ? { moves: shot.moves } : {}),
+      ...(shot.backend ? { device: true } : {}),
       /* A loading mark drawn in the picture when it was taken (`loading` on the shot, `VISIBLE_LOADING` in shoot.mjs), unless the frame
          is a loading state on purpose. The picture decides: the frame's words can hold a loading line the picture does not show
          (hidden, covered, an accessible label, or read before the page finished), so the words alone never flag a frame, and a
@@ -368,6 +607,36 @@ export function emptyPictures({ screens, shots, maps = new Map() }) {
     if (loadingState(screen) || screen.sparse || !shot || heldInShot(shot) || shot.loading || typeof shot.flat !== "number" || nothing(screen)) continue;
     const why = nearlyEmpty({ flat: shot.flat, w: shot.w, h: shot.h, words: shot.words, siblings: (byPage.get(pageOf(screen.route)) ?? []).filter((one) => one.id !== screen.id) });
     if (why) out.set(screen.id, why);
+  }
+  return out;
+}
+
+/**
+ * One notice over the content of more than half the canvas's frames (three at least), as the capture recorded it on each entry
+ * (`notices`, dismiss-notices.mjs): an app-wide notice (an update banner, a cookie bar) covering every picture, never a design.
+ * A notice whose words a frame claims (`expect`) is shown on purpose and passes.
+ */
+export function repeatedNoticeProblems({ screens, shots }) {
+  const ids = new Set(screens.map((screen) => screen.id));
+  const mine = shots.filter((shot) => ids.has(shot.screenId));
+  const claims = screens.flatMap((screen) => [screen.expect ?? []].flat());
+  const byKey = new Map();
+  for (const shot of mine)
+    for (const notice of shot.notices ?? []) {
+      if (!notice?.key) continue;
+      const was = byKey.get(notice.key) ?? { text: notice.text, frames: new Set() };
+      was.frames.add(shot.screenId);
+      byKey.set(notice.key, was);
+    }
+  const out = [];
+  for (const { text, frames } of byKey.values()) {
+    if (frames.size < 3 || frames.size * 2 <= mine.length || claimedBy(text, claims)) continue;
+    const named = [...frames].slice(0, 3).join(", ");
+    out.push(
+      `the same notice covers the content of ${frames.size} of ${mine.length} frames ("${text.length > 70 ? `${text.slice(0, 69).trimEnd()}…` : text}", on ${named}${frames.size > 3 ? " and more" : ""}): ` +
+        `it is the app's, not the design's, so declare its dismissal in design-canvas/dismiss.json (a click on its close control, or the app's stored setting for it) and capture again; ` +
+        `if the canvas shows it on purpose, claim its words on a frame`,
+    );
   }
   return out;
 }
@@ -422,7 +691,6 @@ export function optionStateRepeats(panels) {
   const problems = [];
   for (const panel of panels) {
     const empty = new Set(panel.states.filter((one) => one.nothing).map((one) => one.id));
-    const labelOf = (id) => panel.states.find((one) => one.id === id)?.label ?? id;
     const byPicture = new Map();
     for (const frame of panel.frames) {
       if (!frame.hash || empty.has(frame.state)) continue;
@@ -430,15 +698,197 @@ export function optionStateRepeats(panels) {
       byPicture.set(key, [...(byPicture.get(key) ?? []), frame]);
     }
     for (const frames of byPicture.values()) {
-      const states = [...new Set(frames.map((one) => one.state))];
-      if (states.length > 1)
-        problems.push(
-          `${panel.id}: option ${frames[0].option} draws one picture in the states ${states.map((one) => `"${labelOf(one)}"`).join(" and ")} ` +
-            `(${frames.map((one) => one.id).join(", ")}), so the state the map names is not shown: make each state draw what it stands for`,
-        );
+      const line = onePictureLine(panel, frames);
+      if (line) problems.push(line);
     }
   }
   return problems;
+}
+
+/** The line for frames of one option that draw one picture, or null when they are all one state. */
+function onePictureLine(panel, frames) {
+  const labelOf = (id) => panel.states.find((one) => one.id === id)?.label ?? id;
+  const states = [...new Set(frames.map((one) => one.state))];
+  if (states.length < 2) return null;
+  return (
+    `${panel.id}: option ${frames[0].option} draws one picture in the states ${states.map((one) => `"${labelOf(one)}"`).join(" and ")} ` +
+    `(${frames.map((one) => one.id).join(", ")}), so the state the map names is not shown: make each state draw what it stands for`
+  );
+}
+
+/**
+ * What two state pictures of one option may still differ by and be one picture, outside where both move on their own: specks a
+ * lossy picture of a moving page leaves beside what moves (a pixel or two of an edge), never a mark. `group` is the most touching
+ * pixels past the tolerance in one speck, `total` the most such pixels in all. Measured on a page whose media turned on its own:
+ * its states' pictures, the same picture apart from the turning media, differed elsewhere by specks of 1 to 3 pixels, 6 in all.
+ * The smallest real change of a state (a dot that moves on, a counter's digit) is a mark of tens of pixels.
+ */
+export const STATE_SPECKS = { group: 4, total: 48 };
+
+/**
+ * The boxes two pictures both move in, left out when they are compared: every box one moves in that overlaps a box the other moves
+ * in, joined with it. A box only one of them moves in stays compared, so a state that stops what the other draws moving (a still
+ * slide where another turns) still counts as different.
+ */
+export function sharedMotion(one = [], two = []) {
+  const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const joined = (a, b) => {
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+  };
+  const out = [];
+  for (const a of one ?? []) for (const b of two ?? []) if (overlaps(a, b)) out.push(joined(a, b));
+  return out;
+}
+
+/**
+ * Whether two pictures (RGBA bytes of one size) are one picture outside `boxes`: no pixel past `tolerance` there, but specks within
+ * `limits` (`STATE_SPECKS`). Self-contained: it runs in the check's browser as source text, and the tests run it in Node.
+ */
+export function sameOutside(a, b, w, h, boxes, tolerance, limits) {
+  const left = new Uint8Array(w * h);
+  for (const box of boxes) {
+    const x0 = Math.max(0, Math.floor(box.x));
+    const y0 = Math.max(0, Math.floor(box.y));
+    const x1 = Math.min(w, Math.ceil(box.x + box.w));
+    const y1 = Math.min(h, Math.ceil(box.y + box.h));
+    for (let y = y0; y < y1; y += 1) left.fill(1, y * w + x0, y * w + x1);
+  }
+  const past = new Uint8Array(w * h);
+  let total = 0;
+  for (let at = 0, i = 0; at < w * h; at += 1, i += 4) {
+    if (left[at]) continue;
+    const diff = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) + Math.abs(a[i + 3] - b[i + 3]);
+    if (diff <= tolerance) continue;
+    past[at] = 1;
+    total += 1;
+    if (total > limits.total) return false;
+  }
+  if (total === 0) return true;
+  const seen = new Uint8Array(w * h);
+  const stack = [];
+  for (let start = 0; start < w * h; start += 1) {
+    if (!past[start] || seen[start]) continue;
+    let size = 0;
+    stack.push(start);
+    seen[start] = 1;
+    while (stack.length > 0) {
+      const at = stack.pop();
+      size += 1;
+      if (size > limits.group) return false;
+      const x = at % w;
+      const y = (at - x) / w;
+      for (let dy = -1; dy <= 1; dy += 1)
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const next = ny * w + nx;
+          if (past[next] && !seen[next]) {
+            seen[next] = 1;
+            stack.push(next);
+          }
+        }
+    }
+  }
+  return true;
+}
+
+/**
+ * Results 5 and 6 inside one option, by what the pictures show: two states of one option whose pictures are one picture, but for
+ * where both move on their own (`moves` on their shots, `sharedMotion`) and specks (`STATE_SPECKS`), are one state shown twice,
+ * whatever bytes the motion gave each. Byte-identical pictures are one picture without decoding (`optionStateRepeats`). A picture
+ * that moved while it was taken (failed for it, or declared `animated`) is compared like any other: moving never makes it a
+ * different state. One that moved with no record of where (taken before the capture recorded it) cannot be told from its
+ * siblings, so it is named to be taken again. `picture` reads a frame's bytes; `context` is a browser context to decode them in.
+ * Returns `{ problems, retake }`, the one-picture lines and the lines naming frames to take again.
+ */
+export async function optionStateLookAlikes({ context, panels, picture, canvas, command = (name) => `node <skill>/tool/${name}`, tolerance = PIXEL_TOLERANCE, limits = STATE_SPECKS }) {
+  const problems = [];
+  const retake = [];
+  for (const panel of panels) {
+    const empty = new Set(panel.states.filter((one) => one.nothing).map((one) => one.id));
+    const byOption = new Map();
+    for (const frame of panel.frames) {
+      if (empty.has(frame.state)) continue;
+      byOption.set(frame.option, [...(byOption.get(frame.option) ?? []), frame]);
+    }
+    for (const frames of byOption.values()) {
+      if (new Set(frames.map((one) => one.state)).size < 2) continue;
+      const root = frames.map((_, at) => at);
+      const find = (at) => (root[at] === at ? at : (root[at] = find(root[at])));
+      const join = (a, b) => (root[find(b)] = find(a));
+      const pairs = [];
+      for (let a = 0; a < frames.length; a += 1)
+        for (let b = a + 1; b < frames.length; b += 1) {
+          if (frames[a].state === frames[b].state) continue;
+          if (frames[a].hash && frames[a].hash === frames[b].hash) join(a, b);
+          else pairs.push([a, b]);
+        }
+      const bytes = frames.map((one) => (picture ? picture(one) : null));
+      const decodable = pairs.filter(([a, b]) => bytes[a] && bytes[b] && find(a) !== find(b));
+      if (context && decodable.length > 0) {
+        const used = [...new Set(decodable.flat())];
+        const page = await context.newPage();
+        try {
+          await page.goto("about:blank");
+          await page.addScriptTag({ content: `${sameOutside.toString()}\nwindow.__sameOutside = sameOutside;` });
+          const alike = await page.evaluate(
+            async ({ shown, scales, asked, boxes, tolerance: limit, limits: specks }) => {
+              const decoded = new Map();
+              for (const [at, b64] of Object.entries(shown)) {
+                const bitmap = await createImageBitmap(await (await fetch(`data:image/webp;base64,${b64}`)).blob());
+                const w = Math.round(bitmap.width / scales[at]);
+                const h = Math.round(bitmap.height / scales[at]);
+                const canvas = new OffscreenCanvas(w, h);
+                const drawn = canvas.getContext("2d", { willReadFrequently: true });
+                drawn.drawImage(bitmap, 0, 0, w, h);
+                decoded.set(Number(at), { w, h, data: drawn.getImageData(0, 0, w, h).data });
+              }
+              return asked
+                .filter(({ a, b }) => {
+                  const [one, two] = [decoded.get(a), decoded.get(b)];
+                  return one.w === two.w && one.h === two.h && window.__sameOutside(one.data, two.data, one.w, one.h, boxes[`${a},${b}`], limit, specks);
+                })
+                .map(({ a, b }) => [a, b]);
+            },
+            {
+              shown: Object.fromEntries(used.map((at) => [at, bytes[at].toString("base64")])),
+              scales: Object.fromEntries(used.map((at) => [at, frames[at].scale ?? 1])),
+              asked: decodable.map(([a, b]) => ({ a, b })),
+              boxes: Object.fromEntries(decodable.map(([a, b]) => [`${a},${b}`, sharedMotion(frames[a].moves, frames[b].moves)])),
+              tolerance,
+              limits,
+            },
+          );
+          for (const [a, b] of alike) join(a, b);
+        } finally {
+          await page.close().catch(() => undefined);
+        }
+      }
+      const groups = new Map();
+      frames.forEach((frame, at) => groups.set(find(at), [...(groups.get(find(at)) ?? []), frame]));
+      const grouped = new Set();
+      for (const group of groups.values()) {
+        const line = onePictureLine(panel, group);
+        if (!line) continue;
+        problems.push(line);
+        for (const one of group) grouped.add(one.id);
+      }
+      /* Frames that moved with no record of where, still apart from a sibling of another state: they prove no difference. */
+      const unknown = frames.filter((one) => one.moved && !one.moves && !one.device && !grouped.has(one.id));
+      if (unknown.length > 0) {
+        const ids = unknown.map((one) => one.id);
+        retake.push(
+          `${panel.id}: in option ${frames[0].option}, ${ids.join(", ")} moved while ${ids.length === 1 ? "it was" : "they were"} photographed and no record says where, ` +
+            `so the check cannot tell whether its states differ or only what moves in them: take ${ids.length === 1 ? "it" : "them"} again by name ` +
+            `(${command("capture.mjs")} --canvas ${canvas} --only ${ids.join(",")}), which records where ${ids.length === 1 ? "it moves" : "they move"}`,
+        );
+      }
+    }
+  }
+  return { problems, retake };
 }
 
 /** The Design System canvas's slug: `DESIGN_SYSTEM_SLUG` in core/types.ts, which a tool cannot import. */
@@ -722,8 +1172,17 @@ async function main() {
   const failures = [];
   const failureKinds = [];
   const notes = [];
+  /* The explorer's data states of this canvas (data-states.mjs), once the served list is read: a line saying one of them does not
+     show its words drops it, with a note, instead of failing the check. A frame written by hand keeps every failure. */
+  let dataStates = new Map();
+  const dataDrops = new Map();
   const fail = (kind, lines) => {
     for (const line of lines) {
+      const diverted = dataStateDiversion(kind, line, dataStates);
+      if (diverted) {
+        if (!dataDrops.has(diverted.id)) dataDrops.set(diverted.id, diverted);
+        continue;
+      }
       failures.push(line);
       failureKinds.push(kind);
     }
@@ -791,7 +1250,22 @@ async function main() {
   /* The declaration as the canvas serves it, so this checks exactly the frames the canvas draws. */
   const response = await fetch(`${shotsApi}&screens=1`);
   checkFetchedLogin("check-canvas", `${shotsApi}&screens=1`, response, { storageState, appUrl: base, loginRoute });
-  const served = await response.json();
+  let served = await response.json();
+  /* A data state the capture dropped a moment ago (data-states.mjs) can still be in the list the server read before the explorer's
+     output was written without it: the server reloads within a second or two, and whatever it still serves then is left out. */
+  const droppedIds = new Set(readDropped(CANVAS_DIR, canvasSlug).map((one) => one.id));
+  for (const until = Date.now() + 5_000; (served.screens ?? []).some((one) => droppedIds.has(one.id)) && Date.now() < until; ) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    served = await fetch(`${shotsApi}&screens=1`).then((answer) => answer.json()).catch(() => served);
+  }
+  if ((served.screens ?? []).some((one) => droppedIds.has(one.id))) served = { ...served, screens: served.screens.filter((one) => !droppedIds.has(one.id)) };
+  const explorerOwn = explorerScreens(CANVAS_DIR, canvasSlug);
+  /* The claims the capture held each frame to: the explorer's readings of the moment left out (`steadyExpect`). */
+  for (const screen of served.screens ?? []) {
+    const { expect, dropped } = steadyExpect(screen, explorerOwn.get(screen.id));
+    if (dropped.length > 0) screen.expect = expect;
+  }
+  dataStates = generatedDataStates(served.screens ?? [], explorerOwn);
   /* `--within <ids>`: a run that photographed only these frames (an exploration round's own) checks only them. The canvas's other
      screens are left to a check of their own; comments, Open proofs and declared frames still read the whole canvas. */
   const allScreens = served.screens ?? [];
@@ -813,7 +1287,9 @@ async function main() {
   /* A section of Grouped Screens over a dozen screens splits by state family where it can (tool/section-cap.mjs). */
   fail("built", oversizedSections(screens));
   /* A redesign's canvas hands over with every frame's original said: the same line as the preflight. */
-  fail("original switch", unsaidOriginalProblems({ redesign: served.redesign, explorations: served.explorations, screens }));
+  const originals = await originalSwitchFor({ redesign: served.redesign, native, settings });
+  if (originals.note) notes.push(originals.note);
+  fail("original switch", unsaidOriginalProblems({ redesign: originals.redesign, explorations: served.explorations, screens }));
   const otherApps = base ? appsUsed(screens, settings) : [];
   for (const app of otherApps) await requireAppAnswers("check-canvas", app.url);
   const doors = await (async () => {
@@ -956,11 +1432,27 @@ async function main() {
 
   /* Result 3: no failed frame is handed over. */
   const run = readRun(CANVAS_DIR, canvasSlug);
-  fail("failed frame", failedFrameProblems({ screens, shots, failed: run.failed, why: run.why, slug: canvasSlug, exists: (file) => existsSync(path.join(shotsDir, file)) }));
+  /* A data state on that record for its words (a run before data states were dropped) is dropped now, as the capture drops one. */
+  for (const id of run.failed) {
+    const diverted = dataStateDiversion("failed frame", `${id}: ${run.why?.[id] ?? ""}`, dataStates);
+    if (diverted && !dataDrops.has(id)) dataDrops.set(id, diverted);
+  }
+  fail("failed frame", failedFrameProblems({ screens, shots, failed: run.failed.filter((id) => !dataDrops.has(id)), why: run.why, slug: canvasSlug, exists: (file) => existsSync(path.join(shotsDir, file)) }));
   brokenShown = declaredBrokenWords(declaredBrokenFrames({ screens, shots }));
+  notes.push(...appBrokenNotes({ screens, shots }));
 
-  /* Result 6: every state is on record. */
-  fail("missing state", missingStateProblems({ screens, shots, maps, optionsOf, canvas: canvasSlug }));
+  /* Result 6: every state is on record. A question map an earlier exploration left with nothing on the canvas is a note. */
+  const abandoned = systemCanvas ? { slugs: new Set(), notes: [] } : abandonedMaps({ screens: allScreens, maps, optionsOf, canvas: canvasSlug, command: toolCommand, explored: explorationRoundRan(CANVAS_DIR, canvasSlug) });
+  notes.push(...abandoned.notes);
+  /* A question the canvas has no exploration of yet is a note until the round that draws it (`exploredQuestions`). */
+  let plans = {};
+  try {
+    plans = JSON.parse(readFileSync(path.join(CANVAS_DIR, "rounds", `explore-${canvasSlug}.plans.json`), "utf8")) ?? {};
+  } catch {
+    plans = {};
+  }
+  const explored = systemCanvas ? null : exploredQuestions({ canvas: canvasSlug, explorations: served.explorations ?? [], screens: allScreens, plans });
+  fail("missing state", missingStateProblems({ screens, shots, maps, optionsOf, canvas: canvasSlug, skip: abandoned.slugs, explored, notes, command: toolCommand }));
 
   /* Open lands on the frame's screen: never a link written by hand, and a pressed or answered state needs the canvas server to
      replay it. */
@@ -977,8 +1469,9 @@ async function main() {
   fail("failed frame", settled.lines);
   /* Frames whose picture came out nearly one flat color where it should show more (`emptyFrames`), on any frame. */
   fail("failed frame", emptyFrames({ screens, shots, maps, canvas: canvasSlug, command: toolCommand }));
+  /* A notice the app shows over most of the pictures (`repeatedNoticeProblems`). */
+  fail("failed frame", repeatedNoticeProblems({ screens, shots }));
   const panels = settled.panels;
-  fail("missing state", optionStateRepeats(panels));
   const journey = screens
     .filter(journeyFrame)
     .map((screen) => ({ id: screen.id, bytes: picture(shotOf.get(screen.id)), scale: shotOf.get(screen.id)?.scale ?? 1 }))
@@ -991,12 +1484,17 @@ async function main() {
   const feedProblem = cameraFeedProblem(CANVAS_DIR, { cameraFeed: settings.cameraFeed });
   if (feedProblem && !systemCanvas) fail("open", [`design-canvas/settings.json: ${feedProblem}, so a page that films opens with no camera: ${CAMERA_FEED_REMEDY}`]);
   const howNow = deviceProof ? deviceProofKind(driverName) : proofHow;
+  /* On a device, a frame whose Open changed since its proof is owed a visit, as the capture's record makes it owed on the web. */
+  const openStampOf = (screen) => live.openStamp(screen, { network: canvasNetwork });
+  const onDevice = deviceProof && !systemCanvas
+    ? deviceOpenOwed({ screens, provenOn: readProvenOn(CANVAS_DIR, canvasSlug), openOf: live.readOpenOf(CANVAS_DIR, canvasSlug), address: live.addressOf(proofAddress), stampOf: openStampOf, opens: live.hasOpenDestination })
+    : { owed: [], unstamped: [] };
   const choice = chooseLive({
     screens,
     only: (argOf("only") ?? "").split(",").map((one) => one.trim()).filter(Boolean),
     all: has("live-all"),
     later: later || systemCanvas || (!base && !deviceProof),
-    unproven: readUnproven(CANVAS_DIR, canvasSlug),
+    unproven: new Set([...readUnproven(CANVAS_DIR, canvasSlug), ...onDevice.owed]),
     address: systemCanvas ? null : proofAddress,
     provenOn: readProvenOn(CANVAS_DIR, canvasSlug),
     how: systemCanvas ? null : howNow,
@@ -1006,7 +1504,7 @@ async function main() {
   for (const id of choice.unopenable) notes.push(`--only names "${id}", which has no Open destination to visit (an explanation or preserved history)`);
   /* A frame the explorer opened on this very address with the same steps, whose picture the capture adopted, is proved by that
      visit; so is a frame the capture photographed itself there, as declared now, by the capture's visit (`exploredProofs`). Only
-     frames owed for a change, never under --only or --live-all, and only in a browser. */
+     frames owed for a change, never under --only or --live-all; on a device, by the device capture's visit alone. */
   let exploredIds = [];
   let capturedIds = [];
   if (choice.mode === "changed" && !systemCanvas && !deviceProof && base && choice.visit.length > 0) {
@@ -1062,10 +1560,34 @@ async function main() {
     choice.explored = split.proven.length;
     choice.captured = split.captured.length;
     choice.samples = split.proven.length + split.captured.length > 0 ? split.samples : [];
+  } else if (choice.mode === "changed" && !systemCanvas && deviceProof && choice.visit.length > 0) {
+    /* On a phone or tablet, a frame the device capture just photographed on this device, as declared now, is proved by that visit
+       (`deviceCapturedProofs`): the capture opened it by the same launch, pressed its steps and read its claims and state. The
+       samples are still opened, for the Open's own press. */
+    const { declStamp } = await import("./recapture.mjs");
+    const openOf = live.readOpenOf(CANVAS_DIR, canvasSlug);
+    const capturedOn = live.readCapturedOn(CANVAS_DIR, canvasSlug);
+    const shotById = new Map(shots.map((shot) => [shot.screenId, shot]));
+    const split = live.deviceCapturedProofs(choice.visit, {
+      of: (screen) => ({
+        shot: shotById.get(screen.id),
+        capturedOn: capturedOn.get(screen.id),
+        decls: [declStamp(screen, served, settings)],
+        address: proofAddress,
+        openOf: openOf.get(screen.id),
+        network: canvasNetwork,
+      }),
+    });
+    capturedIds = split.captured;
+    choice.visit = split.visit;
+    choice.captured = split.captured.length;
+    choice.samples = split.captured.length > 0 ? split.samples : [];
   }
 
   const dismissed = new Map();
   const forbidHits = new Set();
+  /* Whether the live Open pass waits for a run with nothing else failing (`openPassWaits`). */
+  let openHeld = false;
   /* The Design System canvas's cards as its page drew them, for the line that says what was checked. */
   let systemCards = [];
   {
@@ -1085,7 +1607,7 @@ async function main() {
         const address = `${canvasBase}/design-canvas/${encodeURIComponent(canvasSlug)}`;
         const page = await context.newPage();
         /* The canvas as it is now, the frames this round photographed included: a person's page is served the last passed round. */
-        await page.setExtraHTTPHeaders({ [LIVE_HEADER]: "live" });
+        await page.setExtraHTTPHeaders({ [LIVE_HEADER]: "live", [MACHINE_HEADER]: "check" });
         try {
           await page.goto(address, { waitUntil: "domcontentloaded", timeout: 20_000 });
           await page.waitForFunction(() => Boolean(window.__devCanvas), null, { timeout: 15_000 });
@@ -1149,14 +1671,23 @@ async function main() {
 
       /* Result 6: two frames of a journey with one picture are one state shown twice. */
       if (journey.length > 1) {
-        const groups = await sameLookGroups({ context, pictures: journey });
+        const found = await sameLookGroups({ context, pictures: journey });
+        /* A data state whose picture is its page's, or another data state's, is that state: dropped, never a missing state. */
+        const { drops, groups } = sameLookDrops(found, dataStates, { order: screens.map((one) => one.id), screens });
+        for (const one of drops) if (!dataDrops.has(one.id)) dataDrops.set(one.id, one);
         fail("missing state", sameLookProblems(groups, screens));
         notes.push(...fewerStepTwins(groups, screens));
       }
+      /* Results 5 and 6 inside one option: two of its states drawn as one picture, whatever moved between their pictures. */
+      const repeats = await optionStateLookAlikes({ context, panels, picture, canvas: canvasSlug, command: toolCommand });
+      fail("missing state", repeats.problems);
+      fail("failed frame", repeats.retake);
       /* Result 5: options of one panel are different designs. */
       fail("look-alike", await optionLookAlikes({ context, panels, picture }));
 
-      /* Open: each frame's Open destination shows what its picture claims, on the served app. */
+      /* Open: each frame's Open destination shows what its picture claims, on the served app. Only on a run with nothing else
+         failing (`openPassWaits`): the frames it owes stay owed until then. */
+      openHeld = openPassWaits({ failures, dropping: [...dataDrops.keys()], visit: choice.visit.length, mode: choice.mode });
       const dismissals = loadDismissals(CANVAS_DIR, canvasSlug, "check-canvas");
       /* Every visited frame gets its own context, holding the saved session and the dismissal seeds only: frames visited side by
          side in lanes, or one after another, never see what another frame's steps stored. An Open the canvas server replays gets
@@ -1297,7 +1828,9 @@ async function main() {
         }
       };
       const clean = [];
-      if (deviceProof) {
+      if (openHeld) {
+        /* Nothing opened, nothing recorded: the frames owed a visit keep waiting for it. */
+      } else if (deviceProof) {
         /* On the phone or tablet: one device, so one frame at a time, through the driver; pictures compared in this browser. The
            picture is taken the capture's way (the frame's settle, two equal shots, the status bar at 9:41), and the visits too: a
            fresh navigation stack, the app reloaded for the pass's first visit and for a frame's second (check-device-open.mjs). */
@@ -1416,14 +1949,15 @@ async function main() {
           fail("open", [`${[...cameraless].join(", ")}: the page asks for a camera and this project names no camera clip, so Open stops where a browser has none: ${CAMERA_FEED_REMEDY}`]);
       }
       /* The Design System canvas has no Open to prove, and keeps no list of frames waiting for one. */
-      if (!systemCanvas) {
+      if (!systemCanvas && !openHeld) {
         try {
-          markProven(CANVAS_DIR, canvasSlug, clean, { declared: new Set(allScreens.map((one) => one.id)), address: proofAddress, how: howNow });
-          /* Recorded only once every sample's own visit passed: a broken Open path leaves them all owed. */
-          if (choice.samples.every((id) => clean.includes(id))) {
-            if (exploredIds.length > 0) markProven(CANVAS_DIR, canvasSlug, exploredIds, { address: proofAddress, how: live.exploredKind(howNow) });
-            if (capturedIds.length > 0) markProven(CANVAS_DIR, canvasSlug, capturedIds, { address: proofAddress, how: live.capturedKind(howNow) });
+          if (deviceProof) {
+            const visiting = new Set(choice.visit.map((one) => one.id));
+            stampDeviceProofs({ live, canvasDir: CANVAS_DIR, slug: canvasSlug, screens, clean, adopted: onDevice.unstamped.filter((id) => !visiting.has(id)), network: canvasNetwork, address: proofAddress });
           }
+          markProven(CANVAS_DIR, canvasSlug, clean, { declared: new Set(allScreens.map((one) => one.id)), address: proofAddress, how: howNow });
+          for (const one of provenByProxy({ samples: choice.samples, clean, explored: exploredIds, captured: capturedIds }))
+            markProven(CANVAS_DIR, canvasSlug, one.ids, { address: proofAddress, how: one.kind === "explored" ? live.exploredKind(howNow) : live.capturedKind(howNow) });
         } catch (error) {
           notes.push(`could not record which frames passed their live visit (${String(error?.message ?? error).split("\n")[0]}): the next run may open them again`);
         }
@@ -1432,9 +1966,22 @@ async function main() {
       await closeBrowser(browser);
     }
   }
-  if (!systemCanvas) notes.push(`open: ${describeLive(choice, { waiting: openWaiting.size })}`);
+  if (!systemCanvas) notes.push(openHeld ? openWaitsLine({ visit: choice.visit.length }) : `open: ${describeLive(choice, { waiting: openWaiting.size })}`);
   if (dismissed.size > 0) notes.push(`dismissed from design-canvas/dismiss.json: ${[...dismissed].map(([name, count]) => `"${name}" x${count}`).join(", ")}`);
 
+  /* The data states this check found showing nothing of their own leave the canvas (data-states.mjs), each said once, with every
+     other line about them: the explorer's output is written without them, and the explorer does not make them again while their
+     page's files stay as they are. */
+  if (dataDrops.size > 0) {
+    const pageStampOf = stampReader(ROOT, adapter);
+    const dropped = dropDataStates({ canvasDir: CANVAS_DIR, slug: canvasSlug, drops: [...dataDrops.values()], explored: explorerOwn, stampOf: pageStampOf });
+    for (let at = failures.length - 1; at >= 0; at -= 1)
+      if (dropped.some((one) => failures[at].startsWith(`${one.id}:`))) {
+        failures.splice(at, 1);
+        failureKinds.splice(at, 1);
+      }
+    notes.push(...dropped.map(droppedLine));
+  }
   console.log(checkedLine({ slug: canvasSlug, system: systemCanvas, frames: screens.length, cards: systemCards, seconds: (Date.now() - started) / 1000 }));
   if (notes.length > 0) {
     console.log("\nnotes:");
@@ -1448,4 +1995,9 @@ async function main() {
     process.exit(1);
   }
   console.log(`\n${finalLine()}`);
+  /* A pass on the files on disk after a round that failed: the reviewer's page still shows the last passed round. */
+  if (!systemCanvas) {
+    const behind = (await import("./passed-state.mjs")).roundBehind(CANVAS_DIR, canvasSlug);
+    if (behind) console.log(`but ${behind}`);
+  }
 }

@@ -39,7 +39,7 @@ import {
 import { OUTLINED, ROUND } from "./canvas-frame";
 import { CanvasTooltip, CutTextHint } from "./canvas-tooltip";
 import { type AgentLate, agentMessage, agentStopped, lateSendLine, sessionEndedLine, stoppedLine, useAgentStatus, useTick } from "./agent-status";
-import { NEEDS_ANSWERS_WORDS, openComment } from "./agent-questions";
+import { NEEDS_ANSWERS_WORDS, openComment, settleAnswered, useAnsweredOnPage } from "./agent-questions";
 import { questionsFirstLines } from "./questions-first.mjs";
 import { handedOff as handedOffRecord } from "./note-state.mjs";
 import { CANVAS_SHOTS_ENDPOINT, loadComments, loadRequests, markCopied, saveHandoff, saveRequest } from "./comments-client";
@@ -70,6 +70,13 @@ const sentKey = (one: Pick<CanvasComment, "id" | "createdAt" | "editedAt" | "his
   const reopened = one.history?.length ? one.history[one.history.length - 1].at : null;
   return `${one.id}@${one.editedAt ?? one.createdAt}${reopened ? `@${reopened}` : ""}`;
 };
+
+/**
+ * Whether Send offers a record: it has no hand-off stamp (a record from before stamps were kept included, since nothing says the
+ * agent holds it), or its words were edited after the hand-off that carried them, since an edit keeps the stamp.
+ */
+export const notCarried = (one: Pick<CanvasComment, "handedOffAt" | "editedAt">) =>
+  typeof one.handedOffAt !== "string" || (typeof one.editedAt === "string" && Date.parse(one.editedAt) > Date.parse(one.handedOffAt));
 
 /**
  * The prompt Copy puts on the clipboard, built exactly as `tool/wait-handoff.mjs` builds the one Send wakes the agent with: every
@@ -164,6 +171,7 @@ export const SENT_MS = 1500;
 export const WORKING_WORDS = "Working";
 /** The button's words when no agent can take a send on this canvas: a press copies the prompt. */
 export const COPY_WORDS = "Copy Prompt";
+export const COPIED_WORDS = "Prompt Copied";
 /** What the hint says then. */
 export const NO_AGENT_LISTENING = "Claude is not listening on this canvas. Paste the prompt into your chat";
 /** Why an empty view's request button is unavailable: no agent can take it now. */
@@ -565,14 +573,18 @@ export function HandoffButton({
   useEffect(() => setHandedOff(readHandedOff(canvas)), [canvas]);
   const keys = prompt.waiting.map(sentKey);
   const alreadySent = Boolean(handedOff && handedOff.outcome === "sent" && keys.length > 0 && keys.every((key) => handedOff.ids.includes(key)));
-  /* What a press on the main part sends: everything no Send from this browser carried (a Copy does not stand for a Send). */
-  const fresh = prompt.waiting.filter((one) => !(handedOff && handedOff.outcome !== "copied" && handedOff.ids.includes(sentKey(one))));
   /*
    * What the menu counts as still to send, and what Clear Unsent takes, by the record's own stamp (`handedOff` in note-state.mjs,
    * the server's rule for Clear Unsent), which a Send, a Send kept for the next agent and Copy all set, from any browser. One with
    * no `handedOffAt` at all counts as sent. The viewer's record covers a press whose stamp the page has not read back yet.
    */
   const unsent = prompt.waiting.filter((one) => !handedOffRecord(one) && !handedOff?.ids.includes(sentKey(one)));
+  /*
+   * What a press on the main part sends, and what its count says: the records no hand-off carried yet, and those edited since the
+   * hand-off that carried them. One the agent already holds (stamped by a Send or a Copy from any browser, not yet worked) is not
+   * offered again, whatever the agent did with it since.
+   */
+  const fresh = prompt.waiting.filter((one) => notCarried(one) && !handedOff?.ids.includes(sentKey(one)));
   /* What waits on the agent but was already handed over, and whether that hand-over was this browser's Copy. */
   const handedOver = prompt.waiting.filter((one) => !unsent.includes(one));
   const copiedHere = Boolean(
@@ -582,7 +594,13 @@ export function HandoffButton({
   const status = useAgentStatus(canvas);
   const working = Boolean(status?.working);
   /* Questions wait for answers: the button asks for them until every one is answered, new comments or not. */
-  const openQuestions = working ? (status?.questions?.open ?? []) : [];
+  /* An answer this page sent and the server took counts as given at once, before the agent's state is read again. */
+  const answered = useAnsweredOnPage(canvas);
+  const serverOpen = status?.questions?.open;
+  useEffect(() => {
+    if (serverOpen) settleAnswered(canvas, serverOpen);
+  }, [canvas, serverOpen]);
+  const openQuestions = working ? (serverOpen ?? []).filter((id) => !answered.has(id)) : [];
   const asking = openQuestions.length > 0;
   /**
    * No agent can take a send: none listens and none works (it would take a send after its round), as the server tells before any
@@ -743,10 +761,12 @@ export function HandoffButton({
           : copyMode
           ? "copy"
           : working
-            ? prompt.waiting.length > 0
+            ? fresh.length > 0
               ? "working-send"
               : "working"
-            : "rest";
+            : fresh.length === 0 && prompt.waiting.length > 0
+              ? "sent"
+              : "rest";
   /* While a send is on its way the button keeps the words that were pressed; only its answer changes them, to Sent. */
   const pressable = main !== "sent" && main !== "working";
   const look: SendLook =
@@ -758,12 +778,14 @@ export function HandoffButton({
    * the button comes back as it was pressed. The width is read at the press.
    */
   const [held, setHeld] = useState<number | null>(null);
-  const confirming = main === "sent" || main === "sending" || (main === "copy" && copied === "copied");
+  /* Only the press's own moment: Sent that stands because everything waiting was carried earlier takes its own width. */
+  const confirming = (main === "sent" && justSent) || main === "sending" || (main === "copy" && copied === "copied");
   useEffect(() => {
     if (!confirming) setHeld(null);
   }, [confirming]);
   const hold = () => setHeld(mainRef.current?.getBoundingClientRect().width ?? null);
   const heldStyle = held !== null && confirming ? { minWidth: held } : undefined;
+  /* A confirmation is shorter than the pressed words: it sits at the arrow's side of the held width, not at its start. */
   /* The message under the button: why there is no agent (and when the session ended), the questions, or what the agent does. */
   /*
    * One message at a time, the highest first: why no agent can take a send (the ended session in its place), the questions, a
@@ -779,7 +801,7 @@ export function HandoffButton({
         : NO_AGENT_LISTENING
     : !asking && lateLine
       ? lateLine
-      : agentMessage(status);
+      : agentMessage(status?.questions && answered.size > 0 ? { ...status, questions: { ...status.questions, open: status.questions.open.filter((id) => !answered.has(id)) } } : status);
   /** The pointer or the keyboard is on the button. */
   const [hovered, setHovered] = useState(false);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -864,7 +886,7 @@ export function HandoffButton({
             {main === "copy" ? (
               <>
                 {copied === "copied" ? <IconCheck size={14} /> : <IconCopy size={14} />}
-                <span className={folded ? "sr-only" : undefined}>{copied === "copied" ? "Copied" : COPY_WORDS}</span>
+                <span className={folded ? "sr-only" : undefined}>{copied === "copied" ? COPIED_WORDS : COPY_WORDS}</span>
                 {copied === "copied" ? null : <span className={folded ? "tabular-nums font-medium" : COUNT}>{prompt.waiting.length}</span>}
               </>
             ) : main === "answers" ? (
@@ -880,8 +902,8 @@ export function HandoffButton({
               <>
                 {ring ?? <IconClaude size={14} />}
                 <span className={folded ? "sr-only" : undefined}>Send to Claude</span>
-                {/* Everything waiting to travel, verdicts included since they are comments. */}
-                <span className={folded ? "tabular-nums font-medium" : COUNT}>{prompt.waiting.length}</span>
+                {/* Everything no hand-off carried yet, verdicts included since they are comments. */}
+                <span className={folded ? "tabular-nums font-medium" : COUNT}>{fresh.length}</span>
               </>
             )}
           </button>
@@ -902,7 +924,9 @@ export function HandoffButton({
             {main === "sent" ? (
               <>
                 <IconCheck size={14} />
-                Sent
+                <span className={folded ? "sr-only" : undefined}>Sent to Claude</span>
+                {/* The confirmation keeps the button's own parts, so it fills the width the press held. */}
+                <span className={folded ? "tabular-nums font-medium" : COUNT}>{handedOver.length}</span>
               </>
             ) : (
               <>

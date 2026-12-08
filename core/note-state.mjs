@@ -40,6 +40,29 @@ export const replyOf = (comment) => offerOf(comment)?.box.reply ?? null;
 /** Whether the agent's question in this note's box waits for the reviewer's answer. */
 export const asking = (comment) => offerOf(comment)?.kind === "question" && offerOf(comment).waiting;
 
+/** The kinds of the agent's question (`tool/questions.mjs`): the round waits for its answer, or it goes out with the result. */
+export const QUESTION_KINDS = ["waits", "with-result"];
+/** The longest line a waiting question's `blocks` holds: one line, in the reviewer's terms. */
+export const BLOCKS_MAX = 160;
+
+/**
+ * Why a question's kind cannot be written, or null: a kind is one of `QUESTION_KINDS`, and a waiting question says in one line
+ * what it holds (`blocks`). A missing kind is the caller's to refuse: the route keeps it optional for records written before.
+ */
+export function questionKindProblem(kind, blocks) {
+  if (kind === undefined) return null;
+  if (!QUESTION_KINDS.includes(kind)) return `a question's kind is "waits" or "with-result", not ${JSON.stringify(kind)}`;
+  if (kind === "waits") {
+    const line = typeof blocks === "string" ? blocks.trim() : "";
+    if (!line) return 'a question that waits says in one line what it blocks ("blocks"): what its answer changes, in the reviewer\'s terms';
+    if (/[\r\n]/.test(line) || line.length > BLOCKS_MAX) return `"blocks" is one line of at most ${BLOCKS_MAX} characters`;
+  } else if (blocks !== undefined) return '"blocks" goes only with a question that waits';
+  return null;
+}
+
+/** Whether the agent's question in this note's box holds the round until it is answered: a waiting one, not answered yet. */
+export const holdsRound = (comment) => asking(comment) && comment.question?.kind === "waits";
+
 /** Whether the agent's answer offers options the reviewer has not chosen from yet. */
 export const choosing = (comment) => offerOf(comment)?.kind === "answer" && offerOf(comment).waiting;
 
